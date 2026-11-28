@@ -69,11 +69,30 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       - With the macro, the Faults page P6_PAGE (spec 6's lines as fixed
         copy) follows "P5O[6],Mouse Y,Normal,Inverted;" directly, each line
         from inside the `ifdef; no other entry is on page 6. Without it, no
-        entry is on page 6. Each "P6-," text line, with the space menu.cpp
-        puts before it, is at most OSD_TEXT_COLS characters: a text line
-        doesn't scroll, so wider text is cut.
-      - The labels after "Chip fault," in the P6O[127:123] line are
-        CHIP_ORDER: None, spec 6's 21 faults, then the two "from 30 s"
+        entry is on page 6. A page 6 entry may carry mask prefixes (h, H, d
+        or D and a digit 0-9 or A-V, Main_MiSTer's range).
+      - Every page 6 line fits the OSD, as menu.cpp draws it (ruling FR11):
+        - a "-," text line, masked or not, with the space menu.cpp puts
+          before it, is at most OSD_TEXT_COLS characters: a text line
+          doesn't scroll, so wider text is cut;
+        - an option (O) line, masked or not: for each value,
+          1 + len(label) + len(value) <= OPTION_COLS. menu.cpp writes
+          " " + label + ":", pads to 28 columns and puts the value last; when
+          " " + label + value is over 27 it cuts the label (a long value
+          turns " Chip fault" into " Chip faul" or " C"), and over 26 the
+          space after the colon goes.
+      - The menu mask's order (ruling FR13). hps_io's status_menumask is 16
+        bits ([15:0] in sys/hps_io.sv). Atari800.sv's
+        ".status_menumask({ ... })" lists fmask first, then upstream's 13
+        bits (C down to 0), so fmask is bits 15:13. fmask is "wire [2:0]"
+        in both branches, the fault_config instance maps
+        ".MENU_MASK(fmask)", and fault_config.vhd's port is
+        "MENU_MASK : out std_logic_vector(2 downto 0)" (2 F, 1 E, 0 D, which
+        tb_fault_config pins). So F is bit 15, E 14 and D 13, as the page's
+        hF, hE and hD expect. A swapped or moved mask would pass Quartus and
+        every other check, and show the wrong lines.
+      - The values after the label in the P6O[127:123] line (CHIP_HEAD)
+        are CHIP_ORDER: None, spec 6's 21 faults, then the two "from 30s"
         entries (answer 6).
       - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
         names, through CHIP_LABELS, the label at index n, and every name in
@@ -404,9 +423,13 @@ FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
 MACRO = "ATARI800_FAULTS"
 RESERVED = set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6)
 OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
+OPTION_COLS = 26    # an O line: 1 + label + value; over 26 loses the space after ':', over 27 cuts the label
+HPS_IO = "sys/hps_io.sv"
+FAULT_CONFIG = "rtl/fault_config.vhd"
+MENU_BITS = 13      # upstream's status_menumask bits, C down to 0
 
 P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
-CHIP_HEAD = "P6O[127:123],Chip fault,"
+CHIP_HEAD = "P6O[127:123],Chip,"
 
 # The Chip fault labels, in code order (spec 6; answer 6 for 22 and 23).
 CHIP_ORDER = [
@@ -418,7 +441,7 @@ CHIP_ORDER = [
     "PIA A1 pin at 0", "PIA A1 pin at 1",
     "GTIA collisions dead", "VCOUNT stuck at 0", "VCOUNT stuck at 200", "VCOUNT tops at 128",
     "Cart byte varies",
-    "PIA A1 pin at 0 from 30 s", "PIA A1 pin at 1 from 30 s",
+    "PIA A1 at 0 from 30s", "PIA A1 at 1 from 30s",
 ]
 
 # fault_inject.vhd's CHIP_<NAME> -> the label its code must have.
@@ -445,8 +468,8 @@ CHIP_LABELS = {
     "CHIP_VCOUNT_200": "VCOUNT stuck at 200",
     "CHIP_VCOUNT_TOP128": "VCOUNT tops at 128",
     "CHIP_CART_BYTE": "Cart byte varies",
-    "CHIP_PIA_A1_0_LATE": "PIA A1 pin at 0 from 30 s",
-    "CHIP_PIA_A1_1_LATE": "PIA A1 pin at 1 from 30 s",
+    "CHIP_PIA_A1_0_LATE": "PIA A1 at 0 from 30s",
+    "CHIP_PIA_A1_1_LATE": "PIA A1 at 1 from 30s",
 }
 
 # The Faults page, spec 6's lines as fixed copy (CONF_STR entries, in order).
@@ -466,7 +489,15 @@ P6_PAGE = [
 STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 DIRECTIVE = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)")
 CONF_STR_START = re.compile(r"\blocalparam\s+CONF_STR\s*=\s*\{")
-PAGE6 = re.compile(r"^(?:[dDhH][0-9A-Fa-f])*P6")
+MASKS = r"(?:[dDhH][0-9A-V])*"  # Main_MiSTer's hide/disable prefixes: a mask digit 0-9 or A-V
+PAGE6 = re.compile(r"^" + MASKS + r"P6")
+TEXT6 = re.compile(r"^" + MASKS + r"P6-,([^;]*);")
+OPTION6 = re.compile(r"^" + MASKS + r"P6[Oo]X?\[[^\]]*\],([^,;]*),([^;]*);")
+MENUMASK = re.compile(r"\.status_menumask\s*\(\s*\{")
+FMASK_DECL = re.compile(r"^\s*wire\s*\[\s*2\s*:\s*0\s*\]\s*fmask\b")
+MENU_MASK_MAP = re.compile(r"\.MENU_MASK\s*\(([^()]*)\)")
+MENU_MASK_PORT = re.compile(r"^\s*MENU_MASK\s*:\s*out\s+std_logic_vector\s*\(\s*2\s+downto\s+0\s*\)", re.I)
+HPS_MENUMASK = re.compile(r"^\s*input\s+\[\s*15\s*:\s*0\s*\]\s*status_menumask\s*,", re.M)
 BUILD_DATE = re.compile(r"^,\s*`BUILD_DATE\b")
 CHIP_CONST = re.compile(r"^\s*constant\s+(CHIP_\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
 OPTION = re.compile(r"[ORTort]\[(\d+)(?::(\d+))?\]")
@@ -599,9 +630,18 @@ def check_confstr():
     for x in fv:
         if PAGE6.match(x[1]) and x not in block:
             problems.append(f"{SV}:{x[0]}: a page 6 entry outside the Faults page's block: {x[1]!r}")
-        if x[1].startswith("P6-,") and 1 + len(x[1][4:].rstrip(";")) > OSD_TEXT_COLS:
+        t = TEXT6.match(x[1])
+        if t and 1 + len(t.group(1)) > OSD_TEXT_COLS:
             problems.append(f"{SV}:{x[0]}: text wider than {OSD_TEXT_COLS} columns "
                             f"with the menu's leading space: {x[1]!r}")
+        o = OPTION6.match(x[1])
+        if o:
+            label = o.group(1)
+            for value in o.group(2).split(","):
+                if 1 + len(label) + len(value) > OPTION_COLS:
+                    problems.append(f"{SV}:{x[0]}: {label!r}: value {value!r}: 1 + {len(label)} + "
+                                    f"{len(value)} = {1 + len(label) + len(value)} columns, over "
+                                    f"{OPTION_COLS} (27 loses the space after ':', more cuts the label)")
     for x in pv:
         if PAGE6.match(x[1]):
             problems.append(f"{SV}:{x[0]}: without {MACRO}, a page 6 entry: {x[1]!r}")
@@ -647,7 +687,46 @@ def check_confstr():
     for v in sorted({v for v in values if values.count(v) > 1}):
         problems.append(f"{name}: two CHIP_ constants = {v}")
 
+    menu_mask_order(lines, sides, problems)
     return not problems, f"{len(labels or [])} entries", problems
+
+
+def menu_mask_order(lines, sides, problems):
+    """Ruling FR13: fmask is status_menumask's bits 15:13, F E D from the top."""
+    starts = [i for i, l in enumerate(lines) if MENUMASK.search(l)]
+    if len(starts) != 1:
+        problems.append(f"{SV}: {len(starts)} '.status_menumask({{', not 1")
+    else:
+        # the concatenation's text, with the macro, from its '{' to the matching '}'
+        i = starts[0]
+        text = "\n".join(lines[j] for j in range(i, len(lines)) if sides[j] in (None, "faults"))
+        k, depth, items, cur = MENUMASK.search(text).end(), 1, [], ""
+        while k < len(text) and depth:
+            c = text[k]
+            depth += (c in "({[") - (c in ")}]")
+            if depth == 0 or (c == "," and depth == 1):
+                items.append(" ".join(cur.split()))
+                cur = ""
+            else:
+                cur += c
+            k += 1
+        if depth or not items or items[0] != "fmask" or len(items) != 1 + MENU_BITS:
+            problems.append(f"{SV}:{i + 1}: status_menumask is {{{', '.join(items[:3])}, ...}} "
+                            f"({len(items)} items); expected {{fmask, menu_ntsc, ...}}: fmask first, "
+                            f"then upstream's {MENU_BITS} bits, so F E D are bits 15 14 13")
+    for side in ("faults", "plain"):
+        if not any(FMASK_DECL.match(l) for l, s in zip(lines, sides) if s == side):
+            problems.append(f"{SV}: no 'wire [2:0] fmask' "
+                            f"{'inside' if side == 'faults' else 'in the `else of'} `ifdef {MACRO}")
+    maps = [(n + 1, m.group(1).strip(), s) for n, (l, s) in enumerate(zip(lines, sides))
+            for m in MENU_MASK_MAP.finditer(l)]
+    if len(maps) != 1 or maps[0][1] != "fmask" or maps[0][2] != "faults":
+        got = ", ".join(f"{SV}:{n}: .MENU_MASK({a})" for n, a, _ in maps) or "none"
+        problems.append(f"fault_config's mask: {got}; expected one '.MENU_MASK(fmask)' inside `ifdef {MACRO}")
+    if not any(MENU_MASK_PORT.match(code(l)) for l in read_lines(FAULT_CONFIG)):
+        problems.append(f"{Path(FAULT_CONFIG).name}: no 'MENU_MASK : out std_logic_vector(2 downto 0)'")
+    if not HPS_MENUMASK.search((ROOT / HPS_IO).read_text(encoding="latin-1")):
+        problems.append(f"{HPS_IO}: no 'input [15:0] status_menumask,'")
 
 
 def bit_range(lo, hi):

@@ -329,7 +329,7 @@ Fields, all 0 = no fault:
 
 | Status bits | Field | Values |
 |---|---|---|
-| 127:123 | Chip fault | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 pin at 0 / 1 from 30 s (section 14, answer 6); 24-31 spare |
+| 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24-31 spare |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
@@ -351,7 +351,7 @@ commas or semicolons inside a label):
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
-	"P6O[127:123],Chip fault,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 pin at 0 from 30 s,PIA A1 pin at 1 from 30 s;",
+	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
@@ -361,9 +361,27 @@ writes it after one space, and the OSD shows 28 columns, so each line here
 is 25. "Picks apply at F10" is short for the rule below: the next reset that
 raises `areset`, and F9 too on an XL/XE (ruling FR8).
 
+An option line has to fit too (ruling FR11). menu.cpp writes " " + label +
+":", pads to 28 columns and puts the value last. Above 26 columns for
+1 + label + value, the space after the colon goes; above 27, it cuts the
+label (" Chip fault" with "OS $D800 chip out" showed " Chip faul:"). So the
+chip slot's label is "Chip", and the late entries read "PIA A1 at 0 from
+30s" and "PIA A1 at 1 from 30s". The widest is "POKEY RANDOM+T1 dead":
+1 + 4 + 20 = 25. `sim/check_static.py confstr` checks every page 6 line.
+
 Also inside the `ifdef`: `"v,90;",` after `"ATARI800;;",` (section 9), and
-the last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`,
-so the OSD title reads "ATARI800 faults 261127".
+the last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`.
+
+Where that text shows, in Main_MiSTer's `menu.cpp` (master, 2026-11-27):
+- **Not in the OSD's title.** The title bar shows CONF_STR's name,
+  `ATARI800`, on the main page (`user_io_get_core_name()`), and the page's
+  own name, "Faults", on page 6.
+- **In the help line and the About page.** The `V` text goes after the name
+  only into `OsdCoreNameSet`, which feeds the help line that scrolls along
+  the main page's bottom and the About page (centred, up to 30 characters).
+  Both read "ATARI800 faults 261128", whole.
+- `OsdSetTitle`'s limit (a character starts only below column 120) would
+  cut that string after "26112". It never gets the string.
 
 Lines that show only when they apply (`h` + mask digit: shown when that
 mask bit is 1), from the live `status`, so the page follows Mike's choice
@@ -406,8 +424,8 @@ So a change on the page takes effect at the next reset that raises
 XL/XE F9 too (section 4.3, ruling FR8). On a 400/800, F9 is an RNMI and
 changes nothing. A fault stays through every reset until it is changed.
 
-CONF_STR grows by 801 bytes, from 3654 to 4455 (Main_MiSTer reads up to
-10 KiB, and 2 KiB per entry; the chip line is 444). `hps_io` keeps CONF_STR
+CONF_STR grows by 785 bytes, from 3654 to 4439 (Main_MiSTer reads up to
+10 KiB, and 2 KiB per entry; the chip line is 428). `hps_io` keeps CONF_STR
 in logic (`CONF_STR_BRAM=0`, a byte mux). `CONF_STR_BRAM=1` is no way out
 if the fit gets tight: the block RAM is full (553 of 553 blocks).
 
@@ -458,7 +476,8 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   in a normal frame.
 - **Defaults are off.** Every field's 0 is "no fault". The Faults core has
   its own settings file (section 9), so a saved fault never reaches the
-  normal core's `ATARI800.CFG`. The OSD title says "faults".
+  normal core's `ATARI800.CFG`. The menu has the Faults page, and its help
+  line and the About page say "faults" (section 6).
 - **Changes wait for a reset.** The config is latched while `areset` is
   high (section 6): at F10, the OSD's Cold Reset, a cartridge mount, and
   on an XL/XE at F9 too. On a 400/800, F9 is an RNMI and latches nothing
@@ -489,7 +508,9 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   therefore starts on default settings: set the machine, RAM and video
   once and use "Save settings". If upstream ever adds a `v` entry, keep
   this one's number different.
-- **The OSD title** reads "ATARI800 faults" and the build date (section 6).
+- **The name shown.** The OSD's title bar reads `ATARI800`, CONF_STR's name,
+  as on the normal core. The help line and the About page read "ATARI800
+  faults" and the build date (section 6).
 - **The .rbf.** Quartus names it after the revision. New files:
   - `Atari800_Faults.qpf`: `QUARTUS_VERSION = "17.0"`,
     `PROJECT_REVISION = "Atari800_Faults"` (the folder already holds two
@@ -800,7 +821,9 @@ proposed answers stand, except 4, which Mike put back in.
 6. **A fault that starts later**: all 15 free status bits are in use, so
    the "from 30 s" variants go into the chip list's spare entries as
    "PIA A1 pin at 0 from 30 s" and "PIA A1 pin at 1 from 30 s" (sim.py's
-   `--piaaat 30`). A counter in the block starts at the cold reset.
+   `--piaaat 30`). A counter in the block starts at the cold reset. On the
+   OSD they read "PIA A1 at 0 from 30s" and "PIA A1 at 1 from 30s", to fit
+   (ruling FR11, section 6).
 7. **GTIA**: all 16 collision registers read 0 in their low four bits, as
    designed. That is wider than sim.py's P0PF-P3PF; the comparison table
    says so.
