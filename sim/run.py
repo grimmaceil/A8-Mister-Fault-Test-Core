@@ -54,7 +54,8 @@ DECODER_CHAIN = [  # Task 0 step 7's five files
 # Each testbench's files, in analysis order; the last is the testbench itself.
 TESTBENCHES = {
     "tb_fault_inject": [FAULT_INJECT, "sim/tb_fault_inject.vhd"],
-    "tb_address_decoder_tags": DECODER_CHAIN + ["sim/tb_address_decoder_tags.vhd"],
+    # fault_inject.vhd for fault_inject_pkg's SRC_x, the codes the tags are checked against
+    "tb_address_decoder_tags": [FAULT_INJECT] + DECODER_CHAIN + ["sim/tb_address_decoder_tags.vhd"],
     "tb_fault_config": [FAULT_INJECT, "rtl/fault_config.vhd", "sim/tb_fault_config.vhd"],
 }
 

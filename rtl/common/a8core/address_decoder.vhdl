@@ -116,6 +116,7 @@ PORT
 	
 	-- Memory read mux output
 	MEMORY_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
+	READ_SOURCE : out std_logic_vector(2 downto 0); -- faults: byte 0's source: 000 other, 001 base RAM, 010 OS ROM, 011 cartridge, 100 none (last_bus_reg)
 	
 	-- Flash and internal RAM take 2 cycles to access. SRAM takes 1 cycle.
 	-- Allow us to say we're not ready for a cycle
@@ -1075,6 +1076,7 @@ end generate;
 	)
 	begin
 		MEMORY_DATA_INT <= (others => '1');
+		READ_SOURCE <= "000";
 		
 		ROM_ADDR <= (others=>'0');
 		RAM_ADDR <= addr_next(18 downto 0);
@@ -1139,22 +1141,26 @@ end generate;
 
 		if memac_check = '1' then
 			MEMORY_DATA_INT(7 DOWNTO 0) <= memac_data_read;
+			READ_SOURCE <= "000";
 			memac_chip_select <= start_request;
 			request_complete <= memac_request_complete;
 		else
 			if (has_ram='1') then
 				if (extended_bank>=std_logic_vector(to_unsigned(sdram_start_bank,9))) then
 					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+					READ_SOURCE <= "00" & not(or_reduce(extended_bank(8 downto 2)));
 					sdram_chip_select <= start_request;
 					request_complete <= sdram_request_COMPLETE;
 				else
 					MEMORY_DATA_INT(7 downto 0) <= RAM_DATA(7 downto 0);
+					READ_SOURCE <= "00" & not(or_reduce(extended_bank(8 downto 2)));
 					ram_chip_select <= start_request;
 					request_complete <= ram_request_COMPLETE;
 				end if;
 			else
 				-- last_bus_reg seems to be the way to go here afterall
 				MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+				READ_SOURCE <= "100";
 				request_complete <= '1';
 			end if;
 		end if;
@@ -1189,6 +1195,7 @@ end generate;
 				when X"D0" =>
 					GTIA_WR_ENABLE <= write_enable_next;
 					MEMORY_DATA_INT(7 downto 0) <= GTIA_DATA;
+					READ_SOURCE <= "000";
 					MEMORY_DATA_INT(15 downto 8) <= CACHE_GTIA_DATA;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
@@ -1202,11 +1209,13 @@ end generate;
 					memac_chip_select <= '0';
 					request_complete <= '1';
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					READ_SOURCE <= "100";
 					-- PBI BIOS rom emulation
 					if (emu_pbi_enable = '1') or ((xex_loader_mode = '1') and (addr_next(7 downto 0) /= X"FE") and (addr_next(7 downto 0) /= X"FF")) then
 						emu_pbi_d1xx <= '1';
 						if (write_enable_next = '0') and (emu_pbi_data_out_enable = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= emu_pbi_data_out;
+							READ_SOURCE <= "000";
 							MEMORY_DATA_INT(15 downto 8) <= emu_pbi_cache_data_out;
 						end if;
 					end if;
@@ -1216,9 +1225,11 @@ end generate;
 					POKEY_REQ <= '1';
 					POKEY_WR_ENABLE <= write_enable_next;
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					READ_SOURCE <= "100";
 					MEMORY_DATA_INT(15 downto 8) <= CACHE_POKEY_DATA;
 					if DRIVE_POKEY_DATA = '1' then
 						MEMORY_DATA_INT(7 downto 0) <= POKEY_DATA;
+						READ_SOURCE <= "000";
 					end if;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
@@ -1230,10 +1241,12 @@ end generate;
 					if (emu_cart_enable = '1') and (emu_cart_rtc_mode = "01") and (addr_next(7 downto 0) = x"E2") then -- Ultimate RT clock emulation
 						ULTIME_WR_ENABLE <= write_enable_next;
 						MEMORY_DATA_INT(7 downto 0) <= ULTIME_DATA;
+						READ_SOURCE <= "000";
 					else
 						PIA_WR_ENABLE <= write_enable_next;
 						PIA_RD_ENABLE <= '1';
 						MEMORY_DATA_INT(7 downto 0) <= PIA_DATA;
+						READ_SOURCE <= "000";
 					end if;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
@@ -1244,6 +1257,7 @@ end generate;
 				when X"D4" =>
 					ANTIC_WR_ENABLE <= write_enable_next;
 					MEMORY_DATA_INT(7 downto 0) <= ANTIC_DATA;
+					READ_SOURCE <= "000";
 					MEMORY_DATA_INT(15 downto 8) <= CACHE_ANTIC_DATA;
 					request_complete <= '1';
 					sdram_chip_select <= '0';
@@ -1257,11 +1271,13 @@ end generate;
 					memac_chip_select <= '0';
 					request_complete <= '1';
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					READ_SOURCE <= "100";
 
 					if (emu_cart_enable = '1') then
 						if (emu_cart_rtc_mode = "10") and (addr_next(7 downto 0) = x"E2") then -- SIDE(2) / SuperCart RTC
 							ULTIME_WR_ENABLE <= write_enable_next;
 							MEMORY_DATA_INT(7 downto 0) <= ULTIME_DATA;
+							READ_SOURCE <= "000";
 						else
 							emu_cart_cctl_n <= '0';
 							if write_enable_next = '1' then
@@ -1272,6 +1288,7 @@ end generate;
 								if emu_cart_cctl_dout_enable /= "000" then
 									if emu_cart_cctl_dout_enable(2 downto 1) = "00" then
 										MEMORY_DATA_INT(7 downto 0) <= emu_cart_cctl_dout;
+										READ_SOURCE <= "000";
 										request_complete <= '1';
 									else
 										SDRAM_ADDR <= SDRAM_CART_ADDR;
@@ -1283,11 +1300,13 @@ end generate;
 											SDRAM_ADDR(7 downto 0) <= ADDR_next(7 downto 0);
 										end if;
 										MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+										READ_SOURCE <= "000";
 										request_complete <= sdram_request_COMPLETE;
 										sdram_chip_select <= start_request;
 									end if;
 								else
 									MEMORY_DATA_INT(7 downto 0) <= x"ff";
+									READ_SOURCE <= "000";
 									request_complete <= '1';
 								end if;
 							end if;
@@ -1296,11 +1315,13 @@ end generate;
 
 				when X"D6"|X"D7"	=>
 					MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+					READ_SOURCE <= "100";
 					if addr_next(8 downto 2) = "0000000" then
 						D6_WR_ENABLE <= write_enable_next;
 					elsif (VBXE_SWITCH = '1') and (addr_next(8) = VBXE_REG_BASE) and (addr_next(7 downto 6) = "01") then
 						VBXE_WRITE_ENABLE <= write_enable_next;
 						MEMORY_DATA_INT(7 downto 0) <= VBXE_DATA;
+						READ_SOURCE <= "000";
 						MEMORY_DATA_INT(15 downto 8) <= CACHE_VBXE_DATA;
 					end if;
 					sdram_chip_select <= '0';
@@ -1319,8 +1340,10 @@ end generate;
 
 						if (rom_in_ram = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+							READ_SOURCE <= "010";
 						else
 							MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;						
+							READ_SOURCE <= "010";
 						end if;
 						
 						if (write_enable_next = '1') then
@@ -1353,9 +1376,11 @@ end generate;
 						memac_chip_select <= '0';
 						request_complete <= '1';
 						MEMORY_DATA_INT(7 downto 0) <= x"ff";
+						READ_SOURCE <= "000";
 						if (emu_cart_address_enable) then
 							if (write_enable_next = '0') then
 								MEMORY_DATA_INT(7 downto 0) <= emu_cart_int_d_out;
+								READ_SOURCE <= "011";
 							end if;
 							if ((cart_flash_status = '0') and (write_enable_next = '0')) or (emu_cart_write_enable = '1') then
 								emu_cart_write <= write_enable_next and emu_cart_write_enable;
@@ -1379,9 +1404,11 @@ end generate;
 						memac_chip_select <= '0';
 						request_complete <= '1';
 						MEMORY_DATA_INT(7 downto 0) <= x"ff";
+						READ_SOURCE <= "000";
 						if (emu_cart_address_enable) then
 							if (write_enable_next = '0') then
 								MEMORY_DATA_INT(7 downto 0) <= emu_cart_int_d_out;
+								READ_SOURCE <= "011";
 							end if;
 							if ((cart_flash_status = '0') and (write_enable_next = '0')) or (emu_cart_write_enable = '1') then
 								emu_cart_write <= write_enable_next and emu_cart_write_enable;
@@ -1400,8 +1427,10 @@ end generate;
 							--rom_request <= start_request;					
 							if (rom_in_ram = '1') then
 								MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+								READ_SOURCE <= "000";
 							else
 								MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;						
+								READ_SOURCE <= "000";
 							end if;
 							if (write_enable_next = '1') then
 								request_complete <= '1';
@@ -1430,6 +1459,7 @@ end generate;
 						if (emu_pbi_rom_address_enable = '1') then
 							SDRAM_ADDR <= SDRAM_BASIC_ROM_ADDR(24 downto 14) & '1' & emu_pbi_rom_address;
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+							READ_SOURCE <= "000";
 							request_complete <= sdram_request_COMPLETE;
 							sdram_chip_select <= start_request;
 							ram_chip_select <= '0';
@@ -1446,8 +1476,10 @@ end generate;
 						--rom_request <= start_request;					
 						if (rom_in_ram = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+							READ_SOURCE <= "010";
 						else
 							MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;						
+							READ_SOURCE <= "010";
 						end if;
 						if (write_enable_next = '1') then
 							request_complete <= '1';
@@ -1479,8 +1511,10 @@ end generate;
 						--rom_request <= start_request;					
 						if (rom_in_ram = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+							READ_SOURCE <= "010";
 						else
 							MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;						
+							READ_SOURCE <= "010";
 						end if;
 						if (write_enable_next = '1') then
 							request_complete <= '1';
@@ -1513,8 +1547,10 @@ end generate;
 						--rom_request <= start_request;					
 						if (rom_in_ram = '1') then
 							MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+							READ_SOURCE <= "010";
 						else
 							MEMORY_DATA_INT(7 downto 0) <= ROM_DATA;						
+							READ_SOURCE <= "010";
 						end if;
 						if (write_enable_next = '1') then
 							request_complete <= '1';
@@ -1539,6 +1575,7 @@ end generate;
 			-- PBI overrides bus!
 			if (pbi_cycle_reg = '1') then
 				MEMORY_DATA_INT(7 downto 0) <= pbi_data;
+				READ_SOURCE <= "000";
 				request_complete <= pbi_request_complete;
 			end if;
 	
@@ -1550,20 +1587,24 @@ end generate;
 				case freezer_access_type is
 				when "01" => -- direct data access
 					MEMORY_DATA_INT(7 downto 0) <= freezer_dout;
+					READ_SOURCE <= "000";
 					freezer_request <= start_request;
 					request_complete <= freezer_request_complete;
 				when "10" => -- ram access
 					SDRAM_ADDR <= SDRAM_FREEZER_RAM_ADDR;
 					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+					READ_SOURCE <= "000";
 					request_complete <= sdram_request_COMPLETE;
 					sdram_chip_select <= start_request;
 				when "11" => -- ram access
 					SDRAM_ADDR <= SDRAM_FREEZER_ROM_ADDR;
 					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+					READ_SOURCE <= "000";
 					request_complete <= sdram_request_COMPLETE;
 					sdram_chip_select <= start_request;
 				when others => null;
 					MEMORY_DATA_INT(7 downto 0) <= (others => '1');
+					READ_SOURCE <= "000";
 					request_complete <= '1';
 				end case;
 			end if;
