@@ -27,7 +27,9 @@
 --                  as sys/hps_io.sv sees them (a clock with INFO_REQ '1'
 --                  after one with '0'), and keeps the INFO of that clock;
 --                  highs counts the clocks with INFO_REQ '1'. One popup is
---                  one edge and one clock.
+--                  one edge and one clock, but for adjacent_clock's two
+--                  popups in two clocks in a row: one edge, two clocks
+--                  (the stim process's "merged" counts those).
 --   popup(c)       exactly one more popup since the last check, its INFO c
 --   no_popup       none since the last check
 --   faults(v)      FILE_FAULTS = v (NONE is all zero)
@@ -217,6 +219,7 @@ begin
 	stim : process
 		variable cname : line;
 		variable np    : natural := 0;   -- the popups expected so far
+		variable merged : natural := 0;  -- popups that came in the clock after another: no edge of their own
 		variable v     : fault_vec;
 		variable m     : std_logic_vector(7 downto 0);
 
@@ -253,9 +256,9 @@ begin
 				report cname.all & ": " & integer'image(popups) & " popups so far, expected " & integer'image(np)
 				       & " (the last INFO " & hex(last_info) & ")"
 				severity error;
-			assert highs = np
+			assert highs = np + merged
 				report cname.all & ": INFO_REQ was '1' for " & integer'image(highs) & " clocks, expected "
-				       & integer'image(np) & " (one per popup)"
+				       & integer'image(np + merged) & " (one per popup)"
 				severity error;
 		end popup_count;
 
@@ -662,6 +665,69 @@ begin
 		ticks(3);
 		popup(REFUSED);
 		faults(NONE);
+
+		---------------------------------------------------------------
+		-- (addition, the review's) ARESET falls in the clock after
+		-- DOWNLOAD's fall. The two popups are back to back: INFO_REQ is
+		-- '1' for two clocks, which is one rising edge, so hps_io keeps
+		-- the first code, the download's. INFO itself goes on to the
+		-- reset's code in the second clock.
+		start_case("adjacent_clock");
+		-- an accepted file: 1, then 4 in the next clock
+		areset <= '1';
+		download <= '1';
+		load_tick;
+		send_bytes(REF, 0);
+		no_popup;
+		download <= '0';
+		tick;            -- the clock that sees DOWNLOAD's fall
+		assert info_req = '1' and info = x"01"
+			report "adjacent_clock: after DOWNLOAD's fall INFO_REQ " & std_logic'image(info_req) & " INFO " & hex(info)
+			severity error;
+		faults(REF_VEC);
+		areset <= '0';
+		tick;            -- the next clock sees ARESET's fall
+		assert info_req = '1' and info = x"04"
+			report "adjacent_clock: after ARESET's fall INFO_REQ " & std_logic'image(info_req) & " INFO " & hex(info)
+			severity error;
+		tick;
+		assert info_req = '0' report "adjacent_clock: INFO_REQ is still '1'" severity error;
+		tick;
+		merged := merged + 1;
+		popup(LOADED);   -- one edge, hps_io's code 1; two clocks high
+		-- a refused file: 2, then 2 again
+		areset <= '1';
+		download <= '1';
+		load_tick;
+		send_bytes(patch(REF, 4, 2), 0);
+		no_popup;
+		download <= '0';
+		tick;
+		assert info_req = '1' and info = x"02"
+			report "adjacent_clock: after DOWNLOAD's fall INFO_REQ " & std_logic'image(info_req) & " INFO " & hex(info)
+			severity error;
+		areset <= '0';
+		tick;
+		assert info_req = '1' and info = x"02"
+			report "adjacent_clock: after ARESET's fall INFO_REQ " & std_logic'image(info_req) & " INFO " & hex(info)
+			severity error;
+		tick;
+		assert info_req = '0' report "adjacent_clock: INFO_REQ is still '1'" severity error;
+		tick;
+		merged := merged + 1;
+		popup(REFUSED);
+		faults(NONE);
+		-- a clock between the two falls: two popups again
+		areset <= '1';
+		download <= '1';
+		load_tick;
+		send_bytes(REF, 0);
+		download <= '0';
+		ticks(2);
+		popup(LOADED);
+		areset <= '0';
+		ticks(2);
+		popup(ACTIVE);
 
 		---------------------------------------------------------------
 		-- (addition) an empty file ends a good file's faults and a

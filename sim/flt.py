@@ -10,13 +10,17 @@ make  writes a file with the named fields set and every other field 0. A
       name is a FIELDS name, with or without "F_"; a value is decimal or
       0x hex. A field of more than one byte (CART_BYTE, RAM_FLAKY_START)
       takes one number, stored low byte first. make refuses a value with a
-      bit outside the field's "may set" mask, and an inert encoding (see
-      inert()). Each --raw then sets one byte of the finished file, at a
-      file offset 0-47, to a value 0-255, with no check and without
-      changing the sum: it is how a wrong file is made on purpose
-      (bad-version.flt is "--raw 4=2"; ruling PB18).
+      bit outside the field's "may set" mask, and an encoding that is not
+      canonical (see canonical()). Each --raw then sets one byte of the
+      finished file, at a file offset 0-47, to a value 0-255, with no
+      check and without changing the sum: it is how a wrong file is made
+      on purpose (bad-version.flt is "--raw 4=2"; ruling PB18). A field or
+      a --raw offset given twice is refused.
 show  prints what the core would do with the file (check()) and the fields
-      that are not 0. Its exit code is 1 for a file the core refuses.
+      that are not 0. Its exit code: 0 for a canonical file the core
+      takes; 1 for a file the core refuses; 2 for a file that can't be
+      read; 3 for a file the core takes that is not canonical (the reason
+      is printed as "not canonical: ...").
 --selftest  prints "flt: selftest OK", or stops at the first failure.
 
 The format (the table is in rtl/common/a8core/fault_inject.vhd, and
@@ -31,10 +35,13 @@ refuses a file whole unless it is 48 bytes with the right magic, version,
 body length and sum and with no bit outside a byte's mask. A file of no
 bytes is not refused: it means "no faults".
 
-The writer is stricter than the core (ruling PB24). The core takes any
-file that passes check(); pack() also refuses an encoding that does
-nothing but still counts as a fault in the core, where any fault switches
-empty reads to F_EMPTY's model.
+The writer is stricter than the core (rulings PB24, PB25, PB26). The core
+takes any file that passes check(), and applies whatever it says. pack()
+writes canonical encodings only: canonical() has the rules. They keep out
+a byte that does nothing but still counts as a fault in the core (where
+any fault switches empty reads to F_EMPTY's model), a stray bit, a value
+with nothing to use it, and a data bit stuck both ways. The diag repo's
+mkfaults.py copies these rules.
 """
 
 import sys
@@ -78,12 +85,27 @@ FIELDS = [
 ]
 BY_NAME = {name: (idx, length, mask) for name, idx, length, mask in FIELDS}
 
-# The groups of ruling PB24: (the byte that says where, the masks that say
-# which bits). One without the other does nothing.
+# The groups of rulings PB24 and PB25: (the byte that says where, the masks
+# that say which bits). One without the other does nothing.
 GROUPS = [
     ("OS_FLAKY_AT", ["OS_FLAKY"]),
     ("RAM_STUCK_AT", ["RAM_STUCK0", "RAM_STUCK1"]),
     ("RAM_FLAKY_AT", ["RAM_FLAKY"]),
+]
+# Ruling PB26: (a "value only" field, the field that uses it, the bits of
+# that field that do). The value is refused unless one of those bits is set.
+# EMPTY is value only too, and legal alone: it is the bus model (PB21).
+NEEDS = [
+    ("PIA_LATE", "PIA_SEL", 0x08),          # A1 held
+    ("CART_BYTE", "FLAGS1", 0x40),          # B_CART_BYTE
+    ("RAM_FLAKY_START", "RAM_FLAKY_AT", 0x0F),
+]
+# Ruling PB26: a data bit can't be stuck at 0 and at 1.
+STUCK_PAIRS = [
+    ("RAM_STUCK0", "RAM_STUCK1"),
+    ("OS_STUCK0", "OS_STUCK1"),
+    ("CART_STUCK0", "CART_STUCK1"),
+    ("BUS_STUCK0", "BUS_STUCK1"),
 ]
 
 
@@ -96,28 +118,41 @@ def body_masks():
     return masks
 
 
-def inert(fields):
-    """Why the fields hold an inert encoding, or None (ruling PB24).
+def canonical(fields):
+    """Why the fields ({name: value}) are not a canonical encoding, or None.
 
-    An inert encoding changes no read or write by itself, but the core
-    counts it as a fault. The core doesn't refuse it; this writer does:
+    The core doesn't refuse any of these; this writer does, and show marks
+    a file that holds one (rulings PB24, PB25, PB26):
     - PIA_SEL with a half of "01": bits 1:0 are the PIA's A0 and bits 3:2
       its A1, "10" held at 0, "11" held at 1. "01" holds nothing. ($01,
-      $04 and $05 hold neither line; $06, $07, $09 and $0D hold one and
-      carry a stray bit in the other half.)
+      $04 and $05 hold neither line, and still count as a fault in the
+      core; $06, $07, $09 and $0D hold one and carry a stray bit in the
+      other half.)
     - a group's masks set while its _AT byte is 0, or its _AT byte set
-      while its masks are all 0.
+      while its masks are all 0: it does nothing, and counts as a fault.
+    - a "value only" field with nothing to use it: PIA_LATE without A1
+      held (PIA_SEL bit 3), CART_BYTE without B_CART_BYTE (FLAGS1 bit 6),
+      RAM_FLAKY_START without RAM_FLAKY_AT. EMPTY is legal alone.
+    - a data bit in both the STUCK0 and the STUCK1 mask of the RAM, the OS
+      ROM, the cartridge or the bus (the core makes it "at 1").
     """
     sel = fields.get("PIA_SEL", 0)
     if sel & 0x03 == 0x01 or sel & 0x0C == 0x04:
-        return f"PIA_SEL = ${sel:02X} is inert: a half of 01 holds nothing (10 holds at 0, 11 at 1)"
+        return f"PIA_SEL = ${sel:02X}: a half of 01 holds nothing (10 holds at 0, 11 at 1)"
     for at, masks in GROUPS:
         where = fields.get(at, 0)
         bits = [m for m in masks if fields.get(m, 0)]
         if bits and not where:
-            return f"{' and '.join(bits)} set with {at} = 0 is inert: no place to apply"
+            return f"{' and '.join(bits)} set with {at} = 0: no place to apply"
         if where and not bits:
-            return f"{at} set with {' and '.join(masks)} = 0 is inert: no bit to apply"
+            return f"{at} set with {' and '.join(masks)} = 0: no bit to apply"
+    for value, user, bits in NEEDS:
+        if fields.get(value, 0) and not fields.get(user, 0) & bits:
+            return f"{value} set without {user} & ${bits:02X}: nothing uses it"
+    for low, high in STUCK_PAIRS:
+        both = fields.get(low, 0) & fields.get(high, 0)
+        if both:
+            return f"{low} and {high} share bit(s) ${both:02X}: stuck at 0 and at 1"
     return None
 
 
@@ -125,7 +160,7 @@ def pack(fields, raw=None):
     """The 48 bytes of a file with these fields ({name: value}; the rest 0).
 
     ValueError for an unknown name, a value outside its field's mask, or
-    an inert encoding. raw ({file offset: byte}) is applied last, with no
+    an encoding that is not canonical (canonical()). raw ({file offset: byte}) is applied last, with no
     check and no new sum.
     """
     body = bytearray(BODY_LEN)
@@ -136,9 +171,9 @@ def pack(fields, raw=None):
         if not isinstance(value, int) or value < 0 or value & ~mask:
             raise ValueError(f"{name} = {value!r}: outside its mask ${mask:0{2 * length}X}")
         body[idx:idx + length] = value.to_bytes(length, "little")
-    why = inert(fields)
+    why = canonical(fields)
     if why:
-        raise ValueError(why)
+        raise ValueError(f"not canonical: {why}")
     data = bytearray(MAGIC + bytes([VERSION, BODY_LEN]) + (sum(body) & 0xFFFF).to_bytes(2, "little") + body)
     for offset, value in (raw or {}).items():
         if not 0 <= offset < FILE_LEN or not 0 <= value <= 0xFF:
@@ -199,6 +234,8 @@ def cmd_make(args):
             if not eq:
                 raise ValueError(f"{args[i]}: expected NAME=value")
             if is_raw:
+                if number(name) in raw:
+                    raise ValueError(f"--raw offset {number(name)} is given twice")
                 raw[number(name)] = number(value)
             else:
                 name = name[2:] if name.startswith("F_") else name
@@ -220,8 +257,12 @@ def cmd_show(args):
     if len(args) != 1:
         print("show: one file")
         return 2
-    with open(args[0], "rb") as f:
-        data = f.read()
+    try:
+        with open(args[0], "rb") as f:
+            data = f.read()
+    except OSError as e:
+        print(f"show: {args[0]}: {e.strerror or e}")
+        return 2
     ok, why = check(data)
     print(f"{args[0]}: {len(data)} bytes, {why}")
     if ok and data:
@@ -229,8 +270,9 @@ def cmd_show(args):
         for name, _, length, _ in FIELDS:
             if name in fields:
                 print(f"    {name} = ${fields[name]:0{2 * length}X}")
-        if inert(fields):
-            print(f"    note: {inert(fields)}")
+        if canonical(fields):
+            print(f"    not canonical: {canonical(fields)}")
+            return 3
     return 0 if ok else 1
 
 
@@ -307,13 +349,15 @@ def selftest():
         for bit in range(8):
             data = pack({}, {HEADER_LEN + i: 1 << bit, 6: 1 << bit})
             assert check(data)[0] == bool(masks[i] & (1 << bit)), f"body byte {i} bit {bit}"
-    # every mask at once: the sum needs its high byte
-    full = {name: mask for name, _, _, mask in FIELDS if name != "PIA_SEL"}
-    full["PIA_SEL"] = 0x0F
-    data = pack(full)
-    assert list(data[HEADER_LEN:]) == masks and check(data) == (True, "accepted")
-    assert int.from_bytes(data[6:8], "little") == sum(masks) > 0xFF
-    assert unpack(data) == full
+    # every mask at once (made raw: it isn't canonical): the sum needs its high byte
+    full = {name: mask for name, _, _, mask in FIELDS}
+    raw = {HEADER_LEN + i: m for i, m in enumerate(masks)}
+    raw.update({6: sum(masks) & 0xFF, 7: sum(masks) >> 8})
+    data = pack({}, raw)
+    assert sum(masks) > 0xFF and check(data) == (True, "accepted")
+    assert unpack(data) == full and canonical(full)
+    data = pack({"OS_STUCK0": 0xFF, "CART_STUCK1": 0xFF})   # and one pack() writes: $01FE
+    assert data[6:8] == bytes([0xFE, 0x01]) and check(data) == (True, "accepted")
 
     # more than one byte: low byte first
     data = pack({"FLAGS1": 0x40, "CART_BYTE": 0x02BEFF, "RAM_FLAKY_AT": 1, "RAM_FLAKY": 2, "RAM_FLAKY_START": 0x0102})
@@ -328,22 +372,66 @@ def selftest():
     refuses({"VCOUNT": -1}, "outside its mask")
     for sel in range(16):  # ruling PB24: a half of 01
         if sel & 3 == 1 or (sel >> 2) & 3 == 1:
-            refuses({"PIA_SEL": sel}, "inert")
+            refuses({"PIA_SEL": sel}, "not canonical: PIA_SEL")
         else:
             assert check(pack({"PIA_SEL": sel}))[0]
-    assert [s for s in range(16) if inert({"PIA_SEL": s})] == [1, 4, 5, 6, 7, 9, 13]
-    refuses({"OS_FLAKY": 1}, "inert")
-    refuses({"OS_FLAKY_AT": 4}, "inert")
-    refuses({"RAM_STUCK0": 8}, "inert")
-    refuses({"RAM_STUCK1": 8}, "inert")
-    refuses({"RAM_STUCK_AT": 1}, "inert")
-    refuses({"RAM_FLAKY": 1}, "inert")
-    refuses({"RAM_FLAKY_AT": 1}, "inert")
+    assert [s for s in range(16) if canonical({"PIA_SEL": s})] == [1, 4, 5, 6, 7, 9, 13]
+    refuses({"OS_FLAKY": 1}, "no place to apply")
+    refuses({"OS_FLAKY_AT": 4}, "no bit to apply")
+    refuses({"RAM_STUCK0": 8}, "no place to apply")
+    refuses({"RAM_STUCK1": 8}, "no place to apply")
+    refuses({"RAM_STUCK_AT": 1}, "no bit to apply")
+    refuses({"RAM_FLAKY": 1}, "no place to apply")
+    refuses({"RAM_FLAKY_AT": 1}, "no bit to apply")
     pack({"RAM_STUCK_AT": 1, "RAM_STUCK1": 8})
-    pack({"PIA_LATE": 30, "CART_BYTE": 5, "RAM_FLAKY_START": 9, "EMPTY": 3})  # value only: no fault, not inert
-    # the core doesn't refuse an inert file (PB24): check() takes one made raw
-    assert check(pack({}, {8 + 2: 0x01, 6: 0x01})) == (True, "accepted")
-    assert check(pack({}, {8 + 8: 0x01, 6: 0x01})) == (True, "accepted")
+    # ruling PB26: a value with nothing to use it
+    refuses({"PIA_LATE": 30}, "PIA_LATE set without PIA_SEL")
+    refuses({"PIA_LATE": 30, "PIA_SEL": 0x02}, "PIA_LATE set without PIA_SEL")   # A0 held, A1 free
+    refuses({"CART_BYTE": 5}, "CART_BYTE set without FLAGS1")
+    refuses({"CART_BYTE": 5, "FLAGS1": 0x3F}, "CART_BYTE set without FLAGS1")
+    refuses({"RAM_FLAKY_START": 9}, "RAM_FLAKY_START set without RAM_FLAKY_AT")
+    pack({"PIA_LATE": 30, "PIA_SEL": 0x08})
+    pack({"PIA_LATE": 255, "PIA_SEL": 0x0E})
+    pack({"CART_BYTE": 5, "FLAGS1": 0x40})
+    pack({"FLAGS1": 0x40})                      # offset 0 is an offset
+    pack({"RAM_FLAKY_START": 9, "RAM_FLAKY_AT": 1, "RAM_FLAKY": 1})
+    assert check(pack({"EMPTY": 3})) == (True, "accepted")   # legal alone: the bus model (PB21)
+    # ruling PB26: a bit stuck both ways
+    refuses({"RAM_STUCK_AT": 1, "RAM_STUCK0": 0x18, "RAM_STUCK1": 0x08}, "RAM_STUCK0 and RAM_STUCK1 share bit(s) $08")
+    refuses({"OS_STUCK0": 0x80, "OS_STUCK1": 0x81}, "OS_STUCK0 and OS_STUCK1 share bit(s) $80")
+    refuses({"CART_STUCK0": 0xFF, "CART_STUCK1": 0x01}, "CART_STUCK0 and CART_STUCK1 share bit(s) $01")
+    refuses({"BUS_STUCK0": 0x42, "BUS_STUCK1": 0x42}, "BUS_STUCK0 and BUS_STUCK1 share bit(s) $42")
+    pack({"RAM_STUCK_AT": 1, "RAM_STUCK0": 0x10, "RAM_STUCK1": 0x08, "OS_STUCK0": 0x0F, "OS_STUCK1": 0xF0,
+          "CART_STUCK0": 1, "CART_STUCK1": 2, "BUS_STUCK0": 0x40, "BUS_STUCK1": 0x02})
+    pack({"OS_STUCK0": 0x01, "CART_STUCK1": 0x01, "BUS_STUCK1": 0x01})   # the same bit in different pairs
+    # the core doesn't refuse any of them: check() takes one made raw, and canonical() names it
+    for offset, value in ((8 + 2, 0x01), (8 + 8, 0x01), (8 + 3, 30), (8 + 14, 5), (8 + 26, 9)):
+        data = pack({}, {offset: value, 6: value})
+        assert check(data) == (True, "accepted") and canonical(unpack(data)), offset
+    data = pack({}, {8 + 17: 0x42, 8 + 18: 0x42, 6: 0x84})
+    assert check(data) == (True, "accepted") and "BUS_STUCK0" in canonical(unpack(data))
+    assert canonical(unpack(REFERENCE_BYTES)) is None and canonical(unpack(NONE_BYTES)) is None
+
+    # the commands' exit codes: show 0, 1, 2, 3; make refuses a field or a --raw offset given twice
+    import contextlib
+    import io
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+        name = os.path.join(d, "t.flt")
+        assert cmd_make([name, "FLAGS0=0x90", "OS_FLAKY_AT=4", "OS_FLAKY=1", "RAM_STUCK_AT=0x0F", "F_RAM_STUCK0=8"]) == 0
+        with open(name, "rb") as f:
+            assert f.read() == REFERENCE_BYTES
+        assert cmd_show([name]) == 0
+        assert cmd_make([name, "FLAGS0=0x90", "--raw", "4=2"]) == 0 and cmd_show([name]) == 1
+        assert cmd_make([name, "--raw", "11=30", "--raw", "6=30"]) == 0 and cmd_show([name]) == 3
+        assert "not canonical: PIA_LATE" in out.getvalue()
+        assert cmd_show([os.path.join(d, "missing.flt")]) == 2 and "show: " in out.getvalue()
+        os.remove(name)
+        assert cmd_make([name, "--raw", "4=2", "--raw", "4=3"]) == 2 and "--raw offset 4 is given twice" in out.getvalue()
+        assert cmd_make([name, "--raw", "4=2", "--raw", "0x04=3"]) == 2
+        assert cmd_make([name, "FLAGS0=1", "F_FLAGS0=1"]) == 2 and "FLAGS0 is given twice" in out.getvalue()
+        assert cmd_make([name, "PIA_LATE=30"]) == 2 and not os.path.exists(name)
 
     # raw: no check, no new sum
     bad = pack(REFERENCE, {4: 2})
