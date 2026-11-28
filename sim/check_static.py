@@ -116,11 +116,34 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       - no use of the whole status but its declaration and hps_io's
         .status(status).
       An upstream change that takes one of these bits fails the check.
+
+flt  (Part B's Task 2; ruling PB7) The faults file's format has three
+      holders: fault_inject.vhd's package (the core), sim/flt.py (the
+      reference writer, which the diag repo's mkfaults.py copies) and the
+      testbenches. This check holds flt.py to the other two:
+      - Each "constant F_<NAME> : natural := <n>;" in fault_inject.vhd is
+        a flt.py FIELDS entry <NAME> with idx n, and each FIELDS entry has
+        its constant: none missing on either side, none twice.
+      - FIELDS is in idx order and tiles bytes 0 to 27 with no gap or
+        overlap, and each field ends where the package's next F_ constant
+        starts: that is its length.
+      - FLT_VERSION, FLT_BODY_LEN and FLT_FILE_LEN equal flt.py's VERSION,
+        BODY_LEN and FILE_LEN, and FLT_MAGIC (first byte in bits 7:0) is
+        flt.py's MAGIC.
+      - The 40 body bytes' "may set" masks, flt.py's body_masks(), equal
+        tb_fault_inject.vhd's MAY_SET table, the one its masks_kat case
+        holds byte_mask to. So flt.py writes no bit the core refuses, and
+        refuses none the core takes.
+      - tb_fault_file.vhd's REF and NONE_FILE, the two files the core is
+        tested with, are flt.py's REFERENCE_BYTES and NONE_BYTES, and
+        flt.py packs and accepts both.
+      The summary is "<field bytes> bytes, <fields> fields".
 """
 
 import bisect
 import re
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -800,11 +823,145 @@ def check_bits():
     return not problems, None, problems
 
 
+FLT_PY = "sim/flt.py"
+TB_INJECT = "sim/tb_fault_inject.vhd"
+TB_FILE = "sim/tb_fault_file.vhd"
+F_CONST = re.compile(r"^\s*constant\s+F_(\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
+FLT_CONST = re.compile(r"^\s*constant\s+(FLT_(?:VERSION|BODY_LEN|FILE_LEN))\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
+FLT_MAGIC = re.compile(r'^\s*constant\s+FLT_MAGIC\s*:\s*std_logic_vector\s*\(\s*31\s+downto\s+0\s*\)\s*:=\s*'
+                       r'x"([0-9A-F]{8})"\s*;', re.I)
+VHDL_NUMBER = re.compile(r"16#([0-9A-F]+)#|\b(\d+)\b", re.I)
+
+
+def vhdl_table(rel, name, length, problems):
+    """The numbers of 'constant <name> : <type>(0 to <length-1>) := ( ... );' in rel, or None."""
+    lines = read_lines(rel)
+    head = re.compile(rf"^\s*constant\s+{name}\s*:\s*\w+\s*\(\s*0\s+to\s+{length - 1}\s*\)\s*:=\s*\(", re.I)
+    starts = [i for i, l in enumerate(lines) if head.search(code(l))]
+    if len(starts) != 1:
+        problems.append(f"{Path(rel).name}: 'constant {name} : ...(0 to {length - 1}) := (' appears "
+                        f"{len(starts)} times, not once")
+        return None
+    text = head.sub("", code(lines[starts[0]]))
+    i = starts[0]
+    while ");" not in text and i + 1 < len(lines):
+        i += 1
+        text += " " + code(lines[i])
+    body = text.split(");", 1)[0]
+    values = [int(m.group(1), 16) if m.group(1) else int(m.group(2)) for m in VHDL_NUMBER.finditer(body)]
+    if "=>" in body or len(values) != length:
+        problems.append(f"{Path(rel).name}:{starts[0] + 1}: {name} isn't {length} plain numbers "
+                        f"({len(values)} read)")
+        return None
+    return values
+
+
+def check_flt():
+    """Returns (ok, summary, problems); line numbers are 1-based."""
+    problems = []
+    # flt.py run from its source, never from a cached .pyc: the check must see the file as it is now
+    flt = types.ModuleType("flt")
+    try:
+        exec(compile((ROOT / FLT_PY).read_text(encoding="utf-8"), str(ROOT / FLT_PY), "exec"), flt.__dict__)
+    except Exception as e:  # a broken flt.py is this check's failure, not a traceback
+        return False, None, [f"{FLT_PY}: can't be run: {e!r}"]
+    name = Path(FAULT_INJECT).name
+
+    # the F_ constants against FIELDS
+    consts, seen = {}, {}
+    magic = None
+    for n, l in enumerate(read_lines(FAULT_INJECT), 1):
+        m = F_CONST.match(code(l))
+        if m:
+            if m.group(1) in consts:
+                problems.append(f"{name}:{n}: F_{m.group(1)} is declared twice")
+            consts[m.group(1)] = (int(m.group(2)), n)
+        m = FLT_CONST.match(code(l))
+        if m:
+            seen[m.group(1).upper()] = (int(m.group(2)), n)
+        m = FLT_MAGIC.match(code(l))
+        if m:
+            magic = (bytes.fromhex(m.group(1))[::-1], n)
+    names = [f[0] for f in flt.FIELDS]
+    for f in sorted(set(names), key=names.index):
+        if names.count(f) != 1:
+            problems.append(f"{FLT_PY}: FIELDS has {f} {names.count(f)} times")
+    for fname, idx, length, mask in flt.FIELDS:
+        if fname not in consts:
+            problems.append(f"{FLT_PY}: FIELDS has {fname}, but {name} has no constant F_{fname}")
+        elif consts[fname][0] != idx:
+            problems.append(f"{name}:{consts[fname][1]}: F_{fname} is {consts[fname][0]}, "
+                            f"{FLT_PY}'s FIELDS says {idx}")
+    for cname, (value, n) in consts.items():
+        if cname not in names:
+            problems.append(f"{name}:{n}: F_{cname} = {value} has no entry in {FLT_PY}'s FIELDS")
+
+    # FIELDS tiles the field bytes, in order; a field ends where the core's next one starts
+    at = 0
+    for fname, idx, length, mask in flt.FIELDS:
+        if idx != at or length < 1:
+            problems.append(f"{FLT_PY}: {fname} is at {idx} with {length} byte(s); the fields before it end at {at}")
+        if not 0 < mask < 1 << (8 * max(length, 1)):
+            problems.append(f"{FLT_PY}: {fname}'s mask ${mask:X} doesn't fit {length} byte(s), or is 0")
+        at = idx + length
+    if at != flt.FIELD_BYTES:
+        problems.append(f"{FLT_PY}: FIELDS ends at byte {at}, not FIELD_BYTES = {flt.FIELD_BYTES}")
+    by_idx = sorted(v[0] for v in consts.values())
+    for fname, idx, length, mask in flt.FIELDS:
+        later = [i for i in by_idx if i > idx]
+        end = later[0] if later else flt.FIELD_BYTES
+        if fname in consts and consts[fname][0] == idx and idx + length != end:
+            problems.append(f"{FLT_PY}: {fname} has {length} byte(s), but {name}'s next field starts at {end}")
+
+    # the header's constants
+    for cname, mine in (("FLT_VERSION", flt.VERSION), ("FLT_BODY_LEN", flt.BODY_LEN), ("FLT_FILE_LEN", flt.FILE_LEN)):
+        if cname not in seen:
+            problems.append(f"{name}: no 'constant {cname} : natural := <n>;'")
+        elif seen[cname][0] != mine:
+            problems.append(f"{name}:{seen[cname][1]}: {cname} is {seen[cname][0]}, {FLT_PY} says {mine}")
+    if magic is None:
+        problems.append(f"{name}: no 'constant FLT_MAGIC : std_logic_vector(31 downto 0) := x\"........\";'")
+    elif magic[0] != flt.MAGIC:
+        problems.append(f"{name}:{magic[1]}: FLT_MAGIC's bytes are {magic[0]!r}, {FLT_PY}'s MAGIC is {flt.MAGIC!r}")
+    if flt.FILE_LEN - flt.BODY_LEN != flt.HEADER_LEN or flt.FIELD_BYTES > flt.BODY_LEN:
+        problems.append(f"{FLT_PY}: FILE_LEN, BODY_LEN, HEADER_LEN and FIELD_BYTES don't fit together")
+
+    # all 40 masks against the table byte_mask is held to
+    may_set = vhdl_table(TB_INJECT, "MAY_SET", 40, problems)
+    masks = flt.body_masks()
+    if may_set is not None:
+        if len(masks) != len(may_set):
+            problems.append(f"{FLT_PY}: body_masks() has {len(masks)} bytes, MAY_SET has {len(may_set)}")
+        for i, (mine, theirs) in enumerate(zip(masks, may_set)):
+            if mine != theirs:
+                problems.append(f"body byte {i}: {FLT_PY}'s mask is ${mine:02X}, "
+                                f"{Path(TB_INJECT).name}'s MAY_SET (byte_mask) says ${theirs:02X}")
+
+    # the two files the core is tested with
+    for table, mine, fields in (("REF", flt.REFERENCE_BYTES, flt.REFERENCE), ("NONE_FILE", flt.NONE_BYTES, {})):
+        theirs = vhdl_table(TB_FILE, table, 48, problems)
+        if theirs is not None and theirs != list(mine):
+            problems.append(f"{Path(TB_FILE).name}: {table} isn't {FLT_PY}'s bytes: "
+                            f"{' '.join(f'{b:02X}' for b in theirs)} against {mine.hex(' ').upper()}")
+        try:
+            packed = flt.pack(fields)
+        except ValueError as e:
+            problems.append(f"{FLT_PY}: pack({fields}) is refused: {e}")
+            continue
+        if packed != mine:
+            problems.append(f"{FLT_PY}: pack({fields}) is {packed.hex(' ').upper()}, not {mine.hex(' ').upper()}")
+        if not flt.check(mine)[0]:
+            problems.append(f"{FLT_PY}: check() refuses its own {table}: {flt.check(mine)[1]}")
+
+    return not problems, f"{flt.FIELD_BYTES} bytes, {len(flt.FIELDS)} fields", problems
+
+
 CHECKS = {
     "tags": check_tags,
     "wiring": check_wiring,
     "confstr": check_confstr,
     "bits": check_bits,
+    "flt": check_flt,
 }
 
 

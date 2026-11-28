@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""The reference writer and reader of a faults file (.flt, version 1) for
+the Atari800_Faults test core.
+
+    python sim/flt.py make <out.flt> [NAME=value ...] [--raw offset=value ...]
+    python sim/flt.py show <file>
+    python sim/flt.py --selftest
+
+make  writes a file with the named fields set and every other field 0. A
+      name is a FIELDS name, with or without "F_"; a value is decimal or
+      0x hex. A field of more than one byte (CART_BYTE, RAM_FLAKY_START)
+      takes one number, stored low byte first. make refuses a value with a
+      bit outside the field's "may set" mask, and an inert encoding (see
+      inert()). Each --raw then sets one byte of the finished file, at a
+      file offset 0-47, to a value 0-255, with no check and without
+      changing the sum: it is how a wrong file is made on purpose
+      (bad-version.flt is "--raw 4=2"; ruling PB18).
+show  prints what the core would do with the file (check()) and the fields
+      that are not 0. Its exit code is 1 for a file the core refuses.
+--selftest  prints "flt: selftest OK", or stops at the first failure.
+
+The format (the table is in rtl/common/a8core/fault_inject.vhd, and
+sim/check_static.py's flt check holds this file to it): 48 bytes. An
+8-byte header: "A8FL", the version (1), the body length (40), and the
+16-bit sum of the 40 body bytes, low byte first. Then the body: the 28
+field bytes of FIELDS, which are the core's 224-bit fault vector byte for
+byte, and 12 reserved bytes that must be 0. Every field's 0 is "no fault".
+
+check() applies the core's own rules (rtl/fault_file.vhd): the core
+refuses a file whole unless it is 48 bytes with the right magic, version,
+body length and sum and with no bit outside a byte's mask. A file of no
+bytes is not refused: it means "no faults".
+
+The writer is stricter than the core (ruling PB24). The core takes any
+file that passes check(); pack() also refuses an encoding that does
+nothing but still counts as a fault in the core, where any fault switches
+empty reads to F_EMPTY's model.
+"""
+
+import sys
+
+MAGIC = b"A8FL"
+VERSION = 1
+BODY_LEN = 40
+FILE_LEN = 48
+HEADER_LEN = FILE_LEN - BODY_LEN   # the body's file offset
+FIELD_BYTES = 28                   # the body's field bytes; the rest are reserved
+
+# (name, idx, length, mask): the body byte it starts at, its bytes, and the
+# bits it may set (a field of more than one byte: low byte first). In the
+# table's order.
+FIELDS = [
+    ("FLAGS0",          0, 1, 0xFF),
+    ("FLAGS1",          1, 1, 0x7F),
+    ("PIA_SEL",         2, 1, 0x0F),
+    ("PIA_LATE",        3, 1, 0xFF),
+    ("VCOUNT",          4, 1, 0x03),
+    ("EMPTY",           5, 1, 0x03),
+    ("OS_OUT",          6, 1, 0x0E),
+    ("OS_FLAKY_AT",     7, 1, 0x0F),
+    ("OS_FLAKY",        8, 1, 0xFF),
+    ("OS_STUCK0",       9, 1, 0xFF),
+    ("OS_STUCK1",      10, 1, 0xFF),
+    ("CART_STUCK0",    11, 1, 0xFF),
+    ("CART_STUCK1",    12, 1, 0xFF),
+    ("CART_OPEN",      13, 1, 0xFF),
+    ("CART_BYTE",      14, 3, 0x7FFFFF),
+    ("BUS_STUCK0",     17, 1, 0xFF),
+    ("BUS_STUCK1",     18, 1, 0xFF),
+    ("NOISE",          19, 1, 0x0F),
+    ("RAM_MISSING",    20, 1, 0x0F),
+    ("RAM_STUCK_AT",   21, 1, 0x0F),
+    ("RAM_STUCK0",     22, 1, 0xFF),
+    ("RAM_STUCK1",     23, 1, 0xFF),
+    ("RAM_FLAKY_AT",   24, 1, 0x0F),
+    ("RAM_FLAKY",      25, 1, 0xFF),
+    ("RAM_FLAKY_START", 26, 2, 0xFFFF),
+]
+BY_NAME = {name: (idx, length, mask) for name, idx, length, mask in FIELDS}
+
+# The groups of ruling PB24: (the byte that says where, the masks that say
+# which bits). One without the other does nothing.
+GROUPS = [
+    ("OS_FLAKY_AT", ["OS_FLAKY"]),
+    ("RAM_STUCK_AT", ["RAM_STUCK0", "RAM_STUCK1"]),
+    ("RAM_FLAKY_AT", ["RAM_FLAKY"]),
+]
+
+
+def body_masks():
+    """The 40 body bytes' masks: FIELDS byte by byte, then 0 for the reserved ones."""
+    masks = [0] * BODY_LEN
+    for _, idx, length, mask in FIELDS:
+        for k in range(length):
+            masks[idx + k] = (mask >> (8 * k)) & 0xFF
+    return masks
+
+
+def inert(fields):
+    """Why the fields hold an inert encoding, or None (ruling PB24).
+
+    An inert encoding changes no read or write by itself, but the core
+    counts it as a fault. The core doesn't refuse it; this writer does:
+    - PIA_SEL with a half of "01": bits 1:0 are the PIA's A0 and bits 3:2
+      its A1, "10" held at 0, "11" held at 1. "01" holds nothing. ($01,
+      $04 and $05 hold neither line; $06, $07, $09 and $0D hold one and
+      carry a stray bit in the other half.)
+    - a group's masks set while its _AT byte is 0, or its _AT byte set
+      while its masks are all 0.
+    """
+    sel = fields.get("PIA_SEL", 0)
+    if sel & 0x03 == 0x01 or sel & 0x0C == 0x04:
+        return f"PIA_SEL = ${sel:02X} is inert: a half of 01 holds nothing (10 holds at 0, 11 at 1)"
+    for at, masks in GROUPS:
+        where = fields.get(at, 0)
+        bits = [m for m in masks if fields.get(m, 0)]
+        if bits and not where:
+            return f"{' and '.join(bits)} set with {at} = 0 is inert: no place to apply"
+        if where and not bits:
+            return f"{at} set with {' and '.join(masks)} = 0 is inert: no bit to apply"
+    return None
+
+
+def pack(fields, raw=None):
+    """The 48 bytes of a file with these fields ({name: value}; the rest 0).
+
+    ValueError for an unknown name, a value outside its field's mask, or
+    an inert encoding. raw ({file offset: byte}) is applied last, with no
+    check and no new sum.
+    """
+    body = bytearray(BODY_LEN)
+    for name, value in fields.items():
+        if name not in BY_NAME:
+            raise ValueError(f"unknown field {name}; known: {', '.join(n for n, *_ in FIELDS)}")
+        idx, length, mask = BY_NAME[name]
+        if not isinstance(value, int) or value < 0 or value & ~mask:
+            raise ValueError(f"{name} = {value!r}: outside its mask ${mask:0{2 * length}X}")
+        body[idx:idx + length] = value.to_bytes(length, "little")
+    why = inert(fields)
+    if why:
+        raise ValueError(why)
+    data = bytearray(MAGIC + bytes([VERSION, BODY_LEN]) + (sum(body) & 0xFFFF).to_bytes(2, "little") + body)
+    for offset, value in (raw or {}).items():
+        if not 0 <= offset < FILE_LEN or not 0 <= value <= 0xFF:
+            raise ValueError(f"raw {offset}={value}: the offset is 0-{FILE_LEN - 1} and the value 0-255")
+        data[offset] = value
+    return bytes(data)
+
+
+def check(data):
+    """(accepted, why), by the core's own rules (rtl/fault_file.vhd)."""
+    if len(data) == 0:
+        return True, "empty file: no faults"
+    if len(data) != FILE_LEN:
+        return False, f"refused: {len(data)} bytes, not {FILE_LEN}"
+    if data[0:4] != MAGIC:
+        return False, f"refused: the magic is {data[0:4].hex(' ').upper()}, not {MAGIC.hex(' ').upper()} (A8FL)"
+    if data[4] != VERSION:
+        return False, f"refused: version {data[4]}, not {VERSION}"
+    if data[5] != BODY_LEN:
+        return False, f"refused: body length {data[5]}, not {BODY_LEN}"
+    body = data[HEADER_LEN:]
+    for i, (b, mask) in enumerate(zip(body, body_masks())):
+        if b & ~mask:
+            what = "a reserved byte" if i >= FIELD_BYTES else f"may set ${mask:02X}"
+            return False, f"refused: file offset {HEADER_LEN + i} (body byte {i}) is ${b:02X}: {what}"
+    want = int.from_bytes(data[6:8], "little")
+    if sum(body) & 0xFFFF != want:
+        return False, f"refused: the body's sum is ${sum(body) & 0xFFFF:04X}, the header says ${want:04X}"
+    if not any(body[:FIELD_BYTES]):
+        return True, "accepted: no faults"
+    return True, "accepted"
+
+
+def unpack(data):
+    """{name: value} for an accepted 48-byte file's fields, the zero ones included."""
+    body = data[HEADER_LEN:]
+    return {name: int.from_bytes(body[idx:idx + length], "little") for name, idx, length, _ in FIELDS}
+
+
+def number(text):
+    return int(text, 16) if text.lower().startswith("0x") else int(text, 10)
+
+
+def cmd_make(args):
+    if not args:
+        print("make: no output file")
+        return 2
+    out, fields, raw = args[0], {}, {}
+    i = 1
+    try:
+        while i < len(args):
+            is_raw = args[i] == "--raw"
+            if is_raw:
+                i += 1
+                if i == len(args):
+                    raise ValueError("--raw: no offset=value after it")
+            name, eq, value = args[i].partition("=")
+            if not eq:
+                raise ValueError(f"{args[i]}: expected NAME=value")
+            if is_raw:
+                raw[number(name)] = number(value)
+            else:
+                name = name[2:] if name.startswith("F_") else name
+                if name in fields:
+                    raise ValueError(f"{name} is given twice")
+                fields[name] = number(value)
+            i += 1
+        data = pack(fields, raw)
+    except ValueError as e:
+        print(f"make: {e}")
+        return 2
+    with open(out, "wb") as f:
+        f.write(data)
+    print(f"{out}: {len(data)} bytes, {check(data)[1]}")
+    return 0
+
+
+def cmd_show(args):
+    if len(args) != 1:
+        print("show: one file")
+        return 2
+    with open(args[0], "rb") as f:
+        data = f.read()
+    ok, why = check(data)
+    print(f"{args[0]}: {len(data)} bytes, {why}")
+    if ok and data:
+        fields = {n: v for n, v in unpack(data).items() if v}
+        for name, _, length, _ in FIELDS:
+            if name in fields:
+                print(f"    {name} = ${fields[name]:0{2 * length}X}")
+        if inert(fields):
+            print(f"    note: {inert(fields)}")
+    return 0 if ok else 1
+
+
+# the over-voltage set on an 800XL: a RAM bit D3 stuck at 0 in every bank,
+# the $E000 part's D0 flaky, PIA out, GTIA not there
+REFERENCE = {"FLAGS0": 0x90, "OS_FLAKY_AT": 4, "OS_FLAKY": 1, "RAM_STUCK_AT": 0x0F, "RAM_STUCK0": 8}
+REFERENCE_BYTES = bytes.fromhex(
+    "41 38 46 4C 01 28 AC 00"
+    " 90 00 00 00 00 00 00 04 01" + " 00" * 12 + " 0F 08" + " 00" * 17)
+NONE_BYTES = bytes.fromhex("41 38 46 4C 01 28 00 00" + " 00" * 40)
+
+
+def wrong_files():
+    """sim/tb_fault_file.vhd's wrong files: (its case, the bytes, a word of check()'s reason)."""
+    ref = REFERENCE_BYTES
+    again = pack(REFERENCE, {6: 0x58, 7: 0x01})   # the sum of two bodies
+    return [
+        ("refused_magic", pack(REFERENCE, {0: 0x40}), "magic"),
+        ("refused_version", pack(REFERENCE, {4: 2}), "version"),
+        ("refused_length", pack(REFERENCE, {5: 39}), "body length"),
+        ("refused_short", ref[:47], "47 bytes"),
+        ("refused_long", ref + b"\x00", "49 bytes"),
+        ("refused_sum (the header)", pack(REFERENCE, {6: 0xAD}), "sum"),
+        ("refused_sum (the body)", pack(REFERENCE, {8: 0x91}), "sum"),
+        ("refused_unknown_bit (a field)", pack(REFERENCE, {9: 0x80, 6: 0x2C, 7: 0x01}), "may set $7F"),
+        ("refused_unknown_bit (reserved)", pack(REFERENCE, {36: 0x01, 6: 0xAD}), "reserved"),
+        # long_file, as ruling PB5 has it: files a wrapping counter would accept
+        ("wrap_64", ref + bytes(16) + again, "112 bytes"),
+        ("wrap_256", ref + bytes(208) + again, "304 bytes"),
+    ]
+
+
+def selftest():
+    def refuses(fields, word):
+        try:
+            pack(fields)
+        except ValueError as e:
+            assert word in str(e), f"pack({fields}) refused with {e}, expected a reason with '{word}'"
+            return
+        raise AssertionError(f"pack({fields}) wasn't refused")
+
+    # the fields tile the 28 bytes, in order
+    at = 0
+    for name, idx, length, mask in FIELDS:
+        assert idx == at, f"{name} starts at {idx}, expected {at}"
+        assert 0 < mask < 1 << (8 * length), f"{name}'s mask doesn't fit its {length} byte(s)"
+        at += length
+    assert at == FIELD_BYTES and len(FIELDS) == 25 and len(BY_NAME) == 25
+    assert len(body_masks()) == BODY_LEN and not any(body_masks()[FIELD_BYTES:])
+    assert HEADER_LEN == 8 and len(MAGIC) == 4
+
+    # the two files of the plan, byte for byte
+    assert len(REFERENCE_BYTES) == FILE_LEN and len(NONE_BYTES) == FILE_LEN
+    assert pack(REFERENCE) == REFERENCE_BYTES, pack(REFERENCE).hex(" ")
+    assert pack({}) == NONE_BYTES, pack({}).hex(" ")
+    assert check(REFERENCE_BYTES) == (True, "accepted")
+    assert check(NONE_BYTES) == (True, "accepted: no faults")
+    assert check(b"") == (True, "empty file: no faults")
+    assert unpack(REFERENCE_BYTES) == {**{n: 0 for n, *_ in FIELDS}, **REFERENCE}
+
+    # the testbench's wrong files, each refused for its own reason
+    files = wrong_files()
+    assert len(files) == 11
+    for case, data, word in files:
+        ok, why = check(data)
+        assert not ok, f"{case}: accepted"
+        assert why.startswith("refused: ") and word in why, f"{case}: '{why}', expected a reason with '{word}'"
+    ok, why = check(pack(REFERENCE, {7: 0x01}))   # the sum's high byte alone
+    assert not ok and "sum" in why, why
+
+    # every bit of the body alone, the sum right: accepted if the mask has it
+    masks = body_masks()
+    for i in range(BODY_LEN):
+        for bit in range(8):
+            data = pack({}, {HEADER_LEN + i: 1 << bit, 6: 1 << bit})
+            assert check(data)[0] == bool(masks[i] & (1 << bit)), f"body byte {i} bit {bit}"
+    # every mask at once: the sum needs its high byte
+    full = {name: mask for name, _, _, mask in FIELDS if name != "PIA_SEL"}
+    full["PIA_SEL"] = 0x0F
+    data = pack(full)
+    assert list(data[HEADER_LEN:]) == masks and check(data) == (True, "accepted")
+    assert int.from_bytes(data[6:8], "little") == sum(masks) > 0xFF
+    assert unpack(data) == full
+
+    # more than one byte: low byte first
+    data = pack({"FLAGS1": 0x40, "CART_BYTE": 0x02BEFF, "RAM_FLAKY_AT": 1, "RAM_FLAKY": 2, "RAM_FLAKY_START": 0x0102})
+    assert data[8 + 14:8 + 17] == bytes([0xFF, 0xBE, 0x02]) and data[8 + 26:8 + 28] == bytes([0x02, 0x01])
+
+    # what pack refuses
+    refuses({"NOPE": 1}, "unknown field")
+    refuses({"FLAGS1": 0x80}, "outside its mask")
+    refuses({"OS_OUT": 0x01}, "outside its mask")
+    refuses({"CART_BYTE": 0x800000}, "outside its mask")
+    refuses({"NOISE": 16}, "outside its mask")
+    refuses({"VCOUNT": -1}, "outside its mask")
+    for sel in range(16):  # ruling PB24: a half of 01
+        if sel & 3 == 1 or (sel >> 2) & 3 == 1:
+            refuses({"PIA_SEL": sel}, "inert")
+        else:
+            assert check(pack({"PIA_SEL": sel}))[0]
+    assert [s for s in range(16) if inert({"PIA_SEL": s})] == [1, 4, 5, 6, 7, 9, 13]
+    refuses({"OS_FLAKY": 1}, "inert")
+    refuses({"OS_FLAKY_AT": 4}, "inert")
+    refuses({"RAM_STUCK0": 8}, "inert")
+    refuses({"RAM_STUCK1": 8}, "inert")
+    refuses({"RAM_STUCK_AT": 1}, "inert")
+    refuses({"RAM_FLAKY": 1}, "inert")
+    refuses({"RAM_FLAKY_AT": 1}, "inert")
+    pack({"RAM_STUCK_AT": 1, "RAM_STUCK1": 8})
+    pack({"PIA_LATE": 30, "CART_BYTE": 5, "RAM_FLAKY_START": 9, "EMPTY": 3})  # value only: no fault, not inert
+    # the core doesn't refuse an inert file (PB24): check() takes one made raw
+    assert check(pack({}, {8 + 2: 0x01, 6: 0x01})) == (True, "accepted")
+    assert check(pack({}, {8 + 8: 0x01, 6: 0x01})) == (True, "accepted")
+
+    # raw: no check, no new sum
+    bad = pack(REFERENCE, {4: 2})
+    assert bad[:4] + bad[5:] == REFERENCE_BYTES[:4] + REFERENCE_BYTES[5:] and bad[4] == 2
+    refuses_raw = [{48: 0}, {-1: 0}, {0: 256}]
+    for raw in refuses_raw:
+        try:
+            pack({}, raw)
+        except ValueError:
+            continue
+        raise AssertionError(f"pack({{}}, {raw}) wasn't refused")
+
+    print("flt: selftest OK")
+    return 0
+
+
+def main(argv):
+    if argv == ["--selftest"]:
+        return selftest()
+    if argv and argv[0] == "make":
+        return cmd_make(argv[1:])
+    if argv and argv[0] == "show":
+        return cmd_show(argv[1:])
+    print(__doc__.split("\n\n")[1])
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
