@@ -267,6 +267,17 @@ begin
 		cart_select <= x"00";
 		settle;
 
+		-- the 800, 48K, a 16K cartridge at $8000 (RD4 and RD5)
+		start_case("tags_800_cart16k");
+		ram_select <= "011";
+		cart_select <= "00100001";
+		settle;
+		tag(x"8000", SRC_CART);
+		tag(x"9FFF", SRC_CART);
+		tag(x"A000", SRC_CART);
+		cart_select <= x"00";
+		settle;
+
 		-- an XL, 64K: PORTB picks OS ROM, self-test and BASIC or RAM
 		start_case("tags_xl_64k");
 		atari800mode <= '0';
