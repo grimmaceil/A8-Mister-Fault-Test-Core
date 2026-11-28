@@ -200,7 +200,7 @@ ENTITY atari800core IS
 		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
-		FAULT_CONFIG : IN STD_LOGIC_VECTOR(15 downto 0) := (others => '0'); -- faults: fault_inject's CONFIG; 0 = no fault
+		FAULT_CONFIG : IN STD_LOGIC_VECTOR(223 downto 0) := (others => '0'); -- faults: fault_inject's FAULTS, the fault vector; 0 = no fault
 
 		-- debugging
 		freezer_state_out: out std_logic_vector(2 downto 0);
@@ -736,7 +736,7 @@ PORT MAP(CLK => CLK,
 -- faults: reads faulted only on the way to the CPU, ANTIC and GTIA (PBI_SNOOP_DATA, the HPS's view, stays raw);
 -- writes only on the way into pokeym and pia1. With FAULT_CONFIG = 0 every output equals its input.
 fault1 : entity work.fault_inject
-PORT MAP(CLK => CLK, RESET_N => RESET_N, CONFIG => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
+PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
   ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
   DATA_IN => MEMORY_DATA(7 downto 0), DATA_OUT => MEMORY_DATA_F,
   CPU_READY => MEMORY_READY_CPU, ANTIC_READY => MEMORY_READY_ANTIC, ENABLE_179 => ANTIC_ENABLE_179,

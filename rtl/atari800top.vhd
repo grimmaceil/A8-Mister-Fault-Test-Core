@@ -107,7 +107,7 @@ PORT
 	VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 	VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 	VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
-	FAULT_CONFIG : IN STD_LOGIC_VECTOR(15 downto 0) := (others => '0'); -- faults: to atari800core
+	FAULT_CONFIG : IN STD_LOGIC_VECTOR(223 downto 0) := (others => '0'); -- faults: the fault vector, to atari800core
 
 	CPU_HALT   : OUT STD_LOGIC;
 	JOY1X      : IN  STD_LOGIC_VECTOR(7 downto 0);

@@ -16,7 +16,7 @@
 --   rd_antic(...)      the same with ANTIC_READY '1', CPU_READY '0'
 --   wr(a, d)           one clock with CPU_READY '1', CPU_WRITE_N '0',
 --                      ADDR a, WRITE_DATA d
---   cfg(...)           CONFIG <= make_config(...), then 3 clocks
+--   cfg(...)           FAULTS <= menu_to_wide(make_config(...)), then 3 clocks
 --   reset              RESET_N '0' for 2 clocks
 -- Inputs change just after a rising edge; outputs are checked at the
 -- falling edge. The first failed check stops the run (GHDL
@@ -39,7 +39,7 @@ architecture sim of tb_fault_inject is
 	signal running : boolean := true;
 
 	signal RESET_N        : std_logic := '1';
-	signal CONFIG         : std_logic_vector(15 downto 0) := x"0000";
+	signal FAULTS         : fault_vec := (others => '0');
 	signal ATARI800MODE   : std_logic := '1';
 	signal ADDR           : std_logic_vector(15 downto 0) := x"0000";
 	signal READ_SOURCE    : std_logic_vector(2 downto 0) := SRC_OTHER;
@@ -103,6 +103,15 @@ architecture sim of tb_fault_inject is
 	constant OS_FIRST : addr_list(0 to 3) := (x"C000", x"D800", x"E000", x"F000");
 	constant OS_LAST  : addr_list(0 to 3) := (x"CFFF", x"DFFF", x"EFFF", x"FFFF");
 
+	-- the .flt body's "May set" column, bytes 0 to 39 (masks_kat)
+	type nat_list is array (natural range <>) of natural;
+	constant MAY_SET : nat_list(0 to 39) := (
+		16#FF#, 16#7F#, 16#0F#, 16#FF#, 16#03#, 16#03#, 16#0E#, 16#0F#,   -- flags 0, 1; PIA sel, late; VCOUNT; empty; OS out, flaky at
+		16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#,   -- OS flaky, stuck 0, 1; cart stuck 0, 1; open; cart byte
+		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#0F#, 16#0F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at, 0, 1
+		16#0F#, 16#FF#, 16#FF#, 16#FF#,                                   -- RAM flaky at, flaky, start
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);                              -- reserved
+
 	-- pia_ddr_ff: PIA_RD_OUT = PIA_RD_IN and PIA_WR_OUT = PIA_WR_IN on every clock
 	signal pia_pass_chk : boolean := false;
 
@@ -113,7 +122,7 @@ begin
 	port map (
 		CLK            => clk,
 		RESET_N        => RESET_N,
-		CONFIG         => CONFIG,
+		FAULTS         => FAULTS,
 		ATARI800MODE   => ATARI800MODE,
 		ADDR           => ADDR,
 		READ_SOURCE    => READ_SOURCE,
@@ -171,6 +180,10 @@ begin
 		variable pick, code, bnk, dbt, emp : natural;
 		variable nflip : natural;
 
+		constant Z : fault_vec := (others => '0');
+		variable wv, we, wf, wm : fault_vec;   -- a vector, the expected one, a file's, the menu's
+		variable bmask : natural;
+
 		procedure start_case(n : string) is
 		begin
 			deallocate(cname);
@@ -225,7 +238,7 @@ begin
 			CPU_WRITE_N <= '1';
 		end bus_idle;
 
-		-- n clocks of random inputs, with CONFIG as it stands: every clock,
+		-- n clocks of random inputs, with FAULTS as it stands: every clock,
 		-- every output equals its input. A quarter of the clocks have
 		-- CART_OFFSET = CART_BYTE. Ends with the bus idle and the taps' inputs 0.
 		procedure identity_check(n : positive) is
@@ -252,25 +265,25 @@ begin
 				rnd(r1);   ENABLE_179 <= r1(0);
 				wait until falling_edge(clk);
 				assert DATA_OUT = DATA_IN
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i) & ", ADDR "
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR "
 					       & hex(ADDR) & ", READ_SOURCE " & bin(READ_SOURCE) & ", CART_OFFSET " & hex(CART_OFFSET)
 					       & ": DATA_OUT " & hex(DATA_OUT) & " /= DATA_IN " & hex(DATA_IN)
 					severity error;
 				assert POKEY_WR_OUT = POKEY_WR_IN
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i)
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i)
 					       & ": POKEY_WR_OUT /= POKEY_WR_IN" severity error;
 				assert POKEY_DATA_OUT = WRITE_DATA
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i) & ", ADDR "
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR "
 					       & hex(ADDR) & ": POKEY_DATA_OUT " & hex(POKEY_DATA_OUT) & " /= WRITE_DATA " & hex(WRITE_DATA)
 					severity error;
 				assert PIA_RD_OUT = PIA_RD_IN
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i)
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i)
 					       & ": PIA_RD_OUT /= PIA_RD_IN" severity error;
 				assert PIA_WR_OUT = PIA_WR_IN
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i)
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i)
 					       & ": PIA_WR_OUT /= PIA_WR_IN" severity error;
 				assert PIA_ADDR_OUT = ADDR(1 downto 0)
-					report cname.all & ": CONFIG " & hex(CONFIG) & ", clock " & integer'image(i) & ", ADDR "
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR "
 					       & hex(ADDR) & ": PIA_ADDR_OUT " & bin(PIA_ADDR_OUT)
 					severity error;
 				wait until rising_edge(clk);
@@ -293,7 +306,7 @@ begin
 
 		procedure cfg(chip, ram, bank, dbit, empty : natural) is
 		begin
-			CONFIG <= make_config(chip, ram, bank, dbit, empty);
+			FAULTS <= menu_to_wide(make_config(chip, ram, bank, dbit, empty));
 			clocks(3);
 		end cfg;
 
@@ -498,6 +511,32 @@ begin
 			ENABLE_179 <= '0';
 		end pulses;
 
+
+		-- the package's functions (no clock): got = want, bit for bit
+		procedure vec_is(what : string; got, want : fault_vec) is
+		begin
+			assert got = want
+				report cname.all & ": " & what & " = " & hex(got) & ", expected " & hex(want)
+				severity error;
+		end vec_is;
+
+		procedure byte_is(what : string; got : std_logic_vector(7 downto 0); want : natural) is
+		begin
+			assert got = std_logic_vector(to_unsigned(want, 8))
+				report cname.all & ": " & what & " = " & hex(got) & ", expected "
+				       & hex(std_logic_vector(to_unsigned(want, 8)))
+				severity error;
+		end byte_is;
+
+		-- menu_to_wide of a chip code alone (RAM None, "Empty reads" 0):
+		-- bytes i1 and i2 hold v1 and v2, every other byte $00
+		procedure chip_kat(chip, i1, v1, i2, v2 : natural) is
+		begin
+			vec_is("menu_to_wide(chip " & integer'image(chip) & ")",
+			       menu_to_wide(make_config(chip, RAM_NONE, 0, 0, 0)),
+			       with_byte(with_byte(Z, i1, v1), i2, v2));
+		end chip_kat;
+
 	begin
 		wait until rising_edge(clk);
 		reset;
@@ -516,8 +555,305 @@ begin
 			severity error;
 
 		---------------------------------------------------------------
+		-- the vector's layout: byte idx at bits 8*idx+7 downto 8*idx
+		start_case("vec_layout");
+		wv := with_byte(Z, 27, 16#A5#);
+		assert wv(223 downto 216) = x"A5" and wv(215 downto 0) = Z(215 downto 0)
+			report cname.all & ": with_byte(0, 27, $A5) = " & hex(wv) severity error;
+		wv := with_byte(wv, 0, 16#3C#);
+		assert wv(7 downto 0) = x"3C" and wv(223 downto 216) = x"A5" and wv(215 downto 8) = Z(215 downto 8)
+			report cname.all & ": with_byte(.., 0, $3C) = " & hex(wv) severity error;
+		byte_is("fbyte(wv, 27)", fbyte(wv, 27), 16#A5#);
+		byte_is("fbyte(wv, 0)", fbyte(wv, 0), 16#3C#);
+		byte_is("fbyte(wv, 1)", fbyte(wv, 1), 0);
+		vec_is("with_byte(wv, 27, 0) then (wv, 0, 0)", with_byte(with_byte(wv, 27, 0), 0, 0), Z);
+		assert FLT_MAGIC(7 downto 0) = x"41" and FLT_MAGIC(15 downto 8) = x"38"
+		       and FLT_MAGIC(23 downto 16) = x"46" and FLT_MAGIC(31 downto 24) = x"4C"
+			report cname.all & ": FLT_MAGIC isn't A8FL with its first byte in bits 7:0: " & hex(FLT_MAGIC)
+			severity error;
+		assert FLT_VERSION = 1 and FLT_BODY_LEN = 40 and FLT_FILE_LEN = 48
+			report cname.all & ": FLT_VERSION, FLT_BODY_LEN or FLT_FILE_LEN" severity error;
+
+		---------------------------------------------------------------
+		start_case("vec_kat");
+		-- chip 21, RAM bit stuck at 0, bank 2, D4, random
+		wv := menu_to_wide(x"AAA6");
+		byte_is("AAA6: F_FLAGS1", fbyte(wv, F_FLAGS1), 16#40#);
+		byte_is("AAA6: F_CART_BYTE", fbyte(wv, F_CART_BYTE), 16#FF#);
+		byte_is("AAA6: F_CART_BYTE + 1", fbyte(wv, F_CART_BYTE + 1), 16#BE#);
+		byte_is("AAA6: F_CART_BYTE + 2", fbyte(wv, F_CART_BYTE + 2), 16#02#);
+		byte_is("AAA6: F_RAM_STUCK_AT", fbyte(wv, F_RAM_STUCK_AT), 16#02#);
+		byte_is("AAA6: F_RAM_STUCK0", fbyte(wv, F_RAM_STUCK0), 16#10#);
+		byte_is("AAA6: F_EMPTY", fbyte(wv, F_EMPTY), 16#03#);
+		we := with_byte(Z, F_FLAGS1, 16#40#);
+		we := with_byte(we, F_CART_BYTE, 16#FF#);
+		we := with_byte(we, F_CART_BYTE + 1, 16#BE#);
+		we := with_byte(we, F_CART_BYTE + 2, 16#02#);
+		we := with_byte(we, F_RAM_STUCK_AT, 16#02#);
+		we := with_byte(we, F_RAM_STUCK0, 16#10#);
+		we := with_byte(we, F_EMPTY, 16#03#);
+		vec_is("menu_to_wide($AAA6)", wv, we);              -- every other byte $00
+		-- POKEY out, $FF
+		vec_is("menu_to_wide($4004)", menu_to_wide(x"4004"),
+		       with_byte(with_byte(Z, F_FLAGS0, 16#01#), F_EMPTY, 16#02#));
+		vec_is("menu_to_wide(RAM missing, all banks)", menu_to_wide(make_config(0, RAM_MISSING, 0, 0, 0)),
+		       with_byte(Z, F_RAM_MISSING, 16#0F#));
+		-- every chip code alone
+		chip_kat(0, 0, 0, 0, 0);
+		chip_kat(CHIP_OS_D800_OUT, F_OS_OUT, 16#02#, F_OS_OUT, 16#02#);
+		chip_kat(CHIP_OS_E000_OUT, F_OS_OUT, 16#04#, F_OS_OUT, 16#04#);
+		chip_kat(CHIP_OS_F000_OUT, F_OS_OUT, 16#08#, F_OS_OUT, 16#08#);
+		chip_kat(CHIP_OS_C000_FLAKY, F_OS_FLAKY_AT, 16#01#, F_OS_FLAKY, 16#01#);
+		chip_kat(CHIP_OS_D800_FLAKY, F_OS_FLAKY_AT, 16#02#, F_OS_FLAKY, 16#01#);
+		chip_kat(CHIP_OS_E000_FLAKY, F_OS_FLAKY_AT, 16#04#, F_OS_FLAKY, 16#01#);
+		chip_kat(CHIP_OS_F000_FLAKY, F_OS_FLAKY_AT, 16#08#, F_OS_FLAKY, 16#01#);
+		chip_kat(CHIP_POKEY_OUT, F_FLAGS0, 16#01#, F_FLAGS0, 16#01#);
+		chip_kat(CHIP_POKEY_RANDOM_T1, F_FLAGS0, 16#02#, F_FLAGS0, 16#02#);
+		chip_kat(CHIP_POKEY_T4, F_FLAGS0, 16#04#, F_FLAGS0, 16#04#);
+		chip_kat(CHIP_PIA_DDR_FF, F_FLAGS0, 16#20#, F_FLAGS0, 16#20#);
+		chip_kat(CHIP_PIA_OUT, F_FLAGS0, 16#10#, F_FLAGS0, 16#10#);
+		chip_kat(CHIP_PIA_A0_0, F_PIA_SEL, 16#02#, F_PIA_SEL, 16#02#);
+		chip_kat(CHIP_PIA_A0_1, F_PIA_SEL, 16#03#, F_PIA_SEL, 16#03#);
+		chip_kat(CHIP_PIA_A1_0, F_PIA_SEL, 16#08#, F_PIA_LATE, 16#00#);
+		chip_kat(CHIP_PIA_A1_1, F_PIA_SEL, 16#0C#, F_PIA_LATE, 16#00#);
+		chip_kat(CHIP_GTIA_COLL, F_FLAGS0, 16#40#, F_FLAGS0, 16#40#);
+		chip_kat(CHIP_VCOUNT_0, F_VCOUNT, 1, F_VCOUNT, 1);
+		chip_kat(CHIP_VCOUNT_200, F_VCOUNT, 2, F_VCOUNT, 2);
+		chip_kat(CHIP_VCOUNT_TOP128, F_VCOUNT, 3, F_VCOUNT, 3);
+		chip_kat(CHIP_PIA_A1_0_LATE, F_PIA_SEL, 16#08#, F_PIA_LATE, 16#1E#);
+		chip_kat(CHIP_PIA_A1_1_LATE, F_PIA_SEL, 16#0C#, F_PIA_LATE, 16#1E#);
+		-- chip 4-7 take the data bit; with no RAM fault it goes nowhere else
+		vec_is("menu_to_wide(chip 6, D5)", menu_to_wide(make_config(6, 0, 0, 5, 0)),
+		       with_byte(with_byte(Z, F_OS_FLAKY_AT, 16#04#), F_OS_FLAKY, 16#20#));
+		-- spare codes, and both slots None with the other fields set: nothing but "Empty reads"
+		for c in 24 to 31 loop
+			vec_is("menu_to_wide(chip " & integer'image(c) & ")", menu_to_wide(make_config(c, 0, 0, 0, 0)), Z);
+			vec_is("menu_to_wide(chip " & integer'image(c) & ", bank 7, D7, random)",
+			       menu_to_wide(make_config(c, 0, 7, 7, 3)), with_byte(Z, F_EMPTY, 3));
+		end loop;
+		vec_is("menu_to_wide(chip 0, bank 3, D6, last bus)", menu_to_wide(make_config(0, 0, 3, 6, 1)),
+		       with_byte(Z, F_EMPTY, 1));
+		-- the RAM slot: bank 1-4 is one bank, 0 and 5-7 are all four; the data bit is a mask
+		for b in 0 to 7 loop
+			if b >= 1 and b <= 4 then
+				bmask := 2 ** (b - 1);
+			else
+				bmask := 16#0F#;
+			end if;
+			for d in 0 to 7 loop
+				vec_is("menu_to_wide(RAM stuck at 0, bank " & integer'image(b) & ", D" & integer'image(d) & ")",
+				       menu_to_wide(make_config(0, RAM_STUCK0, b, d, 0)),
+				       with_byte(with_byte(Z, F_RAM_STUCK_AT, bmask), F_RAM_STUCK0, 2 ** d));
+				vec_is("menu_to_wide(RAM stuck at 1, bank " & integer'image(b) & ", D" & integer'image(d) & ")",
+				       menu_to_wide(make_config(0, RAM_STUCK1, b, d, 0)),
+				       with_byte(with_byte(Z, F_RAM_STUCK_AT, bmask), F_RAM_STUCK1, 2 ** d));
+				vec_is("menu_to_wide(RAM missing, bank " & integer'image(b) & ", D" & integer'image(d) & ")",
+				       menu_to_wide(make_config(0, RAM_MISSING, b, d, 0)),
+				       with_byte(Z, F_RAM_MISSING, bmask));
+			end loop;
+		end loop;
+
+		---------------------------------------------------------------
+		-- the file's vector and the menu's (decision 4; rulings PB19-PB21).
+		-- wf is the reference file: a RAM bit D3 stuck at 0 in every bank,
+		-- the $E000 part's D0 flaky, PIA out, GTIA not there.
+		start_case("merge_or");
+		wf := with_byte(Z, F_FLAGS0, 16#90#);
+		wf := with_byte(wf, F_OS_FLAKY_AT, 16#04#);
+		wf := with_byte(wf, F_OS_FLAKY, 16#01#);
+		wf := with_byte(wf, F_RAM_STUCK_AT, 16#0F#);
+		wf := with_byte(wf, F_RAM_STUCK0, 16#08#);
+		wm := menu_to_wide(make_config(CHIP_VCOUNT_0, RAM_STUCK1, 3, 1, EMPTY_RANDOM));
+		-- the file's RAM stuck group stands alone (PB20: no D1 stuck at 1
+		-- in every bank, which neither asked for); VCOUNT is the menu's;
+		-- "Empty reads" is the file's (PB21)
+		vec_is("merge_faults(reference, VCOUNT 0 + RAM stuck at 1)", merge_faults(wf, wm), with_byte(wf, F_VCOUNT, 1));
+		byte_is("F_FLAGS0", fbyte(merge_faults(wf, wm), F_FLAGS0), 16#90#);
+		byte_is("F_RAM_STUCK_AT", fbyte(merge_faults(wf, wm), F_RAM_STUCK_AT), 16#0F#);
+		byte_is("F_RAM_STUCK0", fbyte(merge_faults(wf, wm), F_RAM_STUCK0), 16#08#);
+		byte_is("F_RAM_STUCK1", fbyte(merge_faults(wf, wm), F_RAM_STUCK1), 0);
+		byte_is("F_VCOUNT", fbyte(merge_faults(wf, wm), F_VCOUNT), 1);
+		byte_is("F_EMPTY", fbyte(merge_faults(wf, wm), F_EMPTY), 0);
+		byte_is("F_OS_FLAKY_AT", fbyte(merge_faults(wf, wm), F_OS_FLAKY_AT), 16#04#);
+		-- flags OR: the menu's POKEY out joins the file's PIA and GTIA
+		wm := menu_to_wide(make_config(CHIP_POKEY_OUT, RAM_MISSING, 2, 0, EMPTY_FF));
+		we := with_byte(wf, F_FLAGS0, 16#91#);
+		we := with_byte(we, F_RAM_MISSING, 16#02#);
+		vec_is("merge_faults(reference, POKEY out + RAM missing bank 2)", merge_faults(wf, wm), we);
+		-- nothing from the menu: the file as it is; nothing from the file: the menu as it is
+		vec_is("merge_faults(reference, 0)", merge_faults(wf, Z), wf);
+		wm := menu_to_wide(x"AAA6");
+		vec_is("merge_faults(0, $AAA6)", merge_faults(Z, wm), wm);
+		vec_is("merge_faults(0, 0)", merge_faults(Z, Z), Z);
+		-- every ORed byte, a bit from each side
+		for i in 0 to 27 loop
+			if i = F_FLAGS0 or i = F_FLAGS1 or i = F_OS_OUT or i = F_OS_STUCK0 or i = F_OS_STUCK1
+			   or i = F_CART_STUCK0 or i = F_CART_STUCK1 or i = F_CART_OPEN or i = F_BUS_STUCK0
+			   or i = F_BUS_STUCK1 or i = F_RAM_MISSING or i = F_RAM_FLAKY_AT or i = F_RAM_FLAKY then
+				byte_is("merge_faults: ORed byte " & integer'image(i),
+				        fbyte(merge_faults(with_byte(Z, i, 16#02#), with_byte(Z, i, 16#08#)), i), 16#0A#);
+			end if;
+		end loop;
+
+		---------------------------------------------------------------
+		-- (PB20) a group the file sets is the file's alone; one it leaves
+		-- unset is the menu's
+		start_case("merge_groups");
+		wf := with_byte(Z, F_FLAGS0, 16#10#);             -- a file with no RAM stuck and no OS flaky group
+		wm := menu_to_wide(make_config(CHIP_OS_D800_FLAKY, RAM_STUCK1, 3, 1, 0));
+		we := with_byte(wf, F_RAM_STUCK_AT, 16#04#);
+		we := with_byte(we, F_RAM_STUCK1, 16#02#);
+		we := with_byte(we, F_OS_FLAKY_AT, 16#02#);
+		we := with_byte(we, F_OS_FLAKY, 16#02#);
+		vec_is("merge_faults(PIA out, OS $D800 D1 flaky + RAM bank 3 D1 stuck at 1)", merge_faults(wf, wm), we);
+		wf := with_byte(wf, F_OS_FLAKY_AT, 16#04#);        -- the file's own OS flaky group: $E000, D0
+		wf := with_byte(wf, F_OS_FLAKY, 16#01#);
+		we := with_byte(wf, F_RAM_STUCK_AT, 16#04#);
+		we := with_byte(we, F_RAM_STUCK1, 16#02#);
+		vec_is("merge_faults(file OS flaky, menu OS flaky)", merge_faults(wf, wm), we);
+		wf := with_byte(Z, F_RAM_STUCK_AT, 16#01#);       -- the file's own RAM stuck group: bank 1, D7 at 1
+		wf := with_byte(wf, F_RAM_STUCK1, 16#80#);
+		wm := menu_to_wide(make_config(0, RAM_STUCK0, 0, 2, 0));
+		vec_is("merge_faults(file RAM stuck, menu RAM stuck)", merge_faults(wf, wm), wf);
+		-- the menu's RAM missing is no part of the stuck group: it still joins
+		wm := menu_to_wide(make_config(0, RAM_MISSING, 4, 2, 0));
+		vec_is("merge_faults(file RAM stuck, menu RAM missing)", merge_faults(wf, wm), with_byte(wf, F_RAM_MISSING, 16#08#));
+
+		---------------------------------------------------------------
+		start_case("merge_menu_wins");
+		wf := with_byte(Z, F_PIA_SEL, 16#07#);            -- A0 held at 1, A1 free
+		wf := with_byte(wf, F_PIA_LATE, 9);
+		wf := with_byte(wf, F_VCOUNT, 3);
+		wm := menu_to_wide(make_config(CHIP_PIA_A1_0_LATE, 0, 0, 0, 0));
+		wv := merge_faults(wf, wm);
+		byte_is("F_PIA_SEL", fbyte(wv, F_PIA_SEL), 16#0B#);   -- A0 the file's, A1 the menu's "10"
+		byte_is("F_PIA_LATE", fbyte(wv, F_PIA_LATE), 30);
+		byte_is("F_VCOUNT", fbyte(wv, F_VCOUNT), 3);
+		we := with_byte(wf, F_PIA_SEL, 16#0B#);
+		we := with_byte(we, F_PIA_LATE, 30);
+		vec_is("merge_faults(A0 at 1 late 9 VCOUNT 3, A1 at 0 from 30 s)", wv, we);
+		-- the menu's A1 "at once" beats the file's late A1: late 0, not the file's 9
+		wf := with_byte(Z, F_PIA_SEL, 16#0C#);
+		wf := with_byte(wf, F_PIA_LATE, 9);
+		wv := merge_faults(wf, menu_to_wide(make_config(CHIP_PIA_A1_0, 0, 0, 0, 0)));
+		byte_is("F_PIA_SEL", fbyte(wv, F_PIA_SEL), 16#08#);
+		byte_is("F_PIA_LATE", fbyte(wv, F_PIA_LATE), 0);
+		-- the menu's A0 leaves the file's A1 and its delay alone
+		wv := merge_faults(wf, menu_to_wide(make_config(CHIP_PIA_A0_1, 0, 0, 0, 0)));
+		byte_is("F_PIA_SEL", fbyte(wv, F_PIA_SEL), 16#0F#);
+		byte_is("F_PIA_LATE", fbyte(wv, F_PIA_LATE), 9);
+		-- the menu's A0 replaces the file's A0 half: "10" over "11" is "10", not the two ORed
+		wf := with_byte(Z, F_PIA_SEL, 16#03#);
+		wv := merge_faults(wf, menu_to_wide(make_config(CHIP_PIA_A0_0, 0, 0, 0, 0)));
+		byte_is("F_PIA_SEL", fbyte(wv, F_PIA_SEL), 16#02#);
+		-- the menu's VCOUNT beats the file's
+		wf := with_byte(Z, F_VCOUNT, 3);
+		wv := merge_faults(wf, menu_to_wide(make_config(CHIP_VCOUNT_200, 0, 0, 0, 0)));
+		byte_is("F_VCOUNT", fbyte(wv, F_VCOUNT), 2);
+		-- the file's alone: F_NOISE and F_RAM_FLAKY_START
+		wf := with_byte(Z, F_NOISE, 5);
+		wf := with_byte(wf, F_RAM_FLAKY_START, 16#34#);
+		wf := with_byte(wf, F_RAM_FLAKY_START + 1, 16#12#);
+		wm := with_byte(Z, F_NOISE, 2);                   -- (no menu pick gives these: a made-up menu vector)
+		wm := with_byte(wm, F_RAM_FLAKY_START, 16#FF#);
+		wm := with_byte(wm, F_RAM_FLAKY_START + 1, 16#FF#);
+		vec_is("merge_faults: F_NOISE and F_RAM_FLAKY_START", merge_faults(wf, wm), wf);
+
+		---------------------------------------------------------------
+		start_case("merge_cart_byte");
+		wf := with_byte(Z, F_FLAGS1, 16#40#);
+		wf := with_byte(wf, F_CART_BYTE, 16#45#);
+		wf := with_byte(wf, F_CART_BYTE + 1, 16#23#);
+		wf := with_byte(wf, F_CART_BYTE + 2, 16#01#);
+		wm := menu_to_wide(make_config(CHIP_CART_BYTE, 0, 0, 0, EMPTY_RANDOM));
+		wv := merge_faults(wf, wm);
+		vec_is("merge_faults(cart byte $012345, chip 21)", wv, wf);   -- the offset and "Empty reads" the file's
+		-- no file: the menu's offset and the menu's "Empty reads"
+		wv := merge_faults(Z, wm);
+		byte_is("F_CART_BYTE", fbyte(wv, F_CART_BYTE), CART_BYTE mod 256);
+		byte_is("F_CART_BYTE + 1", fbyte(wv, F_CART_BYTE + 1), (CART_BYTE / 256) mod 256);
+		byte_is("F_CART_BYTE + 2", fbyte(wv, F_CART_BYTE + 2), CART_BYTE / 65536);
+		byte_is("F_EMPTY", fbyte(wv, F_EMPTY), 3);
+		byte_is("F_FLAGS1", fbyte(wv, F_FLAGS1), 16#40#);
+		-- a file without B_CART_BYTE but with an offset: the menu's offset
+		wf := with_byte(wf, F_FLAGS1, 16#00#);
+		wv := merge_faults(wf, wm);
+		byte_is("F_CART_BYTE", fbyte(wv, F_CART_BYTE), 16#FF#);
+		byte_is("F_CART_BYTE + 1", fbyte(wv, F_CART_BYTE + 1), 16#BE#);
+		byte_is("F_CART_BYTE + 2", fbyte(wv, F_CART_BYTE + 2), 16#02#);
+		byte_is("F_EMPTY", fbyte(wv, F_EMPTY), 0);        -- the file has a non-zero byte: its "Empty reads"
+		-- "Empty reads": the file's whenever the file has any non-zero byte, a "value only" one included
+		for i in 0 to 27 loop
+			wv := merge_faults(with_byte(Z, i, 16#01#), with_byte(Z, F_EMPTY, 2));
+			if i = F_EMPTY then
+				byte_is("F_EMPTY, file byte " & integer'image(i), fbyte(wv, F_EMPTY), 1);
+			else
+				byte_is("F_EMPTY, file byte " & integer'image(i), fbyte(wv, F_EMPTY), 0);
+			end if;
+		end loop;
+
+		---------------------------------------------------------------
+		start_case("any_fault_kat");
+		assert not any_fault(Z) report cname.all & ": any_fault(0) is true" severity error;
+		wv := with_byte(Z, F_EMPTY, 16#FF#);
+		wv := with_byte(wv, F_PIA_LATE, 16#FF#);
+		wv := with_byte(wv, F_CART_BYTE, 16#FF#);
+		wv := with_byte(wv, F_CART_BYTE + 1, 16#FF#);
+		wv := with_byte(wv, F_CART_BYTE + 2, 16#FF#);
+		wv := with_byte(wv, F_RAM_FLAKY_START, 16#FF#);
+		wv := with_byte(wv, F_RAM_FLAKY_START + 1, 16#FF#);
+		assert not any_fault(wv)
+			report cname.all & ": any_fault is true with only the value-only bytes set" severity error;
+		assert any_fault(with_byte(Z, F_NOISE, 1)) report cname.all & ": any_fault(F_NOISE 1) is false" severity error;
+		assert any_fault(with_byte(Z, F_RAM_MISSING, 1))
+			report cname.all & ": any_fault(F_RAM_MISSING 1) is false" severity error;
+		-- each bit of each byte alone: false for the seven "value only" bytes, true for the other 21
+		for i in 0 to 27 loop
+			for b in 0 to 7 loop
+				assert any_fault(with_byte(Z, i, 2 ** b))
+				       = not (i = F_EMPTY or i = F_PIA_LATE or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
+				              or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1)
+					report cname.all & ": any_fault with byte " & integer'image(i) & " bit " & integer'image(b)
+					severity error;
+			end loop;
+		end loop;
+		-- every menu pick: any_fault is "either slot is not None" (chip 1-23, or a RAM fault)
+		for c in 0 to 31 loop
+			for r in 0 to 3 loop
+				assert any_fault(menu_to_wide(make_config(c, r, 5, 3, 3))) = ((c >= 1 and c <= 23) or r /= RAM_NONE)
+					report cname.all & ": any_fault(menu_to_wide(chip " & integer'image(c) & ", RAM "
+					       & integer'image(r) & "))"
+					severity error;
+			end loop;
+		end loop;
+
+		---------------------------------------------------------------
+		start_case("masks_kat");
+		byte_is("byte_mask(F_FLAGS1)", byte_mask(F_FLAGS1), 16#7F#);
+		byte_is("byte_mask(F_PIA_SEL)", byte_mask(F_PIA_SEL), 16#0F#);
+		byte_is("byte_mask(16)", byte_mask(16), 16#7F#);
+		byte_is("byte_mask(28)", byte_mask(28), 16#00#);
+		byte_is("byte_mask(39)", byte_mask(39), 16#00#);
+		-- all 40 body bytes, in the .flt table's order
+		for i in 0 to 39 loop
+			byte_is("byte_mask(" & integer'image(i) & ")", byte_mask(i), MAY_SET(i));
+		end loop;
+		-- no menu pick sets a bit a file may not
+		for c in 0 to 31 loop
+			for r in 0 to 3 loop
+				wv := menu_to_wide(make_config(c, r, c mod 8, (c + r) mod 8, r));
+				for i in 0 to 27 loop
+					assert (fbyte(wv, i) and not byte_mask(i)) = x"00"
+						report cname.all & ": menu_to_wide(chip " & integer'image(c) & ", RAM " & integer'image(r)
+						       & ") byte " & integer'image(i) & " = " & hex(fbyte(wv, i)) & " is outside byte_mask"
+						severity error;
+				end loop;
+			end loop;
+		end loop;
+
+		---------------------------------------------------------------
 		start_case("identity");
-		CONFIG <= x"0000";
+		FAULTS <= (others => '0');
 		clocks(3);
 		identity_check(4096);
 

@@ -15,9 +15,12 @@
 -- no fault: 127:123 chip fault, 122:121 RAM fault, 120:118 RAM bank,
 -- 117:116 empty reads, 109:107 data bit.
 --
--- The latch: on each clock with ARESET '1', CONFIG takes the fields in
--- fault_inject's order (15:11 chip, 10:9 RAM, 8:6 bank, 5:3 data bit,
--- 2:1 empty reads, 0 spare '0'), or x"0000" while fault_ok is '0'.
+-- The latch: on each clock with ARESET '1', CONFIG takes the fields as a
+-- 224-bit fault vector (fault_inject_pkg's fault_vec): menu_to_wide of
+-- the fields in make_config's order (15:11 chip, 10:9 RAM, 8:6 bank, 5:3
+-- data bit, 2:1 empty reads, 0 spare '0'), or all zero while fault_ok is
+-- '0'. The port is a plain std_logic_vector, not the package's subtype:
+-- Atari800.sv connects it (ruling PB11).
 -- ARESET is atari800top's areset, high when Main_MiSTer resets the Atari
 -- through REG_RESET (set_reset): at core load, F10, the OSD's Cold Reset,
 -- a cartridge mount, and on an XL/XE F9 too. Main_MiSTer's reboot_800
@@ -61,6 +64,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use work.fault_inject_pkg.all;
 
 entity fault_config is
 generic (SETTLE_CLKS : positive := 2**20);                 -- slot fields zero this long before fault_ok
@@ -68,7 +72,7 @@ port (
 	CLK        : in  std_logic;                        -- clk_sys
 	ARESET     : in  std_logic;                        -- atari800top ARESET: latch while high
 	STATUS     : in  std_logic_vector(127 downto 0);   -- hps_io status
-	CONFIG     : out std_logic_vector(15 downto 0);    -- to atari800top FAULT_CONFIG
+	CONFIG     : out std_logic_vector(223 downto 0);   -- the fault vector, to atari800top FAULT_CONFIG
 	STATUS_IN  : out std_logic_vector(127 downto 0);   -- to hps_io status_in
 	STATUS_SET : out std_logic;                        -- to hps_io status_set (hps_io acts on its rising edge)
 	MENU_MASK  : out std_logic_vector(2 downto 0)      -- 2: F empty reads, 1: E data bit, 0: D bank
@@ -85,7 +89,8 @@ architecture rtl of fault_config is
 	signal set_reg    : std_logic := '0';
 	signal fault_ok   : std_logic := '0';
 	signal settle     : natural range 0 to SETTLE_CLKS - 1 := 0;  -- clocks in state 2 with the slots zero
-	signal config_reg : std_logic_vector(15 downto 0) := x"0000";
+	signal config_reg : fault_vec := (others => '0');
+	signal menu_cfg   : std_logic_vector(15 downto 0);            -- the fields, in make_config's order
 
 	alias chip : std_logic_vector(4 downto 0) is STATUS(127 downto 123);
 	alias ram  : std_logic_vector(1 downto 0) is STATUS(122 downto 121);
@@ -93,6 +98,8 @@ architecture rtl of fault_config is
 	signal slots_zero : boolean;
 begin
 	slots_zero <= STATUS(127 downto 121) = "0000000";
+	menu_cfg   <= STATUS(127 downto 123) & STATUS(122 downto 121) & STATUS(120 downto 118)
+	            & STATUS(109 downto 107) & STATUS(117 downto 116) & '0';
 
 	process(CLK)
 	begin
@@ -120,10 +127,9 @@ begin
 
 			if ARESET = '1' then
 				if fault_ok = '1' then
-					config_reg <= STATUS(127 downto 123) & STATUS(122 downto 121) & STATUS(120 downto 118)
-					            & STATUS(109 downto 107) & STATUS(117 downto 116) & '0';
+					config_reg <= menu_to_wide(menu_cfg);
 				else
-					config_reg <= x"0000";
+					config_reg <= (others => '0');
 				end if;
 			end if;
 		end if;

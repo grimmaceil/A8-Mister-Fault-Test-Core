@@ -325,12 +325,12 @@ wire [127:0] status;
 wire   [2:0] fmask;       // the Faults page's menu masks F, E, D (fault_config)
 wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
 wire         fstatus_set;
-wire  [15:0] fault_cfg;   // the latched fault choice, to atari800top
+wire [223:0] fault_cfg;   // the latched fault vector, to atari800top
 `else
 wire   [2:0] fmask = 3'd0;
 wire [127:0] fstatus_in = 128'd0;
 wire         fstatus_set = 1'b0;
-wire  [15:0] fault_cfg = 16'd0;
+wire [223:0] fault_cfg = 224'd0;
 `endif
 wire [24:0] ps2_mouse;
 wire [10:0] ps2_key;

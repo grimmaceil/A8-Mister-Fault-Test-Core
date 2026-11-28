@@ -48,11 +48,17 @@ wiring  (Task 5; spec 5.1, 8; the plan's review focus 4) In atari800core.vhd
         new reader of MEMORY_DATA (an upstream change) fails the check
         until someone decides which side of the block it belongs on.
       - PBI_SNOOP_DATA has no other driver.
-      - FAULT_CONFIG : in std_logic_vector(15 downto 0) := (others => '0')
+      - FAULT_CONFIG : in std_logic_vector(223 downto 0) := (others => '0')
         is a port of atari800core, atari800core_simple_sdram and
         atari800top, and each wrapper passes it straight down
         (FAULT_CONFIG => FAULT_CONFIG). The default would otherwise hide a
         missing link: the faults would silently stay off.
+      - The fault vector is 224 bits at every step of the way (Part B's
+        Task 1): fault_inject_pkg's fault_vec, fault_inject's FAULTS port,
+        fault_config's CONFIG port and Atari800.sv's fault_cfg wire, on
+        both sides of its `ifdef. The ports Atari800.sv touches are plain
+        std_logic_vector(223 downto 0), not the package's subtype (ruling
+        PB11).
 
 confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       `ifdef ATARI800_FAULTS blocks: with the macro (the Atari800_Faults
@@ -205,13 +211,27 @@ INSTANCE = re.compile(r"^[ \t]*(\w+)[ \t]*:[ \t]*entity[ \t]+work\.(\w+)", re.I 
 PORT_MAP = re.compile(r"\bport\s+map\s*\(", re.I)
 GENERIC_MAP = re.compile(r"\bgeneric\s+map\b", re.I)
 DECL = re.compile(r"^\s*(signal\b|[\w\s,]+:\s*(in|out|inout|buffer)\b)", re.I)
-FAULT_CONFIG_PORT = re.compile(r"^\s*FAULT_CONFIG\s*:\s*in\s+std_logic_vector\s*\(\s*15\s+downto\s+0\s*\)"
+FAULT_CONFIG_PORT = re.compile(r"^\s*FAULT_CONFIG\s*:\s*in\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)"
                                r"\s*:=\s*\(\s*others\s*=>\s*'0'\s*\)\s*;?\s*$", re.I)
+# the vector's width along the way: (file, what the message calls it, the one line it must have)
+VECTOR_WIDTHS = [
+    ("rtl/common/a8core/fault_inject.vhd", "subtype fault_vec is std_logic_vector(223 downto 0);",
+     re.compile(r"^\s*subtype\s+fault_vec\s+is\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)\s*;\s*$", re.I)),
+    ("rtl/common/a8core/fault_inject.vhd", "FAULTS : in fault_vec;",
+     re.compile(r"^\s*FAULTS\s*:\s*in\s+fault_vec\s*;\s*$", re.I)),
+    ("rtl/fault_config.vhd", "CONFIG : out std_logic_vector(223 downto 0);",
+     re.compile(r"^\s*CONFIG\s*:\s*out\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)\s*;\s*$", re.I)),
+    ("Atari800.sv", "wire [223:0] fault_cfg;",
+     re.compile(r"^\s*wire\s*\[\s*223\s*:\s*0\s*\]\s*fault_cfg\s*;\s*$")),
+    ("Atari800.sv", "wire [223:0] fault_cfg = 224'd0;",
+     re.compile(r"^\s*wire\s*\[\s*223\s*:\s*0\s*\]\s*fault_cfg\s*=\s*224'd0\s*;\s*$")),
+]
+SV_COMMENT = re.compile(r"//.*$")
 SNOOP = "PBI_SNOOP_DATA <= MEMORY_DATA;"
 
 # The brief's fault1 instance, formal => actual.
 FAULT1_MAP = {
-    "CLK": "CLK", "RESET_N": "RESET_N", "CONFIG": "FAULT_CONFIG", "ATARI800MODE": "ATARI800MODE",
+    "CLK": "CLK", "RESET_N": "RESET_N", "FAULTS": "FAULT_CONFIG", "ATARI800MODE": "ATARI800MODE",
     "ADDR": "PBI_ADDR_INT", "READ_SOURCE": "READ_SOURCE", "CART_OFFSET": "SDRAM_ADDR_INT(22 downto 0)",
     "DATA_IN": "MEMORY_DATA(7 downto 0)", "DATA_OUT": "MEMORY_DATA_F",
     "CPU_READY": "MEMORY_READY_CPU", "ANTIC_READY": "MEMORY_READY_ANTIC", "ENABLE_179": "ANTIC_ENABLE_179",
@@ -354,8 +374,19 @@ class VhdlFile:
 
 def fault_config_port(f, problems):
     if not any(FAULT_CONFIG_PORT.match(code(l)) for l in f.lines):
-        problems.append(f"{f.name}: no port \"FAULT_CONFIG : in std_logic_vector(15 downto 0) "
+        problems.append(f"{f.name}: no port \"FAULT_CONFIG : in std_logic_vector(223 downto 0) "
                         f":= (others => '0')\"")
+
+
+def vector_widths(problems):
+    for rel, what, pattern in VECTOR_WIDTHS:
+        if rel.endswith(".sv"):
+            lines = [SV_COMMENT.sub("", l) for l in read_lines(rel)]
+        else:
+            lines = [code(l) for l in read_lines(rel)]
+        hits = sum(1 for l in lines if pattern.match(l))
+        if hits != 1:
+            problems.append(f"{Path(rel).name}: the line \"{what}\" appears {hits} times, not once")
 
 
 def check_wiring():
@@ -414,6 +445,8 @@ def check_wiring():
         if actual != "fault_config":
             problems.append(f"{f.name}:{insts[0]['line']}: the {child} instance: "
                             f"FAULT_CONFIG => {actual or '(none)'}, expected FAULT_CONFIG => FAULT_CONFIG")
+
+    vector_widths(problems)
 
     return not problems, f"{len(USES)} signals, {total} uses, fault1 {len(FAULT1_MAP)} ports", problems
 

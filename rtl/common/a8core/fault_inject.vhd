@@ -21,19 +21,24 @@ package fault_inject_pkg is
 	constant SRC_CART  : std_logic_vector(2 downto 0) := "011";
 	constant SRC_EMPTY : std_logic_vector(2 downto 0) := "100"; -- the decoder's own empty read
 
-	-- RAM fault, CONFIG(10 downto 9)
+	-----------------------------------------------------------------------
+	-- The Faults page's two picks, as a 16-bit menu config (make_config):
+	-- 15:11 chip, 10:9 RAM fault, 8:6 RAM bank, 5:3 data bit, 2:1 empty
+	-- reads, 0 spare. menu_to_wide turns it into the fault vector.
+	-----------------------------------------------------------------------
+	-- RAM fault, bits 10:9
 	constant RAM_NONE    : natural := 0;
 	constant RAM_STUCK0  : natural := 1;
 	constant RAM_STUCK1  : natural := 2;
 	constant RAM_MISSING : natural := 3;
 
-	-- empty reads, CONFIG(2 downto 1)
+	-- empty reads, bits 2:1, and the fault vector's F_EMPTY
 	constant EMPTY_LIKE_HW  : natural := 0;
 	constant EMPTY_LAST_BUS : natural := 1;
 	constant EMPTY_FF       : natural := 2;
 	constant EMPTY_RANDOM   : natural := 3;
 
-	-- chip fault, CONFIG(15 downto 11), in the OSD list's order; 24-31 spare = no fault
+	-- chip fault, bits 15:11, in the OSD list's order; 24-31 spare = no fault
 	constant CHIP_NONE : natural := 0;
 	constant CHIP_OS_D800_OUT : natural := 1;
 	constant CHIP_OS_E000_OUT : natural := 2;
@@ -66,13 +71,136 @@ package fault_inject_pkg is
 	constant LFSR_SEED : std_logic_vector(31 downto 0) := x"ACE1F00D";
 	constant LFSR_MASK : std_logic_vector(31 downto 0) := x"80200003";
 
-	-- CONFIG from its fields: 15:11 chip, 10:9 ram, 8:6 bank, 5:3 dbit, 2:1 empty, 0 spare ('0')
+	-----------------------------------------------------------------------
+	-- The fault vector: 28 bytes, one independent field per fault, all 0 =
+	-- no fault. Byte idx sits at bits 8*idx+7 downto 8*idx. It is also the
+	-- body of a faults file (.flt, version 1), byte for byte: body byte idx
+	-- is file offset 8 + idx.
+	--
+	-- A .flt is 48 bytes, little-endian: "A8FL", the version (1), the body
+	-- length (40), the 16-bit sum of the 40 body bytes; then the body: these
+	-- 28 bytes and 12 reserved ones that must be 0. A bit outside a byte's
+	-- "may set" mask (byte_mask) refuses the whole file.
+	--
+	-- idx, may set, meaning ("value only": the byte alone is no fault):
+	--   0  F_FLAGS0           FF  the B_ flags below, bits 0-7
+	--   1  F_FLAGS1           7F  the B_ flags below, bits 0-6
+	--   2  F_PIA_SEL          0F  bits 1:0 the PIA's A0, bits 3:2 its A1:
+	--                             "10" held at 0, "11" held at 1, "0x" free
+	--   3  F_PIA_LATE         FF  seconds after a reset before A1 is held;
+	--                             0 = at once. Value only
+	--   4  F_VCOUNT           03  1 stuck at 0; 2 stuck at 200; 3 tops at 128
+	--   5  F_EMPTY            03  empty reads, EMPTY_x. Value only
+	--   6  F_OS_OUT           0E  OS chip out, 400/800 only: bit 1 $D800,
+	--                             2 $E000, 3 $F000
+	--   7  F_OS_FLAKY_AT      0F  flaky in: bit 0 $C000-$CFFF, 1 $D800-$DFFF,
+	--                             2 $E000-$EFFF, 3 $F000-$FFFF
+	--   8  F_OS_FLAKY         FF  the data bits that are flaky there
+	--   9  F_OS_STUCK0        FF  data bits stuck at 0 on every OS ROM read
+	--  10  F_OS_STUCK1        FF  ... stuck at 1
+	--  11  F_CART_STUCK0      FF  the same on every cartridge read
+	--  12  F_CART_STUCK1      FF
+	--  13  F_CART_OPEN        FF  data lines open on cartridge reads
+	--  14  F_CART_BYTE  FF FF 7F  3 bytes: the image offset of the byte that
+	--                             varies, with B_CART_BYTE. Value only
+	--  17  F_BUS_STUCK0       FF  data bits stuck on every read
+	--  18  F_BUS_STUCK1       FF
+	--  19  F_NOISE            0F  n: one bit flips on a read with chance 2^-n
+	--  20  F_RAM_MISSING      0F  banks missing: bit 0 $0000-$3FFF to bit 3
+	--                             $C000-$FFFF
+	--  21  F_RAM_STUCK_AT     0F  the banks the two stuck masks apply to
+	--  22  F_RAM_STUCK0       FF  data bits stuck at 0
+	--  23  F_RAM_STUCK1       FF  data bits stuck at 1
+	--  24  F_RAM_FLAKY_AT     0F  the banks with flaky bits
+	--  25  F_RAM_FLAKY        FF  the flaky data bits
+	--  26  F_RAM_FLAKY_START  FF FF  2 bytes: seconds after a reset before
+	--                             they turn flaky. Value only
+	-----------------------------------------------------------------------
+	subtype fault_vec is std_logic_vector(223 downto 0);
+
+	constant F_FLAGS0 : natural := 0;
+	constant F_FLAGS1 : natural := 1;
+	constant F_PIA_SEL : natural := 2;
+	constant F_PIA_LATE : natural := 3;
+	constant F_VCOUNT : natural := 4;
+	constant F_EMPTY : natural := 5;
+	constant F_OS_OUT : natural := 6;
+	constant F_OS_FLAKY_AT : natural := 7;
+	constant F_OS_FLAKY : natural := 8;
+	constant F_OS_STUCK0 : natural := 9;
+	constant F_OS_STUCK1 : natural := 10;
+	constant F_CART_STUCK0 : natural := 11;
+	constant F_CART_STUCK1 : natural := 12;
+	constant F_CART_OPEN : natural := 13;
+	constant F_CART_BYTE : natural := 14;
+	constant F_BUS_STUCK0 : natural := 17;
+	constant F_BUS_STUCK1 : natural := 18;
+	constant F_NOISE : natural := 19;
+	constant F_RAM_MISSING : natural := 20;
+	constant F_RAM_STUCK_AT : natural := 21;
+	constant F_RAM_STUCK0 : natural := 22;
+	constant F_RAM_STUCK1 : natural := 23;
+	constant F_RAM_FLAKY_AT : natural := 24;
+	constant F_RAM_FLAKY : natural := 25;
+	constant F_RAM_FLAKY_START : natural := 26;
+
+	-- F_FLAGS0's bits
+	constant B_POKEY_OUT : natural := 0;
+	constant B_POKEY_RANDOM_T1 : natural := 1;
+	constant B_POKEY_T4 : natural := 2;
+	constant B_SEROUT_DEAD : natural := 3;
+	constant B_PIA_OUT : natural := 4;
+	constant B_PIA_DDR_FF : natural := 5;
+	constant B_GTIA_COLL : natural := 6;
+	constant B_GTIA_OUT : natural := 7;
+	-- F_FLAGS1's bits
+	constant B_ANTIC_OUT : natural := 0;
+	constant B_RDY_HELD : natural := 1;
+	constant B_TRIG3_LOW : natural := 2;
+	constant B_PB0_LOW : natural := 3;
+	constant B_AUDIO_MUTE : natural := 4;
+	constant B_VIDEO_OFF : natural := 5;
+	constant B_CART_BYTE : natural := 6;
+
+	constant FLT_MAGIC    : std_logic_vector(31 downto 0) := x"4C463841";  -- "A8FL", first byte in bits 7:0
+	constant FLT_VERSION  : natural := 1;
+	constant FLT_BODY_LEN : natural := 40;
+	constant FLT_FILE_LEN : natural := 48;
+
+	-- the menu config from its fields: 15:11 chip, 10:9 ram, 8:6 bank, 5:3 dbit, 2:1 empty, 0 spare ('0')
 	function make_config(chip, ram, bank, dbit, empty : natural) return std_logic_vector; -- 15 downto 0
 	-- LFSR_SEED if s = 0, else s advanced 8 steps
 	function lfsr_next(s : std_logic_vector(31 downto 0)) return std_logic_vector;
+
+	-- byte idx of v
+	function fbyte(v : fault_vec; idx : natural) return std_logic_vector;         -- 7 downto 0
+	-- v with byte idx = val (for testbenches)
+	function with_byte(v : fault_vec; idx, val : natural) return fault_vec;
+	-- the bits a .flt body byte 0..39 may set; x"00" for the reserved 28..39
+	function byte_mask(idx : natural) return std_logic_vector;                    -- 7 downto 0
+	-- a byte is set, other than a "value only" one
+	function any_fault(v : fault_vec) return boolean;
+	-- the Faults page's picks as a fault vector
+	function menu_to_wide(cfg : std_logic_vector(15 downto 0)) return fault_vec;
+	-- the faults file's vector and the menu's, together
+	function merge_faults(file_v, menu_v : fault_vec) return fault_vec;
 end fault_inject_pkg;
 
+-- Every function here that may be synthesised (byte_mask, any_fault,
+-- menu_to_wide, merge_faults) is written as equality and range compares
+-- that set single bits or copy bytes, never as a case that returns
+-- constants or an indexed table of them: Quartus's automatic ROM
+-- recognition looks for those, and block RAM is full (rulings FR4, PB2).
 package body fault_inject_pkg is
+	function to_sl(b : boolean) return std_logic is
+	begin
+		if b then
+			return '1';
+		else
+			return '0';
+		end if;
+	end to_sl;
+
 	function make_config(chip, ram, bank, dbit, empty : natural) return std_logic_vector is
 		variable c : std_logic_vector(15 downto 0);
 	begin
@@ -104,6 +232,208 @@ package body fault_inject_pkg is
 		end if;
 		return r;
 	end lfsr_next;
+
+	function fbyte(v : fault_vec; idx : natural) return std_logic_vector is
+	begin
+		return v(8 * idx + 7 downto 8 * idx);
+	end fbyte;
+
+	-- v with byte idx = b
+	function put(v : fault_vec; idx : natural; b : std_logic_vector(7 downto 0)) return fault_vec is
+		variable r : fault_vec;
+	begin
+		r := v;
+		r(8 * idx + 7 downto 8 * idx) := b;
+		return r;
+	end put;
+
+	function with_byte(v : fault_vec; idx, val : natural) return fault_vec is
+	begin
+		assert idx < 28 and val < 256
+			report "with_byte: the index or the value is out of range" severity failure;
+		return put(v, idx, std_logic_vector(to_unsigned(val, 8)));
+	end with_byte;
+
+	-- bit by bit: bits 1:0 of every field byte but F_OS_OUT's bit 0; bits
+	-- 3:2 unless the byte is a 2-bit one; bits 6:4 unless it is a 2- or
+	-- 4-bit one or F_OS_OUT; bit 7 unless, besides, it is F_FLAGS1 or the
+	-- cartridge offset's top byte
+	function byte_mask(idx : natural) return std_logic_vector is
+		variable field, two, four, os_out, seven : boolean;
+		variable m : std_logic_vector(7 downto 0);
+	begin
+		field  := idx <= F_RAM_FLAKY_START + 1;
+		two    := idx = F_VCOUNT or idx = F_EMPTY;
+		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_MISSING
+		          or idx = F_RAM_STUCK_AT or idx = F_RAM_FLAKY_AT;
+		os_out := idx = F_OS_OUT;
+		seven  := idx = F_FLAGS1 or idx = F_CART_BYTE + 2;
+		m(0) := to_sl(field and not os_out);
+		m(1) := to_sl(field);
+		m(2) := to_sl(field and not two);
+		m(3) := to_sl(field and not two);
+		m(4) := to_sl(field and not two and not four and not os_out);
+		m(5) := to_sl(field and not two and not four and not os_out);
+		m(6) := to_sl(field and not two and not four and not os_out);
+		m(7) := to_sl(field and not two and not four and not os_out and not seven);
+		return m;
+	end byte_mask;
+
+	function any_fault(v : fault_vec) return boolean is
+		variable hit : boolean := false;
+	begin
+		for i in 0 to 27 loop
+			if not (i = F_PIA_LATE or i = F_EMPTY or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
+			        or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1) then
+				if v(8 * i + 7 downto 8 * i) /= x"00" then
+					hit := true;
+				end if;
+			end if;
+		end loop;
+		return hit;
+	end any_fault;
+
+	function menu_to_wide(cfg : std_logic_vector(15 downto 0)) return fault_vec is
+		variable v     : fault_vec := (others => '0');
+		variable chip  : natural range 0 to 31;
+		variable ram   : natural range 0 to 3;
+		variable bank  : natural range 0 to 7;
+		variable dbit  : std_logic_vector(7 downto 0) := (others => '0');
+		variable banks : std_logic_vector(3 downto 0);
+		variable late  : boolean;
+	begin
+		chip := to_integer(unsigned(cfg(15 downto 11)));
+		ram  := to_integer(unsigned(cfg(10 downto 9)));
+		bank := to_integer(unsigned(cfg(8 downto 6)));
+		dbit(to_integer(unsigned(cfg(5 downto 3)))) := '1';
+		for k in 0 to 3 loop
+			-- the bank field: 1-4 is bank k + 1, 0 and 5-7 are all four
+			banks(k) := to_sl(bank = k + 1 or bank = 0 or bank > 4);
+		end loop;
+
+		-- the RAM slot
+		if ram = RAM_STUCK0 or ram = RAM_STUCK1 then
+			v(8 * F_RAM_STUCK_AT + 3 downto 8 * F_RAM_STUCK_AT) := banks;
+		end if;
+		if ram = RAM_STUCK0 then
+			v(8 * F_RAM_STUCK0 + 7 downto 8 * F_RAM_STUCK0) := dbit;
+		end if;
+		if ram = RAM_STUCK1 then
+			v(8 * F_RAM_STUCK1 + 7 downto 8 * F_RAM_STUCK1) := dbit;
+		end if;
+		if ram = RAM_MISSING then
+			v(8 * F_RAM_MISSING + 3 downto 8 * F_RAM_MISSING) := banks;
+		end if;
+
+		-- the chip slot (0 and 24-31: nothing)
+		for k in 1 to 3 loop
+			v(8 * F_OS_OUT + k) := to_sl(chip = CHIP_OS_D800_OUT + k - 1);
+		end loop;
+		for k in 0 to 3 loop
+			v(8 * F_OS_FLAKY_AT + k) := to_sl(chip = CHIP_OS_C000_FLAKY + k);
+		end loop;
+		if chip >= CHIP_OS_C000_FLAKY and chip <= CHIP_OS_F000_FLAKY then
+			v(8 * F_OS_FLAKY + 7 downto 8 * F_OS_FLAKY) := dbit;
+		end if;
+		v(8 * F_FLAGS0 + B_POKEY_OUT)       := to_sl(chip = CHIP_POKEY_OUT);
+		v(8 * F_FLAGS0 + B_POKEY_RANDOM_T1) := to_sl(chip = CHIP_POKEY_RANDOM_T1);
+		v(8 * F_FLAGS0 + B_POKEY_T4)        := to_sl(chip = CHIP_POKEY_T4);
+		v(8 * F_FLAGS0 + B_PIA_DDR_FF)      := to_sl(chip = CHIP_PIA_DDR_FF);
+		v(8 * F_FLAGS0 + B_PIA_OUT)         := to_sl(chip = CHIP_PIA_OUT);
+		v(8 * F_FLAGS0 + B_GTIA_COLL)       := to_sl(chip = CHIP_GTIA_COLL);
+		late := chip = CHIP_PIA_A1_0_LATE or chip = CHIP_PIA_A1_1_LATE;
+		v(8 * F_PIA_SEL + 1) := to_sl(chip = CHIP_PIA_A0_0 or chip = CHIP_PIA_A0_1);            -- A0 held
+		v(8 * F_PIA_SEL + 0) := to_sl(chip = CHIP_PIA_A0_1);                                    -- at 1
+		v(8 * F_PIA_SEL + 3) := to_sl(chip = CHIP_PIA_A1_0 or chip = CHIP_PIA_A1_1 or late);    -- A1 held
+		v(8 * F_PIA_SEL + 2) := to_sl(chip = CHIP_PIA_A1_1 or chip = CHIP_PIA_A1_1_LATE);       -- at 1
+		if late then
+			v(8 * F_PIA_LATE + 7 downto 8 * F_PIA_LATE) := std_logic_vector(to_unsigned(30, 8));  -- "from 30 s"
+		end if;
+		v(8 * F_VCOUNT + 0) := to_sl(chip = CHIP_VCOUNT_0 or chip = CHIP_VCOUNT_TOP128);        -- 1, 2, 3
+		v(8 * F_VCOUNT + 1) := to_sl(chip = CHIP_VCOUNT_200 or chip = CHIP_VCOUNT_TOP128);
+		v(8 * F_FLAGS1 + B_CART_BYTE) := to_sl(chip = CHIP_CART_BYTE);
+		if chip = CHIP_CART_BYTE then
+			v(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE) := std_logic_vector(to_unsigned(CART_BYTE, 24));
+		end if;
+
+		-- empty reads
+		v(8 * F_EMPTY + 1 downto 8 * F_EMPTY) := cfg(2 downto 1);
+		return v;
+	end menu_to_wide;
+
+	-- Decision 4 of the Part B plan, with rulings PB19 to PB21:
+	--   ORed: both flag bytes, F_OS_OUT, the OS, cartridge and bus stuck
+	--     masks, F_CART_OPEN, F_RAM_MISSING, F_RAM_FLAKY_AT, F_RAM_FLAKY.
+	--   A group is one fault, so it is never mixed (PB20): the RAM stuck
+	--     group (F_RAM_STUCK_AT, _STUCK0, _STUCK1) is the file's if the
+	--     file's F_RAM_STUCK_AT is not 0, else the menu's; the OS flaky
+	--     group (F_OS_FLAKY_AT, F_OS_FLAKY) likewise by F_OS_FLAKY_AT.
+	--   The menu's if it is not 0, else the file's: F_VCOUNT, and each
+	--     2-bit half of F_PIA_SEL. F_PIA_LATE goes with the A1 half.
+	--   F_CART_BYTE: the file's if the file has B_CART_BYTE, else the
+	--     menu's.
+	--   The file's: F_NOISE, F_RAM_FLAKY_START, which no menu pick sets.
+	--   F_EMPTY: the file's if the file has any byte set, else the menu's
+	--     (PB21).
+	function merge_faults(file_v, menu_v : fault_vec) return fault_vec is
+		constant NONE : fault_vec := (others => '0');
+		variable r   : fault_vec;
+		variable sel : std_logic_vector(7 downto 0);
+	begin
+		r := file_v or menu_v;
+
+		if fbyte(file_v, F_RAM_STUCK_AT) /= x"00" then
+			r := put(r, F_RAM_STUCK_AT, fbyte(file_v, F_RAM_STUCK_AT));
+			r := put(r, F_RAM_STUCK0, fbyte(file_v, F_RAM_STUCK0));
+			r := put(r, F_RAM_STUCK1, fbyte(file_v, F_RAM_STUCK1));
+		else
+			r := put(r, F_RAM_STUCK_AT, fbyte(menu_v, F_RAM_STUCK_AT));
+			r := put(r, F_RAM_STUCK0, fbyte(menu_v, F_RAM_STUCK0));
+			r := put(r, F_RAM_STUCK1, fbyte(menu_v, F_RAM_STUCK1));
+		end if;
+		if fbyte(file_v, F_OS_FLAKY_AT) /= x"00" then
+			r := put(r, F_OS_FLAKY_AT, fbyte(file_v, F_OS_FLAKY_AT));
+			r := put(r, F_OS_FLAKY, fbyte(file_v, F_OS_FLAKY));
+		else
+			r := put(r, F_OS_FLAKY_AT, fbyte(menu_v, F_OS_FLAKY_AT));
+			r := put(r, F_OS_FLAKY, fbyte(menu_v, F_OS_FLAKY));
+		end if;
+
+		if fbyte(menu_v, F_VCOUNT) /= x"00" then
+			r := put(r, F_VCOUNT, fbyte(menu_v, F_VCOUNT));
+		else
+			r := put(r, F_VCOUNT, fbyte(file_v, F_VCOUNT));
+		end if;
+
+		sel := fbyte(file_v, F_PIA_SEL);
+		if menu_v(8 * F_PIA_SEL + 1 downto 8 * F_PIA_SEL) /= "00" then
+			sel(1 downto 0) := menu_v(8 * F_PIA_SEL + 1 downto 8 * F_PIA_SEL);
+		end if;
+		if menu_v(8 * F_PIA_SEL + 3 downto 8 * F_PIA_SEL + 2) /= "00" then
+			sel(3 downto 2) := menu_v(8 * F_PIA_SEL + 3 downto 8 * F_PIA_SEL + 2);
+			r := put(r, F_PIA_LATE, fbyte(menu_v, F_PIA_LATE));
+		else
+			r := put(r, F_PIA_LATE, fbyte(file_v, F_PIA_LATE));
+		end if;
+		r := put(r, F_PIA_SEL, sel);
+
+		if file_v(8 * F_FLAGS1 + B_CART_BYTE) = '1' then
+			r(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE) := file_v(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE);
+		else
+			r(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE) := menu_v(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE);
+		end if;
+
+		r := put(r, F_NOISE, fbyte(file_v, F_NOISE));
+		r := put(r, F_RAM_FLAKY_START, fbyte(file_v, F_RAM_FLAKY_START));
+		r := put(r, F_RAM_FLAKY_START + 1, fbyte(file_v, F_RAM_FLAKY_START + 1));
+
+		if file_v /= NONE then
+			r := put(r, F_EMPTY, fbyte(file_v, F_EMPTY));
+		else
+			r := put(r, F_EMPTY, fbyte(menu_v, F_EMPTY));
+		end if;
+		return r;
+	end merge_faults;
 end fault_inject_pkg;
 
 library ieee;
@@ -115,7 +445,7 @@ entity fault_inject is
 generic (CART_BYTE_OFFSET : natural := CART_BYTE; LATE_CYCLES : natural := LATE_30S);
 port (
 	CLK, RESET_N   : in  std_logic;
-	CONFIG         : in  std_logic_vector(15 downto 0); -- all 0: no fault
+	FAULTS         : in  fault_vec;                     -- the fault vector; all 0: no fault
 	ATARI800MODE   : in  std_logic;                     -- 1: 400/800
 	ADDR           : in  std_logic_vector(15 downto 0); -- PBI_ADDR_INT (the decoder's addr_next)
 	READ_SOURCE    : in  std_logic_vector(2 downto 0);  -- SRC_x
@@ -139,22 +469,32 @@ port (
 end fault_inject;
 
 -- Registers and logic only: no RAM or ROM is inferred (block RAM is full).
--- CONFIG is decoded into flags by equality and range compares, never by a
--- case on a field: Quartus's automatic ROM recognition looks for a case
--- that sets constants.
+-- FAULTS is copied into flag and mask registers, field by field, with at
+-- most an equality compare on the way, never a case on a field: Quartus's
+-- automatic ROM recognition looks for a case that sets constants.
+--
+-- This block acts on the fields the Faults page can set: F_FLAGS0's POKEY,
+-- PIA and GTIA-collision flags, B_CART_BYTE, F_PIA_SEL, F_PIA_LATE,
+-- F_VCOUNT, F_EMPTY, F_OS_OUT, the OS flaky and RAM stuck groups and
+-- F_RAM_MISSING. The other fields and flags do nothing here yet, except
+-- that any of them but a "value only" one makes any_fault true, which puts
+-- the core's own empty reads on F_EMPTY's model (Part B's Tasks 4 and 5
+-- add them). The cartridge byte's offset is still the generic, and
+-- F_PIA_LATE not 0 still means "after LATE_CYCLES" (ruling PB4), until
+-- Task 4's seconds counter.
 --
 -- The data path, bit by bit:
 --   DATA_OUT(i) = (DATA_IN(i) and keep(i) and not (top(i) and DATA_IN(7))) xor flip(i)
 -- keep and flip encode the bit's action: pass ('1', '0'), invert ('1', '1'),
 -- or a value v ('0', v). top is VCOUNT's "smaller of DATA_IN and $80" on
 -- bits 6-0. keep, flip and top come from ADDR, READ_SOURCE, CART_OFFSET,
--- the registered decode, the LFSR and the last-bus register, in parallel
--- with the decoder's mux, so as written DATA_IN meets one LUT of at most 5
--- inputs. (Quartus may pack some of keep's own terms in beside DATA_IN; a
--- keep attribute would stop that, but would also stop CONFIG = 0 folding
--- the block away in the Atari800 revision.) With CONFIG = 0, keep = $FF,
--- flip = $00 and top = 0, so DATA_OUT = DATA_IN, and every tap output
--- equals its input.
+-- the registered flags and masks, the LFSR and the last-bus register, in
+-- parallel with the decoder's mux, so as written DATA_IN meets one LUT of
+-- at most 5 inputs. (Quartus may pack some of keep's own terms in beside
+-- DATA_IN; a keep attribute would stop that, but would also stop FAULTS = 0
+-- folding the block away in the Atari800 revision.) With FAULTS = 0, keep
+-- = $FF, flip = $00 and top = 0, so DATA_OUT = DATA_IN, and every tap
+-- output equals its input.
 architecture vhdl of fault_inject is
 	function to_sl(b : boolean) return std_logic is
 	begin
@@ -171,38 +511,40 @@ architecture vhdl of fault_inject is
 	-- the block's own copy of the decoder's last_bus_reg, kept from the faulted bus
 	signal last_bus : std_logic_vector(7 downto 0) := (others => '0');
 
-	-- CONFIG decoded, one clock behind it. The RAM slot and empty reads:
-	signal ram_bank_r    : std_logic_vector(3 downto 0) := (others => '0'); -- bit k: ADDR(15:14) = k faulted (0 if RAM_NONE)
-	signal ram_clr_r     : std_logic_vector(7 downto 0) := (others => '0'); -- stuck at 0: the data bit
-	signal ram_set_r     : std_logic_vector(7 downto 0) := (others => '0'); -- stuck at 1: the data bit
-	signal ram_missing_r : std_logic := '0';
-	signal slot_on_r     : std_logic := '0'; -- the RAM or the chip slot is not None
-	signal empty_last_r  : std_logic := '0'; -- empty value: last bus byte
-	signal empty_rand_r  : std_logic := '0'; -- empty value: random
-	signal empty_hw_r    : std_logic := '0'; -- empty value: like hardware
-	-- the chip slot: one flag per entry (at most one entry is set)
-	signal dbit_r      : std_logic_vector(7 downto 0) := (others => '0'); -- the data bit, one-hot (codes 4-7)
-	signal os_out_r    : std_logic_vector(3 downto 1) := (others => '0'); -- codes 1-3: 1 $D800, 2 $E000, 3 $F000
-	signal os_flaky_r  : std_logic_vector(3 downto 0) := (others => '0'); -- codes 4-7: 0 $C000, 1 $D800, 2 $E000, 3 $F000
-	signal pokey_out_r : std_logic := '0'; -- 8
-	signal pokey_t1_r  : std_logic := '0'; -- 9
-	signal pokey_t4_r  : std_logic := '0'; -- 10
-	signal pia_ddr_r   : std_logic := '0'; -- 11
-	signal pia_out_r   : std_logic := '0'; -- 12
-	signal pia_a0_r    : std_logic := '0'; -- 13, 14: PIA A0 forced
-	signal pia_a1_r    : std_logic := '0'; -- 15, 16; 22, 23 once late_done: PIA A1 forced
-	signal pia_level_r : std_logic := '0'; -- the level a forced PIA address bit takes (14, 16, 23: 1)
-	signal gtia_r      : std_logic := '0'; -- 17
-	signal vc_zero_r   : std_logic := '0'; -- 18
-	signal vc_200_r    : std_logic := '0'; -- 19
-	signal vc_top_r    : std_logic := '0'; -- 20
-	signal cart_r      : std_logic := '0'; -- 21
+	-- FAULTS in registers, one clock behind it. Base RAM and empty reads:
+	signal ram_miss_r   : std_logic_vector(3 downto 0) := (others => '0'); -- F_RAM_MISSING: bit k, ADDR(15:14) = k
+	signal ram_stuck_r  : std_logic_vector(3 downto 0) := (others => '0'); -- F_RAM_STUCK_AT, the same
+	signal ram_clr_r    : std_logic_vector(7 downto 0) := (others => '0'); -- F_RAM_STUCK0: the data bits stuck at 0
+	signal ram_set_r    : std_logic_vector(7 downto 0) := (others => '0'); -- F_RAM_STUCK1: the data bits stuck at 1
+	signal on_r         : std_logic := '0'; -- any_fault(FAULTS)
+	signal empty_last_r : std_logic := '0'; -- empty value: last bus byte
+	signal empty_rand_r : std_logic := '0'; -- empty value: random
+	signal empty_hw_r   : std_logic := '0'; -- empty value: like hardware
+	-- the OS ROM
+	signal os_out_r    : std_logic_vector(3 downto 1) := (others => '0'); -- F_OS_OUT: 1 $D800, 2 $E000, 3 $F000
+	signal os_flaky_r  : std_logic_vector(3 downto 0) := (others => '0'); -- F_OS_FLAKY_AT: 0 $C000, 1 $D800, 2 $E000, 3 $F000
+	signal os_bits_r   : std_logic_vector(7 downto 0) := (others => '0'); -- F_OS_FLAKY: the flaky data bits
+	-- the chips
+	signal pokey_out_r : std_logic := '0'; -- B_POKEY_OUT
+	signal pokey_t1_r  : std_logic := '0'; -- B_POKEY_RANDOM_T1
+	signal pokey_t4_r  : std_logic := '0'; -- B_POKEY_T4
+	signal pia_ddr_r   : std_logic := '0'; -- B_PIA_DDR_FF
+	signal pia_out_r   : std_logic := '0'; -- B_PIA_OUT
+	signal pia_a0_r    : std_logic := '0'; -- F_PIA_SEL bit 1: PIA A0 forced
+	signal pia_a0_lv_r : std_logic := '0'; -- F_PIA_SEL bit 0: to this level
+	signal pia_a1_r    : std_logic := '0'; -- F_PIA_SEL bit 3, and F_PIA_LATE 0 or late_done: PIA A1 forced
+	signal pia_a1_lv_r : std_logic := '0'; -- F_PIA_SEL bit 2: to this level
+	signal gtia_r      : std_logic := '0'; -- B_GTIA_COLL
+	signal vc_zero_r   : std_logic := '0'; -- F_VCOUNT 1
+	signal vc_200_r    : std_logic := '0'; -- F_VCOUNT 2
+	signal vc_top_r    : std_logic := '0'; -- F_VCOUNT 3
+	signal cart_r      : std_logic := '0'; -- B_CART_BYTE
 
-	-- 22, 23: ENABLE_179 pulses since RESET_N rose, saturating at LATE_CYCLES
+	-- a late A1: ENABLE_179 pulses since RESET_N rose, saturating at LATE_CYCLES
 	signal late_cnt  : natural range 0 to LATE_CYCLES := 0;
 	signal late_done : std_logic;
 
-	-- 11: the block's copies of PACTL bit 2 and PBCTL bit 2
+	-- B_PIA_DDR_FF: the block's copies of PACTL bit 2 and PBCTL bit 2
 	signal pactl2 : std_logic := '0';
 	signal pbctl2 : std_logic := '0';
 
@@ -212,7 +554,8 @@ architecture vhdl of fault_inject is
 	signal page_d0, page_d2, page_d3, page_d4 : std_logic;
 	signal irqen_wr  : std_logic; -- ADDR is POKEY's IRQEN, $D2xE
 	signal vc_hit    : std_logic; -- ADDR is VCOUNT, $D4xB
-	signal ram_hit   : std_logic;
+	signal miss_hit  : std_logic; -- a base RAM read in a missing bank
+	signal stuck_hit : std_logic; -- a base RAM read in a bank with stuck bits
 	signal use_empty : std_logic; -- the byte is the empty value
 	signal use_const : std_logic; -- the byte is const_val
 	signal gtia_hit  : std_logic;
@@ -233,70 +576,51 @@ begin
 	end process;
 
 	process(CLK)
-		variable ram   : natural range 0 to 3;
-		variable bank  : natural range 0 to 7;
-		variable chip  : natural range 0 to 31;
-		variable empty : natural range 0 to 3;
-		variable dbit  : std_logic_vector(7 downto 0);
+		variable empty : std_logic_vector(1 downto 0);
+		variable vc    : std_logic_vector(1 downto 0);
 	begin
 		if rising_edge(CLK) then
-			chip  := to_integer(unsigned(CONFIG(15 downto 11)));
-			ram   := to_integer(unsigned(CONFIG(10 downto 9)));
-			bank  := to_integer(unsigned(CONFIG(8 downto 6)));
-			empty := to_integer(unsigned(CONFIG(2 downto 1)));
-			dbit := (others => '0');
-			dbit(to_integer(unsigned(CONFIG(5 downto 3)))) := '1';
+			-- base RAM
+			ram_miss_r  <= FAULTS(8 * F_RAM_MISSING + 3 downto 8 * F_RAM_MISSING);
+			ram_stuck_r <= FAULTS(8 * F_RAM_STUCK_AT + 3 downto 8 * F_RAM_STUCK_AT);
+			ram_clr_r   <= FAULTS(8 * F_RAM_STUCK0 + 7 downto 8 * F_RAM_STUCK0);
+			ram_set_r   <= FAULTS(8 * F_RAM_STUCK1 + 7 downto 8 * F_RAM_STUCK1);
 
-			-- the RAM slot
-			for k in 0 to 3 loop
-				-- bank field 1-4 is ADDR(15:14) + 1; 0 and 5-7 are All
-				ram_bank_r(k) <= to_sl(ram /= RAM_NONE and (bank = k + 1 or bank = 0 or bank > 4));
-			end loop;
-			if ram = RAM_STUCK0 then
-				ram_clr_r <= dbit;
-			else
-				ram_clr_r <= (others => '0');
-			end if;
-			if ram = RAM_STUCK1 then
-				ram_set_r <= dbit;
-			else
-				ram_set_r <= (others => '0');
-			end if;
-			ram_missing_r <= to_sl(ram = RAM_MISSING);
+			-- some fault is on: the core's own empty reads follow F_EMPTY
+			on_r <= to_sl(any_fault(FAULTS));
 
-			-- either slot not None (chip codes 24-31 are spare: None)
-			slot_on_r <= to_sl(ram /= RAM_NONE or (chip >= CHIP_OS_D800_OUT and chip <= CHIP_PIA_A1_1_LATE));
+			empty := FAULTS(8 * F_EMPTY + 1 downto 8 * F_EMPTY);
+			empty_hw_r   <= to_sl(unsigned(empty) = EMPTY_LIKE_HW);
+			empty_last_r <= to_sl(unsigned(empty) = EMPTY_LAST_BUS);
+			empty_rand_r <= to_sl(unsigned(empty) = EMPTY_RANDOM);    -- none of the three: EMPTY_FF
 
-			empty_hw_r   <= to_sl(empty = EMPTY_LIKE_HW);
-			empty_last_r <= to_sl(empty = EMPTY_LAST_BUS);
-			empty_rand_r <= to_sl(empty = EMPTY_RANDOM);    -- none of the three: EMPTY_FF
+			-- the OS ROM
+			os_out_r   <= FAULTS(8 * F_OS_OUT + 3 downto 8 * F_OS_OUT + 1);
+			os_flaky_r <= FAULTS(8 * F_OS_FLAKY_AT + 3 downto 8 * F_OS_FLAKY_AT);
+			os_bits_r  <= FAULTS(8 * F_OS_FLAKY + 7 downto 8 * F_OS_FLAKY);
 
-			-- the chip slot
-			dbit_r <= dbit;
-			for k in 1 to 3 loop
-				os_out_r(k) <= to_sl(chip = CHIP_OS_D800_OUT + k - 1);
-			end loop;
-			for k in 0 to 3 loop
-				os_flaky_r(k) <= to_sl(chip = CHIP_OS_C000_FLAKY + k);
-			end loop;
-			pokey_out_r <= to_sl(chip = CHIP_POKEY_OUT);
-			pokey_t1_r  <= to_sl(chip = CHIP_POKEY_RANDOM_T1);
-			pokey_t4_r  <= to_sl(chip = CHIP_POKEY_T4);
-			pia_ddr_r   <= to_sl(chip = CHIP_PIA_DDR_FF);
-			pia_out_r   <= to_sl(chip = CHIP_PIA_OUT);
-			pia_a0_r    <= to_sl(chip = CHIP_PIA_A0_0 or chip = CHIP_PIA_A0_1);
-			pia_a1_r    <= to_sl(chip = CHIP_PIA_A1_0 or chip = CHIP_PIA_A1_1
-			                     or ((chip = CHIP_PIA_A1_0_LATE or chip = CHIP_PIA_A1_1_LATE) and late_done = '1'));
-			pia_level_r <= to_sl(chip = CHIP_PIA_A0_1 or chip = CHIP_PIA_A1_1 or chip = CHIP_PIA_A1_1_LATE);
-			gtia_r      <= to_sl(chip = CHIP_GTIA_COLL);
-			vc_zero_r   <= to_sl(chip = CHIP_VCOUNT_0);
-			vc_200_r    <= to_sl(chip = CHIP_VCOUNT_200);
-			vc_top_r    <= to_sl(chip = CHIP_VCOUNT_TOP128);
-			cart_r      <= to_sl(chip = CHIP_CART_BYTE);
+			-- the chips
+			pokey_out_r <= FAULTS(8 * F_FLAGS0 + B_POKEY_OUT);
+			pokey_t1_r  <= FAULTS(8 * F_FLAGS0 + B_POKEY_RANDOM_T1);
+			pokey_t4_r  <= FAULTS(8 * F_FLAGS0 + B_POKEY_T4);
+			pia_ddr_r   <= FAULTS(8 * F_FLAGS0 + B_PIA_DDR_FF);
+			pia_out_r   <= FAULTS(8 * F_FLAGS0 + B_PIA_OUT);
+			gtia_r      <= FAULTS(8 * F_FLAGS0 + B_GTIA_COLL);
+			cart_r      <= FAULTS(8 * F_FLAGS1 + B_CART_BYTE);
+			pia_a0_r    <= FAULTS(8 * F_PIA_SEL + 1);
+			pia_a0_lv_r <= FAULTS(8 * F_PIA_SEL + 0);
+			-- A1: at once if F_PIA_LATE is 0, else once the late counter is done (PB4)
+			pia_a1_r    <= FAULTS(8 * F_PIA_SEL + 3)
+			               and (to_sl(FAULTS(8 * F_PIA_LATE + 7 downto 8 * F_PIA_LATE) = x"00") or late_done);
+			pia_a1_lv_r <= FAULTS(8 * F_PIA_SEL + 2);
+			vc := FAULTS(8 * F_VCOUNT + 1 downto 8 * F_VCOUNT);
+			vc_zero_r   <= to_sl(vc = "01");
+			vc_200_r    <= to_sl(vc = "10");
+			vc_top_r    <= to_sl(vc = "11");
 		end if;
 	end process;
 
-	-- 22, 23 "from 30 s": machine cycles (ENABLE_179), whatever the CPU's speed
+	-- "from 30 s": machine cycles (ENABLE_179), whatever the CPU's speed
 	process(CLK, RESET_N)
 	begin
 		if RESET_N = '0' then
@@ -309,7 +633,7 @@ begin
 	end process;
 	late_done <= to_sl(late_cnt = LATE_CYCLES);
 
-	-- 11: PACTL ($D302) and PBCTL ($D303) bit 2 as written; 0 from reset, as in the PIA
+	-- B_PIA_DDR_FF: PACTL ($D302) and PBCTL ($D303) bit 2 as written; 0 from reset, as in the PIA
 	process(CLK, RESET_N)
 	begin
 		if RESET_N = '0' then
@@ -346,20 +670,22 @@ begin
 	irqen_wr  <= page_d2 and to_sl(ADDR(3 downto 0) = x"E");
 	vc_hit    <= page_d4 and to_sl(ADDR(3 downto 0) = x"B");
 
-	-- the RAM slot: base RAM reads in a faulted bank
-	ram_hit <= is_ram and ram_bank_r(to_integer(unsigned(ADDR(15 downto 14))));
+	-- base RAM reads in a bank of each mask
+	miss_hit  <= is_ram and ram_miss_r(to_integer(unsigned(ADDR(15 downto 14))));
+	stuck_hit <= is_ram and ram_stuck_r(to_integer(unsigned(ADDR(15 downto 14))));
 
-	-- an empty read: a missing RAM bank (3), an OS chip out on a 400/800
-	-- (1-3), POKEY out (8), PIA out (12), or the core's own empty read
-	-- while either slot is not None
-	use_empty <= (ram_hit and ram_missing_r)
-	          or (is_empty and slot_on_r)
+	-- an empty read: a missing RAM bank, an OS chip out on a 400/800,
+	-- POKEY out, PIA out, or the core's own empty read while any fault
+	-- is on
+	use_empty <= miss_hit
+	          or (is_empty and on_r)
 	          or (is_os and ATARI800MODE and to_sl((os_out_r and os_rng(3 downto 1)) /= "000"))
 	          or (pokey_out_r and page_d2)
 	          or (pia_out_r and page_d3);
 
-	-- a byte of its own: RANDOM $FF (9), a PIA DDR $FF while its control
-	-- bit 2 is 0 (11), VCOUNT $00 or $C8 (18, 19), the cartridge byte (21)
+	-- a byte of its own: RANDOM $FF (B_POKEY_RANDOM_T1), a PIA DDR $FF
+	-- while its control bit 2 is 0 (B_PIA_DDR_FF), VCOUNT $00 or $C8
+	-- (F_VCOUNT 1, 2), the cartridge byte (B_CART_BYTE)
 	use_const <= (pokey_t1_r and page_d2 and to_sl(ADDR(3 downto 0) = x"A"))
 	          or (pia_ddr_r and page_d3 and ((to_sl(ADDR(1 downto 0) = "00") and not pactl2)
 	                                      or (to_sl(ADDR(1 downto 0) = "01") and not pbctl2)))
@@ -370,13 +696,13 @@ begin
 	             x"00" when vc_zero_r = '1' else
 	             x"FF";
 
-	gtia_hit  <= gtia_r and page_d0 and not ADDR(4);                               -- 17
-	flaky_hit <= is_os and lfsr(8) and to_sl((os_flaky_r and os_rng) /= "0000");  -- 4-7
-	top_hit   <= vc_top_r and vc_hit;                                              -- 20
+	gtia_hit  <= gtia_r and page_d0 and not ADDR(4);                               -- B_GTIA_COLL
+	flaky_hit <= is_os and lfsr(8) and to_sl((os_flaky_r and os_rng) /= "0000");  -- the OS flaky group
+	top_hit   <= vc_top_r and vc_hit;                                              -- F_VCOUNT 3
 
 	-- each bit's action. The masks act on different reads (base RAM, GTIA's
 	-- page, OS ROM), so in the core at most one of them applies.
-	process(use_empty, use_const, empty_val, const_val, ram_hit, ram_clr_r, ram_set_r, gtia_hit, flaky_hit, dbit_r)
+	process(use_empty, use_const, empty_val, const_val, stuck_hit, ram_clr_r, ram_set_r, gtia_hit, flaky_hit, os_bits_r)
 	begin
 		if use_empty = '1' then
 			keep <= x"00";
@@ -387,15 +713,15 @@ begin
 		else
 			keep <= x"FF";
 			flip <= x"00";
-			if ram_hit = '1' then
-				keep <= not (ram_clr_r or ram_set_r);    -- the stuck bit: '0', and its level
+			if stuck_hit = '1' then
+				keep <= not (ram_clr_r or ram_set_r);    -- a stuck bit: '0', and its level
 				flip <= ram_set_r;
 			end if;
 			if gtia_hit = '1' then
 				keep(3 downto 0) <= "0000";              -- DATA_IN and $F0
 			end if;
 			if flaky_hit = '1' then
-				flip <= dbit_r;                          -- the data bit inverted
+				flip <= os_bits_r;                       -- the flaky bits inverted
 			end if;
 		end if;
 	end process;
@@ -420,14 +746,14 @@ begin
 		end if;
 	end process;
 
-	-- the chip slot's taps on the way into POKEY and the PIA
-	POKEY_WR_OUT <= POKEY_WR_IN and not pokey_out_r;                         -- 8
+	-- the taps on the way into POKEY and the PIA
+	POKEY_WR_OUT <= POKEY_WR_IN and not pokey_out_r;                         -- B_POKEY_OUT
 	POKEY_DATA_OUT(7 downto 3) <= WRITE_DATA(7 downto 3);
-	POKEY_DATA_OUT(2) <= WRITE_DATA(2) and not (pokey_t4_r and irqen_wr);    -- 10: IRQEN bit 2
+	POKEY_DATA_OUT(2) <= WRITE_DATA(2) and not (pokey_t4_r and irqen_wr);    -- B_POKEY_T4: IRQEN bit 2
 	POKEY_DATA_OUT(1) <= WRITE_DATA(1);
-	POKEY_DATA_OUT(0) <= WRITE_DATA(0) and not (pokey_t1_r and irqen_wr);    -- 9: IRQEN bit 0
-	PIA_RD_OUT <= PIA_RD_IN and not pia_out_r;                               -- 12
+	POKEY_DATA_OUT(0) <= WRITE_DATA(0) and not (pokey_t1_r and irqen_wr);    -- B_POKEY_RANDOM_T1: IRQEN bit 0
+	PIA_RD_OUT <= PIA_RD_IN and not pia_out_r;                               -- B_PIA_OUT
 	PIA_WR_OUT <= PIA_WR_IN and not pia_out_r;
-	PIA_ADDR_OUT(0) <= pia_level_r when pia_a0_r = '1' else ADDR(0);         -- 13, 14
-	PIA_ADDR_OUT(1) <= pia_level_r when pia_a1_r = '1' else ADDR(1);         -- 15, 16, 22, 23
+	PIA_ADDR_OUT(0) <= pia_a0_lv_r when pia_a0_r = '1' else ADDR(0);         -- F_PIA_SEL 1:0
+	PIA_ADDR_OUT(1) <= pia_a1_lv_r when pia_a1_r = '1' else ADDR(1);         -- F_PIA_SEL 3:2
 end vhdl;
