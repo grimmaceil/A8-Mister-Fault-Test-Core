@@ -14,22 +14,27 @@
 -- Notation ($ = hex):
 --   fields_a(chip, ram, bank, dbit, empty)  the brief's fields(): sets the
 --                  five fault fields of dut_a's STATUS (127:123, 122:121,
---                  120:118, 109:107, 117:116); fields_b, fields_c the same
---                  for dut_b, dut_c
---   bit_a(i, v)    dut_a's STATUS(i) <= v (bit_b, bit_c the same)
+--                  120:118, 109:107, 117:116); fields_b to fields_d the
+--                  same for dut_b to dut_d
+--   bit_a(i, v)    dut_a's STATUS(i) <= v (bit_b to bit_d the same)
 --   edges          the rising edges of STATUS_SET as hps_io sees them: a
 --                  clock with STATUS_SET '1' after one with '0'. At each,
 --                  the model keeps STATUS_IN (hps_io's status_req) and the
 --                  STATUS of that clock.
 --   chk_a(c, n)    at the next falling edge: dut_a's CONFIG = c, n edges
 --                  so far, and STATUS_SET '1' for n clocks so far (one
---                  per edge); chk_b, chk_c the same
+--                  per edge); chk_b, chk_c, chk_d the same
+--   SETTLE         every instance's SETTLE_CLKS: fault_ok rises once the
+--                  slot fields (127:121) have read zero for SETTLE clocks
+--                  in a row in state 2 (ruling FR9)
 -- dut_a runs the load sequence case after case; dut_b runs no_saved_fault.
 -- dut_c (an addition to the brief) runs hps_send_order, Main_MiSTer's own
 -- order: bit 0 rises with the fields still zero, the saved fields arrive
 -- while it is high, and ARESET is high throughout. Then it runs
--- fault_ok_waits_for_every_field and latch_each_bit, which walk one field
--- bit at a time. Lines marked "(addition)" go beyond the brief's cases.
+-- fault_ok_waits_for_the_slots and latch_each_bit, which walk one field
+-- bit at a time. dut_d (FR9) runs mgl_stale_fall: bit 0 falls while the
+-- fields are still stale zeros, and the saved slots arrive just after.
+-- Lines marked "(addition)" go beyond the brief's cases.
 -- Inputs change just after a rising edge; outputs are checked at the
 -- falling edge. The first failed check stops the run (GHDL
 -- --assert-level=error); a full run ends with "tb_fault_config: PASS".
@@ -45,6 +50,7 @@ end tb_fault_config;
 
 architecture sim of tb_fault_config is
 	constant PERIOD : time := 10 ns;
+	constant SETTLE : positive := 16;
 
 	signal clk     : std_logic := '0';
 	signal running : boolean := true;
@@ -73,11 +79,19 @@ architecture sim of tb_fault_config is
 	signal status_set_c : std_logic;
 	signal mask_c       : std_logic_vector(2 downto 0);
 
+	-- dut_d: mgl_stale_fall
+	signal areset_d     : std_logic := '0';
+	signal status_d     : std_logic_vector(127 downto 0) := (others => '0');
+	signal config_d     : std_logic_vector(15 downto 0);
+	signal status_in_d  : std_logic_vector(127 downto 0);
+	signal status_set_d : std_logic;
+	signal mask_d       : std_logic_vector(2 downto 0);
+
 	-- the hps_io model: STATUS_SET's edges, and what the last one took;
 	-- highs counts the clocks with STATUS_SET '1' (one per edge)
-	signal old_set_a, old_set_b, old_set_c : std_logic := '0';
-	signal edges_a, edges_b, edges_c : natural := 0;
-	signal highs_a, highs_b, highs_c : natural := 0;
+	signal old_set_a, old_set_b, old_set_c, old_set_d : std_logic := '0';
+	signal edges_a, edges_b, edges_c, edges_d : natural := 0;
+	signal highs_a, highs_b, highs_c, highs_d : natural := 0;
 	signal req_a, req_b, req_c : std_logic_vector(127 downto 0) := (others => '0');  -- STATUS_IN
 	signal req_st_a, req_st_b, req_st_c : std_logic_vector(127 downto 0) := (others => '0');  -- STATUS
 
@@ -136,6 +150,7 @@ architecture sim of tb_fault_config is
 begin
 
 	dut_a : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
 	port map (
 		CLK        => clk,
 		ARESET     => areset_a,
@@ -147,6 +162,7 @@ begin
 	);
 
 	dut_b : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
 	port map (
 		CLK        => clk,
 		ARESET     => areset_b,
@@ -158,6 +174,7 @@ begin
 	);
 
 	dut_c : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
 	port map (
 		CLK        => clk,
 		ARESET     => areset_c,
@@ -166,6 +183,18 @@ begin
 		STATUS_IN  => status_in_c,
 		STATUS_SET => status_set_c,
 		MENU_MASK  => mask_c
+	);
+
+	dut_d : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
+	port map (
+		CLK        => clk,
+		ARESET     => areset_d,
+		STATUS     => status_d,
+		CONFIG     => config_d,
+		STATUS_IN  => status_in_d,
+		STATUS_SET => status_set_d,
+		MENU_MASK  => mask_d
 	);
 
 	clkgen : process
@@ -211,6 +240,13 @@ begin
 			if status_set_c = '1' then
 				highs_c <= highs_c + 1;
 			end if;
+			old_set_d <= status_set_d;
+			if old_set_d = '0' and status_set_d = '1' then
+				edges_d <= edges_d + 1;
+			end if;
+			if status_set_d = '1' then
+				highs_d <= highs_d + 1;
+			end if;
 		end if;
 	end process;
 
@@ -219,15 +255,16 @@ begin
 	begin
 		wait until falling_edge(clk);
 		assert (status_set_a = '0' or status_set_a = '1') and (status_set_b = '0' or status_set_b = '1')
-		       and (status_set_c = '0' or status_set_c = '1')
+		       and (status_set_c = '0' or status_set_c = '1') and (status_set_d = '0' or status_set_d = '1')
 			report "STATUS_SET is not 0 or 1: dut_a " & std_logic'image(status_set_a) & ", dut_b "
 			       & std_logic'image(status_set_b) & ", dut_c " & std_logic'image(status_set_c)
+			       & ", dut_d " & std_logic'image(status_set_d)
 			severity error;
 	end process;
 
 	stim : process
 		variable cname : line;
-		variable sa, sb, sc : std_logic_vector(127 downto 0) := (others => '0');
+		variable sa, sb, sc, sd : std_logic_vector(127 downto 0) := (others => '0');
 		variable want_d, want_e, want_f : std_logic;
 
 		procedure start_case(n : string) is
@@ -289,6 +326,18 @@ begin
 			status_c <= sc;
 		end bit_c;
 
+		procedure fields_d(chip, ram, bank, dbit, empty : natural) is
+		begin
+			set_fields(sd, chip, ram, bank, dbit, empty);
+			status_d <= sd;
+		end fields_d;
+
+		procedure bit_d(i : natural; v : std_logic) is
+		begin
+			sd(i) := v;
+			status_d <= sd;
+		end bit_d;
+
 		procedure chk(dut : string; config, c : std_logic_vector(15 downto 0); edges, highs, n : natural) is
 		begin
 			assert config = c
@@ -324,6 +373,13 @@ begin
 			chk("dut_c", config_c, c, edges_c, highs_c, n);
 			wait until rising_edge(clk);
 		end chk_c;
+
+		procedure chk_d(c : std_logic_vector(15 downto 0); n : natural) is
+		begin
+			wait until falling_edge(clk);
+			chk("dut_d", config_d, c, edges_d, highs_d, n);
+			wait until rising_edge(clk);
+		end chk_d;
 
 		-- STATUS_IN as the last edge took it: the fields 0, every other bit
 		-- equal to STATUS in that clock
@@ -379,12 +435,13 @@ begin
 		chk_mask(0, 8, "100");
 		chk_mask(0, 21, "100");
 		chk_mask(0, 23, "100");
-		-- (addition) every (ram, chip) pair against the brief's three rules
+		-- (addition) every (ram, chip) pair against the three rules; F's
+		-- chip slot is "not None" as fault_inject reads it, codes 1-23 (FR10)
 		for ram in 0 to 3 loop
 			for chip in 0 to 31 loop
 				if ram /= 0 then want_d := '1'; else want_d := '0'; end if;
 				if ram = 1 or ram = 2 or (chip >= 4 and chip <= 7) then want_e := '1'; else want_e := '0'; end if;
-				if ram /= 0 or chip /= 0 then want_f := '1'; else want_f := '0'; end if;
+				if ram /= 0 or (chip >= 1 and chip <= 23) then want_f := '1'; else want_f := '0'; end if;
 				chk_mask(ram, chip, want_f & want_e & want_d);
 			end loop;
 		end loop;
@@ -393,9 +450,10 @@ begin
 
 		---------------------------------------------------------------
 		start_case("no_latch_before_load");
-		-- (addition) fields zero before bit 0 has risen: still no fault_ok
+		-- (addition) fields zero before bit 0 has risen, longer than SETTLE:
+		-- still no fault_ok (the count runs only in state 2)
 		fields_a(0, 0, 0, 0, 0);
-		clocks(5);
+		clocks(2 * SETTLE);
 		fields_a(21, 1, 2, 4, 3);
 		areset_a <= '1';
 		clocks(3);
@@ -433,6 +491,7 @@ begin
 		clocks(3);
 		areset_a <= '0';
 		chk_a(x"0000", 1);
+		clocks(SETTLE);            -- (FR9) the settle time after the write-back
 
 		---------------------------------------------------------------
 		start_case("latch_only_while_areset");
@@ -499,6 +558,7 @@ begin
 		assert req_b = sb
 			report cname.all & ": STATUS_IN at the edge " & hex(req_b) & " /= STATUS " & hex(sb)
 			severity error;
+		clocks(SETTLE);            -- (FR9) the settle time
 		fields_b(8, 0, 0, 0, 2);
 		areset_b <= '1';
 		clocks(3);
@@ -535,25 +595,30 @@ begin
 		areset_c <= '0';
 
 		---------------------------------------------------------------
-		-- (addition) dut_c, continued: before the write-back is complete,
-		-- one field bit still '1' (each in turn) keeps fault_ok '0'
-		start_case("fault_ok_waits_for_every_field");
-		for i in 0 to 127 loop
-			if is_field(i) then
-				fields_c(0, 0, 0, 0, 0);
-				bit_c(i, '1');
-				areset_c <= '1';
-				clocks(3);
-				areset_c <= '0';
-				chk_c(x"0000", 1);
-			end if;
+		-- (addition) dut_c, continued (FR9): one slot bit still '1' (each
+		-- of 127:121 in turn) keeps fault_ok '0' however long it stays;
+		-- the other fields, all 1s here, play no part
+		start_case("fault_ok_waits_for_the_slots");
+		for i in 121 to 127 loop
+			fields_c(0, 0, 7, 7, 3);
+			bit_c(i, '1');
+			clocks(SETTLE + 2);
+			areset_c <= '1';
+			clocks(3);
+			areset_c <= '0';
+			chk_c(x"0000", 1);
 		end loop;
-		fields_c(0, 0, 0, 0, 0);   -- the HPS's write-back, complete
-		clocks(2);
-		chk_c(x"0000", 1);
-		fields_c(21, 1, 2, 4, 3);  -- a pick after the load latches at the next cold reset
+		-- the slots zero and the other fields left at 1s: fault_ok after
+		-- SETTLE clocks, and the latch takes the fields as they are
+		fields_c(0, 0, 7, 7, 3);
+		clocks(SETTLE);
+		areset_c <= '1';
+		clocks(3);
+		areset_c <= '0';
+		chk_c(make_config(0, 0, 7, 7, 3), 1);   -- $01FE
+		fields_c(21, 1, 2, 4, 3);  -- a pick after the load latches at the next reset
 		clocks(5);
-		chk_c(x"0000", 1);
+		chk_c(make_config(0, 0, 7, 7, 3), 1);
 		areset_c <= '1';
 		clocks(3);
 		areset_c <= '0';
@@ -573,6 +638,61 @@ begin
 				chk_c(config_bit(i), 1);
 			end if;
 		end loop;
+
+		---------------------------------------------------------------
+		-- (FR9) dut_d: Main_MiSTer with an MGL <option>. mgl_apply_options
+		-- sends the status between FileLoadConfig and the config send,
+		-- with bit 0 = 0 and word 1 first: bit 0 falls while words 2-8
+		-- still hold the "send a reset" zeros, and the saved slot fields
+		-- arrive a few clocks later. atari800_init's REG_RESET pulse can
+		-- come at once. Nothing may latch until the slots have read zero
+		-- for SETTLE clocks in a row.
+		start_case("mgl_stale_fall");
+		bit_d(0, '1');             -- "send a reset": the fields zero
+		clocks(2 * SETTLE);        -- longer than SETTLE: state 1 doesn't count
+		chk_d(x"0000", 0);
+		bit_d(0, '0');             -- the option's send, word 1: bit 0 falls
+		clocks(3);
+		fields_d(21, 1, 2, 4, 3);  -- words 7-8: the saved fields
+		chk_d(x"0000", 1);
+		areset_d <= '1';           -- the REG_RESET pulse
+		clocks(3);
+		areset_d <= '0';
+		chk_d(x"0000", 1);
+		bit_d(0, '1');             -- the config send ([0]=1), then [0]=0
+		clocks(10);
+		bit_d(0, '0');
+		clocks(3);
+		chk_d(x"0000", 1);
+		-- the write-back, then a pick one clock short of the settle time
+		fields_d(0, 0, 0, 0, 0);
+		clocks(SETTLE - 1);
+		fields_d(21, 1, 2, 4, 3);
+		areset_d <= '1';
+		clocks(3);
+		areset_d <= '0';
+		chk_d(x"0000", 1);
+		-- zero again; a slot bit for one clock restarts the count, so
+		-- SETTLE - 1 clocks on each side of it are not enough
+		fields_d(0, 0, 0, 0, 0);
+		clocks(SETTLE - 1);
+		bit_d(127, '1');
+		clocks(1);
+		bit_d(127, '0');
+		clocks(SETTLE - 1);
+		fields_d(21, 1, 2, 4, 3);
+		areset_d <= '1';
+		clocks(3);
+		areset_d <= '0';
+		chk_d(x"0000", 1);
+		-- zero for SETTLE clocks: fault_ok, and a pick latches
+		fields_d(0, 0, 0, 0, 0);
+		clocks(SETTLE);
+		fields_d(21, 1, 2, 4, 3);
+		areset_d <= '1';
+		clocks(3);
+		areset_d <= '0';
+		chk_d(x"AAA6", 1);
 
 		---------------------------------------------------------------
 		report "tb_fault_config: PASS";

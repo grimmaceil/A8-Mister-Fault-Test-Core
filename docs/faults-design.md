@@ -146,8 +146,13 @@ SDRAM starts and whenever the HPS resets the Atari (`set_reset`): at core
 load, on "Reset (Detach All)", and on a cold reset, F10 or the OSD's "Cold
 Reset (F10)", which goes to Main_MiSTer as a hot key and comes back as
 `set_reset`. A cartridge mount does it too, with "On cart (u)mount:
-PwrReset" (the default). A warm reset (F9) is an RNMI and leaves `areset`
-low. The fault choice is latched the same way (section 6).
+PwrReset" (the default). A warm reset (F9) goes to Main_MiSTer as a hot
+key too, and its `reboot_800` (`support/atari8bit/atari800.cpp`) picks
+the register. It sends `REG_RESET_RNMI` (`set_reset_rnmi`, an RNMI that
+leaves `areset` low) only while `atari_status1` bit 3 (`mode800`) is set,
+and `REG_RESET` otherwise. So on a 400/800 F9 leaves `areset` low, and on
+an XL/XE F9 raises it: a real reset, as the XL's own Reset key is (ruling
+FR8). The fault choice is latched the same way (section 6).
 
 ### 4.4 The OSD: what is free
 
@@ -341,7 +346,7 @@ commas or semicolons inside a label):
 ```
 	"P6,Faults;",
 	"P6-;",
-	"P6-,  Test core: faults apply at cold reset (F10);",
+	"P6-,  Test core: faults apply at the next reset (F10. F9 too on an XL/XE);",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
@@ -390,9 +395,10 @@ wire [15:0] fault_cfg = 16'd0;
 `CONFIG` inside the VHDL: 15:11 chip fault, 10:9 RAM fault, 8:6 RAM bank,
 5:3 data bit, 2:1 empty reads, 0 spare.
 
-So a change on the page takes effect at the next cold reset (F10, the
-OSD's "Cold Reset (F10)", or a cartridge mount), and a fault stays through
-warm and cold resets until it is changed.
+So a change on the page takes effect at the next reset that raises
+`areset`: F10, the OSD's "Cold Reset (F10)", a cartridge mount, and on an
+XL/XE F9 too (section 4.3, ruling FR8). On a 400/800, F9 is an RNMI and
+changes nothing. A fault stays through every reset until it is changed.
 
 CONF_STR grows by about 600 bytes. `hps_io` keeps CONF_STR in logic by
 default (`CONF_STR_BRAM=0`); if the fit gets tight, `CONF_STR_BRAM=1`.
@@ -446,7 +452,10 @@ default (`CONF_STR_BRAM=0`); if the fit gets tight, `CONF_STR_BRAM=1`.
   its own settings file (section 9), so a saved fault never reaches the
   normal core's `ATARI800.CFG`. The OSD title says "faults".
 - **Changes wait for a reset.** The config is latched while `areset` is
-  high (section 6). A reset keeps the fault.
+  high (section 6): at F10, the OSD's Cold Reset, a cartridge mount, and
+  on an XL/XE at F9 too. On a 400/800, F9 is an RNMI and latches nothing
+  (section 4.3, ruling FR8: Main_MiSTer's `reboot_800`). A reset keeps
+  the fault.
 - **The worst case** is what the same fault does to a real Atari: the
   program crashes or the screen stays dark. A cold reset with both slots
   on None recovers. Nothing can wedge the HPS or the MiSTer menu, because
