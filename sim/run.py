@@ -56,7 +56,8 @@ TESTBENCHES = {
     "tb_fault_inject": [FAULT_INJECT, "sim/tb_fault_inject.vhd"],
     # fault_inject.vhd for fault_inject_pkg's SRC_x, the codes the tags are checked against
     "tb_address_decoder_tags": [FAULT_INJECT] + DECODER_CHAIN + ["sim/tb_address_decoder_tags.vhd"],
-    "tb_fault_config": [FAULT_INJECT, "rtl/fault_config.vhd", "sim/tb_fault_config.vhd"],
+    # fault_file.vhd for the testbench's pair, fault_file feeding fault_config
+    "tb_fault_config": [FAULT_INJECT, "rtl/fault_file.vhd", "rtl/fault_config.vhd", "sim/tb_fault_config.vhd"],
     # fault_inject.vhd for fault_inject_pkg: the .flt format's constants and byte_mask
     "tb_fault_file": [FAULT_INJECT, "rtl/fault_file.vhd", "sim/tb_fault_file.vhd"],
 }

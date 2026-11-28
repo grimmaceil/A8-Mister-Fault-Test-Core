@@ -35,6 +35,17 @@
 -- fault_ok_waits_for_the_slots and latch_each_bit, which walk one field
 -- bit at a time. dut_d (FR9) runs mgl_stale_fall: bit 0 falls while the
 -- fields are still stale zeros, and the saved slots arrive just after.
+-- dut_a to dut_d have FILE_FAULTS all zero and XE '0': the menu alone.
+-- dut_e (Part B's Task 3; ruling PB8) has FILE_FAULTS and XE driven here:
+-- the file with the menu's picks, the XE's floating bus (N13) and the
+-- audio mute (N8). Its first case, file_needs_no_fault_ok, runs before
+-- its STATUS(0) has ever risen. chk_e also holds AUDIO_MUTE to bit
+-- B_AUDIO_MUTE of the expected vector.
+-- ff_f and dut_f (an addition; Task 2's review) are fault_file feeding
+-- fault_config, as Atari800.sv is to wire them: popup_and_latch sets each
+-- popup beside what the latch took, the two one-clock corners included.
+--   popup          a rising edge of ff_f's INFO_REQ, as hps_io sees it;
+--                  the model keeps INFO at that edge
 -- Lines marked "(addition)" go beyond the brief's cases.
 -- Inputs change just after a rising edge; outputs are checked at the
 -- falling edge. The first failed check stops the run (GHDL
@@ -88,6 +99,35 @@ architecture sim of tb_fault_config is
 	signal status_set_d : std_logic;
 	signal mask_d       : std_logic_vector(2 downto 0);
 
+	-- dut_e: the file and the menu together
+	signal areset_e     : std_logic := '0';
+	signal status_e     : std_logic_vector(127 downto 0) := (others => '0');
+	signal config_e     : std_logic_vector(223 downto 0);
+	signal status_in_e  : std_logic_vector(127 downto 0);
+	signal status_set_e : std_logic;
+	signal mask_e       : std_logic_vector(2 downto 0);
+	signal file_e       : std_logic_vector(223 downto 0) := (others => '0');
+	signal xe_e         : std_logic := '0';
+	signal mute_e       : std_logic;
+	signal old_set_e    : std_logic := '0';
+	signal edges_e, highs_e : natural := 0;
+
+	-- ff_f into dut_f: fault_file feeding fault_config; dut_f's STATUS is
+	-- all zero for the whole run, so its fault_ok never rises
+	signal areset_f     : std_logic := '0';
+	signal download_f   : std_logic := '0';
+	signal wr_f         : std_logic := '0';
+	signal data_f       : std_logic_vector(7 downto 0) := (others => '0');
+	signal file_f       : std_logic_vector(223 downto 0);
+	signal info_req_f   : std_logic;
+	signal info_f       : std_logic_vector(7 downto 0);
+	signal config_f     : std_logic_vector(223 downto 0);
+	signal mute_f       : std_logic;
+	signal old_req_f    : std_logic := '0';
+	signal popups_f     : natural := 0;                                    -- INFO_REQ's rising edges
+	signal last_info_f  : std_logic_vector(7 downto 0) := (others => '0');  -- INFO at the last one
+	constant STATUS_NONE : std_logic_vector(127 downto 0) := (others => '0');
+
 	-- the hps_io model: STATUS_SET's edges, and what the last one took;
 	-- highs counts the clocks with STATUS_SET '1' (one per edge)
 	signal old_set_a, old_set_b, old_set_c, old_set_d : std_logic := '0';
@@ -135,6 +175,40 @@ architecture sim of tb_fault_config is
 
 	constant NO_FAULTS : fault_vec := (others => '0');
 
+	-- the plan's reference file's vector (tb_fault_file's REF_VEC): GTIA
+	-- not there, PIA out, the $E000 part's D0 flaky, RAM D3 stuck at 0 in
+	-- every bank; F_EMPTY 0
+	constant REF_VEC : fault_vec := with_byte(with_byte(with_byte(with_byte(with_byte(NO_FAULTS,
+		F_FLAGS0, 16#90#), F_OS_FLAKY_AT, 4), F_OS_FLAKY, 1), F_RAM_STUCK_AT, 16#0F#), F_RAM_STUCK0, 8);
+	-- a file with the audio mute alone
+	constant MUTE_VEC : fault_vec := with_byte(NO_FAULTS, F_FLAGS1, 2**B_AUDIO_MUTE);
+
+	-- byte i (0-47) of the .flt file that holds v: "A8FL", version 1,
+	-- body length 40, the body's 16-bit sum low byte first, the 28 field
+	-- bytes, 12 reserved zeros
+	function file_byte(v : fault_vec; i : natural) return std_logic_vector is
+		variable sum : natural := 0;
+		variable r   : natural := 0;
+	begin
+		for k in 0 to 27 loop
+			sum := sum + to_integer(unsigned(fbyte(v, k)));
+		end loop;
+		if i < 4 then
+			return FLT_MAGIC(8 * i + 7 downto 8 * i);
+		elsif i = 4 then
+			r := FLT_VERSION;
+		elsif i = 5 then
+			r := FLT_BODY_LEN;
+		elsif i = 6 then
+			r := sum mod 256;
+		elsif i = 7 then
+			r := sum / 256;
+		elsif i < 36 then
+			return fbyte(v, i - 8);
+		end if;
+		return std_logic_vector(to_unsigned(r, 8));
+	end file_byte;
+
 	-- the 16-bit menu config (make_config's layout) for STATUS field bit i
 	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3
 	function config_bit(i : natural) return std_logic_vector is
@@ -161,7 +235,10 @@ begin
 		CONFIG     => config_a,
 		STATUS_IN  => status_in_a,
 		STATUS_SET => status_set_a,
-		MENU_MASK  => mask_a
+		MENU_MASK  => mask_a,
+		FILE_FAULTS => NO_FAULTS,
+		XE         => '0',
+		AUDIO_MUTE => open
 	);
 
 	dut_b : entity work.fault_config
@@ -173,7 +250,10 @@ begin
 		CONFIG     => config_b,
 		STATUS_IN  => status_in_b,
 		STATUS_SET => status_set_b,
-		MENU_MASK  => mask_b
+		MENU_MASK  => mask_b,
+		FILE_FAULTS => NO_FAULTS,
+		XE         => '0',
+		AUDIO_MUTE => open
 	);
 
 	dut_c : entity work.fault_config
@@ -185,7 +265,10 @@ begin
 		CONFIG     => config_c,
 		STATUS_IN  => status_in_c,
 		STATUS_SET => status_set_c,
-		MENU_MASK  => mask_c
+		MENU_MASK  => mask_c,
+		FILE_FAULTS => NO_FAULTS,
+		XE         => '0',
+		AUDIO_MUTE => open
 	);
 
 	dut_d : entity work.fault_config
@@ -197,7 +280,52 @@ begin
 		CONFIG     => config_d,
 		STATUS_IN  => status_in_d,
 		STATUS_SET => status_set_d,
-		MENU_MASK  => mask_d
+		MENU_MASK  => mask_d,
+		FILE_FAULTS => NO_FAULTS,
+		XE         => '0',
+		AUDIO_MUTE => open
+	);
+
+	dut_e : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
+	port map (
+		CLK        => clk,
+		ARESET     => areset_e,
+		STATUS     => status_e,
+		CONFIG     => config_e,
+		STATUS_IN  => status_in_e,
+		STATUS_SET => status_set_e,
+		MENU_MASK  => mask_e,
+		FILE_FAULTS => file_e,
+		XE         => xe_e,
+		AUDIO_MUTE => mute_e
+	);
+
+	ff_f : entity work.fault_file
+	port map (
+		CLK         => clk,
+		ARESET      => areset_f,
+		DOWNLOAD    => download_f,
+		WR          => wr_f,
+		DATA        => data_f,
+		FILE_FAULTS => file_f,
+		INFO_REQ    => info_req_f,
+		INFO        => info_f
+	);
+
+	dut_f : entity work.fault_config
+	generic map (SETTLE_CLKS => SETTLE)
+	port map (
+		CLK        => clk,
+		ARESET     => areset_f,
+		STATUS     => STATUS_NONE,
+		CONFIG     => config_f,
+		STATUS_IN  => open,
+		STATUS_SET => open,
+		MENU_MASK  => open,
+		FILE_FAULTS => file_f,
+		XE         => '0',
+		AUDIO_MUTE => mute_f
 	);
 
 	clkgen : process
@@ -250,6 +378,23 @@ begin
 			if status_set_d = '1' then
 				highs_d <= highs_d + 1;
 			end if;
+			old_set_e <= status_set_e;
+			if old_set_e = '0' and status_set_e = '1' then
+				edges_e <= edges_e + 1;
+			end if;
+			if status_set_e = '1' then
+				highs_e <= highs_e + 1;
+			end if;
+			-- hps_io's info popup: if(~old_info_req & info_req) keeps info
+			old_req_f <= info_req_f;
+			if old_req_f = '0' and info_req_f = '1' then
+				popups_f <= popups_f + 1;
+				last_info_f <= info_f;
+				-- active_mon: "ACTIVE" (4) only with a fault in force
+				assert info_f /= x"04" or config_f /= NO_FAULTS
+					report "active_mon: an ACTIVE popup with no fault latched in dut_f"
+					severity error;
+			end if;
 		end if;
 	end process;
 
@@ -267,7 +412,9 @@ begin
 
 	stim : process
 		variable cname : line;
-		variable sa, sb, sc, sd : std_logic_vector(127 downto 0) := (others => '0');
+		variable sa, sb, sc, sd, se : std_logic_vector(127 downto 0) := (others => '0');
+		variable np_f : natural := 0;   -- the popups expected so far from ff_f
+		variable menu_e : fault_vec;
 		variable want_d, want_e, want_f : std_logic;
 		variable base : std_logic_vector(15 downto 0);
 
@@ -384,6 +531,76 @@ begin
 			chk("dut_d", config_d, c, edges_d, highs_d, n);
 			wait until rising_edge(clk);
 		end chk_d;
+
+		procedure fields_e(chip, ram, bank, dbit, empty : natural) is
+		begin
+			set_fields(se, chip, ram, bank, dbit, empty);
+			status_e <= se;
+		end fields_e;
+
+		procedure bit_e(i : natural; v : std_logic) is
+		begin
+			se(i) := v;
+			status_e <= se;
+		end bit_e;
+
+		-- dut_e's CONFIG = c, and AUDIO_MUTE is c's B_AUDIO_MUTE bit
+		procedure chk_e(c : fault_vec; n : natural) is
+		begin
+			wait until falling_edge(clk);
+			chk("dut_e", config_e, c, edges_e, highs_e, n);
+			assert mute_e = c(8 * F_FLAGS1 + B_AUDIO_MUTE)
+				report cname.all & ": dut_e AUDIO_MUTE " & std_logic'image(mute_e) & ", expected "
+				       & std_logic'image(c(8 * F_FLAGS1 + B_AUDIO_MUTE))
+				severity error;
+			wait until rising_edge(clk);
+		end chk_e;
+
+		-- a reset of dut_e: ARESET '1' for 3 clocks
+		procedure reset_e is
+		begin
+			areset_e <= '1';
+			clocks(3);
+			areset_e <= '0';
+		end reset_e;
+
+		-- the pair: dut_f's CONFIG = c, AUDIO_MUTE its bit, ff_f's FILE_FAULTS
+		-- = f, and np_f popups so far, the last with INFO = code
+		procedure chk_f(c, f : fault_vec; code : natural) is
+		begin
+			wait until falling_edge(clk);
+			assert config_f = c
+				report cname.all & ": dut_f CONFIG " & hex(config_f) & ", expected " & hex(c)
+				severity error;
+			assert mute_f = c(8 * F_FLAGS1 + B_AUDIO_MUTE)
+				report cname.all & ": dut_f AUDIO_MUTE " & std_logic'image(mute_f)
+				severity error;
+			assert file_f = f
+				report cname.all & ": ff_f FILE_FAULTS " & hex(file_f) & ", expected " & hex(f)
+				severity error;
+			assert popups_f = np_f
+				report cname.all & ": " & integer'image(popups_f) & " popups so far, expected "
+				       & integer'image(np_f) & " (the last INFO " & hex(last_info_f) & ")"
+				severity error;
+			assert last_info_f = std_logic_vector(to_unsigned(code, 8))
+				report cname.all & ": the last popup's INFO " & hex(last_info_f) & ", expected "
+				       & hex(std_logic_vector(to_unsigned(code, 8)))
+				severity error;
+			wait until rising_edge(clk);
+		end chk_f;
+
+		-- the 48 bytes of v's file into ff_f, DOWNLOAD already '1': one
+		-- clock with WR '1', one without, per byte
+		procedure bytes_f(v : fault_vec) is
+		begin
+			for i in 0 to 47 loop
+				data_f <= file_byte(v, i);
+				wr_f <= '1';
+				clocks(1);
+				wr_f <= '0';
+				clocks(1);
+			end loop;
+		end bytes_f;
 
 		-- STATUS_IN as the last edge took it: the fields 0, every other bit
 		-- equal to STATUS in that clock
@@ -720,6 +937,273 @@ begin
 		clocks(3);
 		areset_d <= '0';
 		chk_d(menu_to_wide(x"AAA6"), 1);
+
+		---------------------------------------------------------------
+		-- dut_e (Part B's Task 3; ruling PB8). The file's faults are
+		-- latched whether or not fault_ok is up: the clear at core load is
+		-- for the menu's picks only. STATUS(0) has never risen here.
+		start_case("file_needs_no_fault_ok");
+		chk_e(NO_FAULTS, 0);
+		file_e <= REF_VEC;
+		clocks(5);
+		chk_e(NO_FAULTS, 0);       -- (addition) not before a reset
+		reset_e;
+		chk_e(REF_VEC, 0);
+		-- (addition) a menu pick is still held back, however long it has
+		-- been there: the file alone
+		fields_e(18, 2, 3, 1, 3);
+		clocks(2 * SETTLE);
+		reset_e;
+		chk_e(REF_VEC, 0);
+		fields_e(0, 0, 0, 0, 0);
+
+		---------------------------------------------------------------
+		-- the menu's picks join the file's faults (PB19). The menu: VCOUNT
+		-- stuck at 0, RAM D1 stuck at 1 in bank 3, empty reads random.
+		-- The file has a RAM stuck group, so the menu's is ignored (PB20);
+		-- the file is loaded, so the menu's "Empty reads" is too (PB21).
+		start_case("file_and_menu");
+		bit_e(0, '1');
+		clocks(10);
+		bit_e(0, '0');
+		clocks(SETTLE + 4);
+		fields_e(18, 2, 3, 1, 3);
+		menu_e := menu_to_wide(make_config(18, 2, 3, 1, 3));
+		assert menu_e = with_byte(with_byte(with_byte(with_byte(NO_FAULTS,
+		                F_VCOUNT, 1), F_RAM_STUCK_AT, 4), F_RAM_STUCK1, 2), F_EMPTY, 3)
+			report cname.all & ": menu_to_wide(make_config(18, 2, 3, 1, 3)) = " & hex(menu_e)
+			severity error;
+		assert merge_faults(REF_VEC, menu_e) = with_byte(REF_VEC, F_VCOUNT, 1)
+			report cname.all & ": merge_faults(the reference, the menu) = " & hex(merge_faults(REF_VEC, menu_e))
+			severity error;
+		-- (the pair tells merge_faults(file, menu) from (menu, file))
+		assert merge_faults(menu_e, REF_VEC) /= merge_faults(REF_VEC, menu_e)
+			report cname.all & ": merge_faults gives the same either way round"
+			severity error;
+		reset_e;
+		chk_e(merge_faults(REF_VEC, menu_e), 1);
+
+		---------------------------------------------------------------
+		start_case("file_only_while_areset");
+		file_e <= NO_FAULTS;
+		clocks(10);
+		chk_e(with_byte(REF_VEC, F_VCOUNT, 1), 1);
+		reset_e;
+		chk_e(menu_e, 1);          -- the menu alone: its RAM group and its "Empty reads" count again
+
+		---------------------------------------------------------------
+		-- fault_file gives 0 while a file is loading: a reset in that time
+		-- takes no file, and the loaded file waits for the next reset
+		start_case("reset_mid_download");
+		fields_e(0, 0, 0, 0, 0);
+		reset_e;
+		chk_e(NO_FAULTS, 1);
+		file_e <= REF_VEC;
+		clocks(10);
+		chk_e(NO_FAULTS, 1);
+		reset_e;
+		chk_e(REF_VEC, 1);
+
+		---------------------------------------------------------------
+		-- N13 (ruling PB23): with XE '1' (XL/XE, RAM XL 128K), empty reads
+		-- "like hardware" (0) are latched as random (3); nothing else moves
+		start_case("xe_like_hw");
+		xe_e <= '1';
+		clocks(5);
+		chk_e(REF_VEC, 1);         -- (addition) XE is read at the reset only
+		reset_e;
+		chk_e(with_byte(REF_VEC, F_EMPTY, 3), 1);
+		assert fbyte(config_e, F_EMPTY) = x"03"
+			report cname.all & ": F_EMPTY " & hex(fbyte(config_e, F_EMPTY)) & ", expected $03"
+			severity error;
+		xe_e <= '0';
+		clocks(5);
+		chk_e(with_byte(REF_VEC, F_EMPTY, 3), 1);
+		reset_e;
+		chk_e(REF_VEC, 1);
+		-- a file that names its bus model keeps it (the brief's 2;
+		-- (addition) 1 and 3)
+		xe_e <= '1';
+		for e in 1 to 3 loop
+			file_e <= with_byte(REF_VEC, F_EMPTY, e);
+			reset_e;
+			chk_e(with_byte(REF_VEC, F_EMPTY, e), 1);
+		end loop;
+		-- (addition) the menu alone, a fault picked: "Like hardware" turns
+		-- random; "Last bus byte" (1) and "$FF" (2) stay as picked
+		file_e <= NO_FAULTS;
+		fields_e(18, 0, 0, 0, 0);
+		reset_e;
+		chk_e(with_byte(with_byte(NO_FAULTS, F_VCOUNT, 1), F_EMPTY, 3), 1);
+		for e in 1 to 2 loop
+			fields_e(18, 0, 0, 0, e);
+			reset_e;
+			chk_e(with_byte(with_byte(NO_FAULTS, F_VCOUNT, 1), F_EMPTY, e), 1);
+		end loop;
+		-- (addition) the rule comes after the merge: a loaded file with
+		-- F_EMPTY 0 owns the bus model, the menu's "$FF" is ignored (PB21),
+		-- and the 0 that is left turns random
+		file_e <= REF_VEC;
+		reset_e;
+		chk_e(with_byte(with_byte(REF_VEC, F_VCOUNT, 1), F_EMPTY, 3), 1);
+		xe_e <= '0';
+		reset_e;
+		chk_e(with_byte(REF_VEC, F_VCOUNT, 1), 1);
+
+		---------------------------------------------------------------
+		-- no fault at all on the 130XE: F_EMPTY is 3, and it is still no
+		-- fault (fault_inject stays a wire while any_fault is false)
+		start_case("xe_no_fault");
+		file_e <= NO_FAULTS;
+		fields_e(0, 0, 0, 0, 0);
+		xe_e <= '1';
+		reset_e;
+		chk_e(with_byte(NO_FAULTS, F_EMPTY, 3), 1);
+		assert not any_fault(config_e)
+			report cname.all & ": any_fault(" & hex(config_e) & ") is true"
+			severity error;
+		xe_e <= '0';
+		reset_e;
+		chk_e(NO_FAULTS, 1);
+
+		---------------------------------------------------------------
+		-- N8: AUDIO_MUTE is the latched vector's B_AUDIO_MUTE, so it turns
+		-- on and off at a reset, like every other fault (chk_e holds it to
+		-- the expected vector's bit each time)
+		start_case("audio_mute");
+		file_e <= MUTE_VEC;
+		clocks(10);
+		chk_e(NO_FAULTS, 1);       -- ARESET '0': not yet
+		assert mute_e = '0' report cname.all & ": AUDIO_MUTE before the reset" severity error;
+		reset_e;
+		chk_e(MUTE_VEC, 1);
+		assert mute_e = '1' report cname.all & ": AUDIO_MUTE not '1' after the reset" severity error;
+		file_e <= NO_FAULTS;
+		clocks(10);
+		chk_e(MUTE_VEC, 1);        -- (addition) and on until the next one
+		reset_e;
+		chk_e(NO_FAULTS, 1);
+		assert mute_e = '0' report cname.all & ": AUDIO_MUTE still '1'" severity error;
+		-- (addition) it is that bit and no other: every other flag of both
+		-- flag bytes without it, then all of them
+		file_e <= with_byte(with_byte(NO_FAULTS, F_FLAGS0, 16#FF#), F_FLAGS1, 16#6F#);
+		reset_e;
+		chk_e(with_byte(with_byte(NO_FAULTS, F_FLAGS0, 16#FF#), F_FLAGS1, 16#6F#), 1);
+		assert mute_e = '0' report cname.all & ": AUDIO_MUTE from another flag" severity error;
+		file_e <= with_byte(with_byte(NO_FAULTS, F_FLAGS0, 16#FF#), F_FLAGS1, 16#7F#);
+		reset_e;
+		chk_e(with_byte(with_byte(NO_FAULTS, F_FLAGS0, 16#FF#), F_FLAGS1, 16#7F#), 1);
+		assert mute_e = '1' report cname.all & ": AUDIO_MUTE not '1' among the other flags" severity error;
+		file_e <= NO_FAULTS;
+		reset_e;
+		chk_e(NO_FAULTS, 1);
+
+		---------------------------------------------------------------
+		-- (addition; Task 2's review) ff_f into dut_f, both on one ARESET:
+		-- each popup beside what the latch took. fault_file judges
+		-- "ACTIVE" at ARESET's fall; fault_config latches FILE_FAULTS on
+		-- each clock ARESET is high. They part in two one-clock corners,
+		-- pinned below as they are. active_mon holds the rule that has no
+		-- exception: an "ACTIVE" popup comes only with a fault in force.
+		start_case("popup_and_latch");
+		chk_f(NO_FAULTS, NO_FAULTS, 0);
+		-- a file loaded while the Atari runs: "loaded" (1); nothing is in
+		-- force yet
+		download_f <= '1';
+		clocks(1);
+		bytes_f(REF_VEC);
+		download_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(NO_FAULTS, REF_VEC, 1);
+		-- the reset takes it, and its end says so: "ACTIVE" (4)
+		areset_f <= '1';
+		clocks(3);
+		areset_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(REF_VEC, REF_VEC, 4);
+		-- a second file, the audio mute alone, no reset: the first one is
+		-- still in force
+		download_f <= '1';
+		clocks(1);
+		bytes_f(MUTE_VEC);
+		download_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(REF_VEC, MUTE_VEC, 1);
+		-- corner 1: a download starts in the reset's last clock. The latch
+		-- has the file as it stood, the mute; fault_file's valid is '0' by
+		-- ARESET's fall, so no "ACTIVE" popup comes: the one case of a
+		-- file in force without it.
+		areset_f <= '1';
+		clocks(2);
+		download_f <= '1';
+		clocks(1);                 -- this clock sees DOWNLOAD's rise, ARESET still '1'
+		areset_f <= '0';
+		clocks(3);                 -- and the next ARESET's fall
+		chk_f(MUTE_VEC, NO_FAULTS, 1);   -- no new popup; the last is still the load's
+		-- that download is none.flt: "no faults" (3) at its end, while the
+		-- mute stays in force until the next reset
+		bytes_f(NO_FAULTS);
+		download_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(MUTE_VEC, NO_FAULTS, 3);
+		-- corner 2: a download ends in the reset's last clock. The reset
+		-- ran with the file still loading, so the latch has 0. The two
+		-- popups, the load's and the reset's, are back to back: one edge
+		-- for hps_io, the load's "loaded" (1), not "ACTIVE".
+		areset_f <= '1';
+		download_f <= '1';
+		clocks(1);
+		bytes_f(REF_VEC);
+		chk_f(NO_FAULTS, NO_FAULTS, 3);
+		download_f <= '0';
+		clocks(1);                 -- this clock sees DOWNLOAD's fall, ARESET still '1'
+		areset_f <= '0';
+		clocks(3);                 -- and the next ARESET's fall
+		np_f := np_f + 1;
+		chk_f(NO_FAULTS, REF_VEC, 1);
+		-- the next reset takes the file: "ACTIVE"
+		areset_f <= '1';
+		clocks(3);
+		areset_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(REF_VEC, REF_VEC, 4);
+		-- a wrong file (one byte): "REFUSED" (2); the old file stays in
+		-- force until the reset, which takes nothing and says "REFUSED"
+		download_f <= '1';
+		clocks(1);
+		data_f <= x"00";
+		wr_f <= '1';
+		clocks(1);
+		wr_f <= '0';
+		download_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(REF_VEC, NO_FAULTS, 2);
+		areset_f <= '1';
+		clocks(3);
+		areset_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(NO_FAULTS, NO_FAULTS, 2);
+		-- none.flt: "no faults" (3) at its load, and a reset with nothing
+		-- in force says nothing
+		download_f <= '1';
+		clocks(1);
+		bytes_f(NO_FAULTS);
+		download_f <= '0';
+		clocks(2);
+		np_f := np_f + 1;
+		chk_f(NO_FAULTS, NO_FAULTS, 3);
+		areset_f <= '1';
+		clocks(3);
+		areset_f <= '0';
+		clocks(2);
+		chk_f(NO_FAULTS, NO_FAULTS, 3);
 
 		---------------------------------------------------------------
 		report "tb_fault_config: PASS";
