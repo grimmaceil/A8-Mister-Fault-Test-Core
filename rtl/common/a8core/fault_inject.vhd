@@ -464,7 +464,21 @@ port (
 	PIA_WR_IN      : in  std_logic;
 	PIA_RD_OUT     : out std_logic;
 	PIA_WR_OUT     : out std_logic;
-	PIA_ADDR_OUT   : out std_logic_vector(1 downto 0)
+	PIA_ADDR_OUT   : out std_logic_vector(1 downto 0);
+	ANTIC_WR_IN    : in  std_logic;                     -- antic1's write enable
+	ANTIC_WR_OUT   : out std_logic;
+	GTIA_WR_IN     : in  std_logic;                     -- gtia1's write enable
+	GTIA_WR_OUT    : out std_logic;
+	RDY_IN         : in  std_logic;                     -- ANTIC's RDY to the CPU: '1' lets it run
+	RDY_OUT        : out std_logic;
+	PORTB_IN       : in  std_logic_vector(7 downto 0);  -- the PIA's port B
+	PORTB_OUT      : out std_logic_vector(7 downto 0);  -- to the MMU
+	COLOUR_IN      : in  std_logic_vector(7 downto 0);  -- GTIA's colour
+	COLOUR_OUT     : out std_logic_vector(7 downto 0);
+	SPEAKER_IN     : in  std_logic;                     -- GTIA_SOUND, the console speaker: '0' at rest
+	SPEAKER_OUT    : out std_logic;
+	SEROUT_IN      : in  std_logic;                     -- POKEY's serial out: '1' idle
+	SEROUT_OUT     : out std_logic
 );
 end fault_inject;
 
@@ -473,12 +487,12 @@ end fault_inject;
 -- most an equality compare on the way, never a case on a field: Quartus's
 -- automatic ROM recognition looks for a case that sets constants.
 --
--- This block acts on every field of the vector but these flags, which do
--- nothing here yet: B_SEROUT_DEAD, B_GTIA_OUT, B_ANTIC_OUT, B_RDY_HELD,
--- B_PB0_LOW and B_VIDEO_OFF (Part B's Task 5 adds them), and
--- B_AUDIO_MUTE, which fault_config acts on. Any of them still makes
--- any_fault true, as every byte but a "value only" one does, and that
--- puts the core's own empty reads on F_EMPTY's model (ruling PB16).
+-- This block acts on every field of the vector but B_AUDIO_MUTE, which
+-- fault_config acts on. Every byte but a "value only" one makes any_fault
+-- true, and that puts the core's own empty reads on F_EMPTY's model
+-- (ruling PB16): so does a flag that changes only an output here
+-- (B_SEROUT_DEAD, B_VIDEO_OFF, B_PB0_LOW, B_RDY_HELD), and so does
+-- B_AUDIO_MUTE.
 --
 -- Time is the seconds counter: ENABLE_179 pulses (machine cycles, whatever
 -- the CPU's speed) divided by CYCLES_PER_SECOND, in 16 bits that stop at
@@ -491,9 +505,11 @@ end fault_inject;
 --
 -- The order, where several fields act on one read:
 --   1. the whole byte: an empty read (a missing RAM bank, an OS chip out,
---      POKEY or PIA out, the core's own empty read while any fault is on)
---      replaces it; otherwise a register's own fault does (RANDOM, a PIA
---      DDR, the collisions, VCOUNT, TRIG3, the cartridge byte)
+--      POKEY, PIA, GTIA or ANTIC out, the core's own empty read while any
+--      fault is on) replaces it; otherwise a register's own fault does
+--      (RANDOM, a PIA DDR, the collisions, VCOUNT, TRIG3, the cartridge
+--      byte). So "GTIA not there" beats the collisions and TRIG3, and
+--      "ANTIC not there" beats VCOUNT
 --   2. the inversions: the flaky OS and RAM bits, the noise
 --   3. the cartridge's open lines, which take the empty value's bits
 --   4. the stuck masks of the read's source (RAM, OS ROM, cartridge)
@@ -515,6 +531,22 @@ end fault_inject;
 -- block away in the Atari800 revision.) With FAULTS = 0, keep = $FF, flip
 -- = $00 and top = 0, so DATA_OUT = DATA_IN, and every tap output equals
 -- its input.
+--
+-- "Not there" for a chip (POKEY, the PIA, GTIA, ANTIC): its page's reads
+-- are empty reads and its write enable is held off, so the chip keeps its
+-- reset state. For ANTIC that state is DMACTL = 0 and NMIEN = 0 (no DMA,
+-- no NMI) and WSYNC clear (antic.vhdl: antic_ready <= not(wsync_reg));
+-- for GTIA it is CONSOL's outputs at '1', which is the speaker at rest:
+-- GTIA_SOUND = not CONSOL_OUT(3) = '0'. The picture goes at GTIA's
+-- colour output; sync is untouched.
+--
+-- The output taps are one gate each, on a registered flag: an input meets
+-- one LUT of at most 4 inputs (RDY's: RDY_IN, the WSYNC register, two
+-- flags). RDY is '1' to let the CPU run (cpu.vhd: not_rdy <= not(rdy) and
+-- not(we)); B_RDY_HELD takes it to '0' from the clock after a WSYNC write
+-- (ANTIC's write enable with ADDR(3:0) = $A, the page's mirrors included)
+-- until a reset. The real ANTIC lowers RDY a cycle later; a CPU that never
+-- runs again can't tell.
 architecture vhdl of fault_inject is
 	function to_sl(b : boolean) return std_logic is
 	begin
@@ -574,6 +606,15 @@ architecture vhdl of fault_inject is
 	signal vc_200_r    : std_logic := '0'; -- F_VCOUNT 2
 	signal vc_top_r    : std_logic := '0'; -- F_VCOUNT 3
 	signal trig3_r     : std_logic := '0'; -- B_TRIG3_LOW
+	signal gtia_out_r  : std_logic := '0'; -- B_GTIA_OUT
+	signal antic_out_r : std_logic := '0'; -- B_ANTIC_OUT
+	signal serout_r    : std_logic := '0'; -- B_SEROUT_DEAD
+	signal pb0_r       : std_logic := '0'; -- B_PB0_LOW
+	signal blank_r     : std_logic := '0'; -- B_VIDEO_OFF, B_GTIA_OUT or B_ANTIC_OUT: no colour
+	signal rdy_held_r  : std_logic := '0'; -- B_RDY_HELD
+
+	-- B_RDY_HELD: a WSYNC write has come since the reset
+	signal rdy_stop : std_logic := '0';
 
 	-- seconds since RESET_N rose: sec_div counts ENABLE_179 pulses to a second
 	signal sec_div : natural range 0 to CYCLES_PER_SECOND - 1 := 0;
@@ -669,6 +710,13 @@ begin
 			pia_out_r   <= FAULTS(8 * F_FLAGS0 + B_PIA_OUT);
 			gtia_r      <= FAULTS(8 * F_FLAGS0 + B_GTIA_COLL);
 			trig3_r     <= FAULTS(8 * F_FLAGS1 + B_TRIG3_LOW);
+			gtia_out_r  <= FAULTS(8 * F_FLAGS0 + B_GTIA_OUT);
+			antic_out_r <= FAULTS(8 * F_FLAGS1 + B_ANTIC_OUT);
+			serout_r    <= FAULTS(8 * F_FLAGS0 + B_SEROUT_DEAD);
+			pb0_r       <= FAULTS(8 * F_FLAGS1 + B_PB0_LOW);
+			blank_r     <= FAULTS(8 * F_FLAGS1 + B_VIDEO_OFF) or FAULTS(8 * F_FLAGS0 + B_GTIA_OUT)
+			               or FAULTS(8 * F_FLAGS1 + B_ANTIC_OUT);
+			rdy_held_r  <= FAULTS(8 * F_FLAGS1 + B_RDY_HELD);
 			pia_a0_r    <= FAULTS(8 * F_PIA_SEL + 1);
 			pia_a0_lv_r <= FAULTS(8 * F_PIA_SEL + 0);
 			-- A1: once F_PIA_LATE seconds have gone since the reset (0: at once)
@@ -717,6 +765,19 @@ begin
 		end if;
 	end process;
 
+	-- B_RDY_HELD: set by a WSYNC write ($D4xA) while the flag is on, cleared
+	-- only by a reset. (With FAULTS = 0 it is never set.)
+	process(CLK, RESET_N)
+	begin
+		if RESET_N = '0' then
+			rdy_stop <= '0';
+		elsif rising_edge(CLK) then
+			if rdy_held_r = '1' and ANTIC_WR_IN = '1' and ADDR(3 downto 0) = x"A" then
+				rdy_stop <= '1';
+			end if;
+		end if;
+	end process;
+
 	-- what an empty read gives (spec 5.4)
 	empty_val <= last_bus when empty_last_r = '1' else
 	             lfsr(7 downto 0) when empty_rand_r = '1' or (empty_hw_r = '1' and ATARI800MODE = '1') else
@@ -743,13 +804,15 @@ begin
 	stuck_hit <= is_ram and ram_stuck_r(to_integer(unsigned(ADDR(15 downto 14))));
 
 	-- an empty read: a missing RAM bank, an OS chip out on a 400/800,
-	-- POKEY out, PIA out, or the core's own empty read while any fault
-	-- is on
+	-- POKEY, PIA, GTIA or ANTIC out, or the core's own empty read while
+	-- any fault is on
 	use_empty <= miss_hit
 	          or (is_empty and on_r)
 	          or (is_os and ATARI800MODE and to_sl((os_out_r and os_rng(3 downto 1)) /= "000"))
 	          or (pokey_out_r and page_d2)
-	          or (pia_out_r and page_d3);
+	          or (pia_out_r and page_d3)
+	          or (gtia_out_r and page_d0)
+	          or (antic_out_r and page_d4);
 
 	cart_hit <= cart_r and is_cart and to_sl(CART_OFFSET = cart_off_r);
 
@@ -859,4 +922,19 @@ begin
 	PIA_WR_OUT <= PIA_WR_IN and not pia_out_r;
 	PIA_ADDR_OUT(0) <= pia_a0_lv_r when pia_a0_r = '1' else ADDR(0);         -- F_PIA_SEL 1:0
 	PIA_ADDR_OUT(1) <= pia_a1_lv_r when pia_a1_r = '1' else ADDR(1);         -- F_PIA_SEL 3:2
+	-- the taps on the way into GTIA and ANTIC, and on their outputs
+	GTIA_WR_OUT  <= GTIA_WR_IN and not gtia_out_r;                           -- B_GTIA_OUT
+	ANTIC_WR_OUT <= ANTIC_WR_IN and not antic_out_r;                         -- B_ANTIC_OUT
+	SPEAKER_OUT  <= SPEAKER_IN and not gtia_out_r;                           -- B_GTIA_OUT: '0', the speaker at rest
+	gen_colour : for i in 0 to 7 generate
+		COLOUR_OUT(i) <= COLOUR_IN(i) and not blank_r;                       -- B_VIDEO_OFF, B_GTIA_OUT, B_ANTIC_OUT
+	end generate;
+	-- B_RDY_HELD: '0' once a WSYNC write has come. B_ANTIC_OUT: '1' always,
+	-- B_RDY_HELD or not: an ANTIC that is not there never holds RDY
+	RDY_OUT <= (RDY_IN and not (rdy_stop and rdy_held_r)) or antic_out_r;
+
+	-- the taps on the PIA's port B to the MMU, and on POKEY's serial out
+	PORTB_OUT(7 downto 1) <= PORTB_IN(7 downto 1);
+	PORTB_OUT(0) <= PORTB_IN(0) and not pb0_r;                               -- B_PB0_LOW: the OS ROM out
+	SEROUT_OUT <= SEROUT_IN or serout_r;                                     -- B_SEROUT_DEAD: '1', the line idle
 end vhdl;

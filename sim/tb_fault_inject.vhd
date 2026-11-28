@@ -21,6 +21,11 @@
 --                      f4(F_A, a, .., F_D, d): all zero but those bytes and
 --                      F_EMPTY = 2 ($FF), unless F_EMPTY is one of them
 --   reset              RESET_N '0' for 2 clocks
+--   taps(what)         one clock: each of the seven output taps (ANTIC's and
+--                      GTIA's write enables, RDY, PORTB, the colour, the
+--                      speaker, SEROUT) equals its input, but those named
+--                      in the T_ mask, which the case checks itself
+--   antic_wr(a, w)     one CPU write clock with ADDR a and ANTIC_WR_IN w
 -- Inputs change just after a rising edge; outputs are checked at the
 -- falling edge. The first failed check stops the run (GHDL
 -- --assert-level=error); a full run ends with "tb_fault_inject: PASS".
@@ -62,6 +67,20 @@ architecture sim of tb_fault_inject is
 	signal PIA_RD_OUT     : std_logic;
 	signal PIA_WR_OUT     : std_logic;
 	signal PIA_ADDR_OUT   : std_logic_vector(1 downto 0);
+	signal ANTIC_WR_IN    : std_logic := '0';
+	signal ANTIC_WR_OUT   : std_logic;
+	signal GTIA_WR_IN     : std_logic := '0';
+	signal GTIA_WR_OUT    : std_logic;
+	signal RDY_IN         : std_logic := '1';
+	signal RDY_OUT        : std_logic;
+	signal PORTB_IN       : std_logic_vector(7 downto 0) := x"FF";
+	signal PORTB_OUT      : std_logic_vector(7 downto 0);
+	signal COLOUR_IN      : std_logic_vector(7 downto 0) := x"00";
+	signal COLOUR_OUT     : std_logic_vector(7 downto 0);
+	signal SPEAKER_IN     : std_logic := '0';
+	signal SPEAKER_OUT    : std_logic;
+	signal SEROUT_IN      : std_logic := '1';
+	signal SEROUT_OUT     : std_logic;
 
 	-- "$" + hex digits, X for a nibble with a metavalue
 	function hex(v : std_logic_vector) return string is
@@ -148,7 +167,21 @@ begin
 		PIA_WR_IN      => PIA_WR_IN,
 		PIA_RD_OUT     => PIA_RD_OUT,
 		PIA_WR_OUT     => PIA_WR_OUT,
-		PIA_ADDR_OUT   => PIA_ADDR_OUT
+		PIA_ADDR_OUT   => PIA_ADDR_OUT,
+		ANTIC_WR_IN    => ANTIC_WR_IN,
+		ANTIC_WR_OUT   => ANTIC_WR_OUT,
+		GTIA_WR_IN     => GTIA_WR_IN,
+		GTIA_WR_OUT    => GTIA_WR_OUT,
+		RDY_IN         => RDY_IN,
+		RDY_OUT        => RDY_OUT,
+		PORTB_IN       => PORTB_IN,
+		PORTB_OUT      => PORTB_OUT,
+		COLOUR_IN      => COLOUR_IN,
+		COLOUR_OUT     => COLOUR_OUT,
+		SPEAKER_IN     => SPEAKER_IN,
+		SPEAKER_OUT    => SPEAKER_OUT,
+		SEROUT_IN      => SEROUT_IN,
+		SEROUT_OUT     => SEROUT_OUT
 	);
 
 	clkgen : process
@@ -252,9 +285,58 @@ begin
 			CPU_WRITE_N <= '1';
 		end bus_idle;
 
+		-- the seven output taps' inputs at their rest levels
+		procedure taps_idle is
+		begin
+			ANTIC_WR_IN <= '0';
+			GTIA_WR_IN <= '0';
+			RDY_IN <= '1';
+			PORTB_IN <= x"FF";
+			COLOUR_IN <= x"00";
+			SPEAKER_IN <= '0';
+			SEROUT_IN <= '1';
+		end taps_idle;
+
+		-- at a falling edge: each of the seven output taps equals its input,
+		-- but those with their T_ bit in skip
+		constant T_ANTIC_WR : natural := 1;
+		constant T_GTIA_WR  : natural := 2;
+		constant T_RDY      : natural := 4;
+		constant T_PORTB    : natural := 8;
+		constant T_COLOUR   : natural := 16;
+		constant T_SPEAKER  : natural := 32;
+		constant T_SEROUT   : natural := 64;
+
+		procedure taps_equal(what : string; skip : natural) is
+			constant s : std_logic_vector(6 downto 0) := std_logic_vector(to_unsigned(skip, 7));
+		begin
+			assert s(0) = '1' or ANTIC_WR_OUT = ANTIC_WR_IN
+				report cname.all & ": " & what & ": ANTIC_WR_IN " & std_logic'image(ANTIC_WR_IN)
+				       & " gave ANTIC_WR_OUT " & std_logic'image(ANTIC_WR_OUT) severity error;
+			assert s(1) = '1' or GTIA_WR_OUT = GTIA_WR_IN
+				report cname.all & ": " & what & ": GTIA_WR_IN " & std_logic'image(GTIA_WR_IN)
+				       & " gave GTIA_WR_OUT " & std_logic'image(GTIA_WR_OUT) severity error;
+			assert s(2) = '1' or RDY_OUT = RDY_IN
+				report cname.all & ": " & what & ": RDY_IN " & std_logic'image(RDY_IN)
+				       & " gave RDY_OUT " & std_logic'image(RDY_OUT) severity error;
+			assert s(3) = '1' or PORTB_OUT = PORTB_IN
+				report cname.all & ": " & what & ": PORTB_IN " & hex(PORTB_IN)
+				       & " gave PORTB_OUT " & hex(PORTB_OUT) severity error;
+			assert s(4) = '1' or COLOUR_OUT = COLOUR_IN
+				report cname.all & ": " & what & ": COLOUR_IN " & hex(COLOUR_IN)
+				       & " gave COLOUR_OUT " & hex(COLOUR_OUT) severity error;
+			assert s(5) = '1' or SPEAKER_OUT = SPEAKER_IN
+				report cname.all & ": " & what & ": SPEAKER_IN " & std_logic'image(SPEAKER_IN)
+				       & " gave SPEAKER_OUT " & std_logic'image(SPEAKER_OUT) severity error;
+			assert s(6) = '1' or SEROUT_OUT = SEROUT_IN
+				report cname.all & ": " & what & ": SEROUT_IN " & std_logic'image(SEROUT_IN)
+				       & " gave SEROUT_OUT " & std_logic'image(SEROUT_OUT) severity error;
+		end taps_equal;
+
 		-- n clocks of random inputs, with FAULTS as it stands: every clock,
 		-- every output equals its input. A quarter of the clocks have
-		-- CART_OFFSET = CART_BYTE. Ends with the bus idle and the taps' inputs 0.
+		-- CART_OFFSET = CART_BYTE. Ends with the bus idle, the older taps'
+		-- inputs 0 and the seven output taps' inputs at their rest levels.
 		procedure identity_check(n : positive) is
 			variable m : natural;
 		begin
@@ -277,7 +359,15 @@ begin
 				rnd(r1);   PIA_WR_IN <= r1(0);
 				rnd(r1);   ATARI800MODE <= r1(0);
 				rnd(r1);   ENABLE_179 <= r1(0);
+				rnd(r1);   ANTIC_WR_IN <= r1(0);
+				rnd(r1);   GTIA_WR_IN <= r1(0);
+				rnd(r1);   RDY_IN <= r1(0);
+				rnd(r8);   PORTB_IN <= r8;
+				rnd(r8);   COLOUR_IN <= r8;
+				rnd(r1);   SPEAKER_IN <= r1(0);
+				rnd(r1);   SEROUT_IN <= r1(0);
 				wait until falling_edge(clk);
+				taps_equal("FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR " & hex(ADDR), 0);
 				assert DATA_OUT = DATA_IN
 					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR "
 					       & hex(ADDR) & ", READ_SOURCE " & bin(READ_SOURCE) & ", CART_OFFSET " & hex(CART_OFFSET)
@@ -309,6 +399,7 @@ begin
 			ENABLE_179 <= '0';
 			CART_OFFSET <= (others => '0');
 			ATARI800MODE <= '1';
+			taps_idle;
 		end identity_check;
 
 		procedure clocks(n : natural) is
@@ -579,6 +670,141 @@ begin
 			FAULTS <= v;
 			clocks(3);
 		end set_faults;
+
+		-- one clock with the seven output taps' inputs as they stand: each
+		-- output equals its input, but those in skip
+		procedure taps(what : string; skip : natural) is
+		begin
+			wait until falling_edge(clk);
+			taps_equal(what, skip);
+			wait until rising_edge(clk);
+		end taps;
+
+		-- one clock with every output tap's input at each level in turn
+		-- (bytes: $00, $FF, $94, $6B): each output equals its input, but
+		-- those in skip
+		procedure taps_both(what : string; skip : natural) is
+		begin
+			ANTIC_WR_IN <= '1';  GTIA_WR_IN <= '1';  RDY_IN <= '0';  SPEAKER_IN <= '1';  SEROUT_IN <= '0';
+			PORTB_IN <= x"00";  COLOUR_IN <= x"94";
+			taps(what, skip);
+			ANTIC_WR_IN <= '0';  GTIA_WR_IN <= '0';  RDY_IN <= '1';  SPEAKER_IN <= '0';  SEROUT_IN <= '1';
+			PORTB_IN <= x"FF";  COLOUR_IN <= x"6B";
+			taps(what, skip);
+			PORTB_IN <= x"94";  COLOUR_IN <= x"FF";
+			taps(what, skip);
+			PORTB_IN <= x"6B";  COLOUR_IN <= x"00";
+			taps(what, skip);
+			taps_idle;
+		end taps_both;
+
+		-- one clock each
+		procedure portb(d, v : std_logic_vector(7 downto 0)) is
+		begin
+			PORTB_IN <= d;
+			wait until falling_edge(clk);
+			assert PORTB_OUT = v
+				report cname.all & ": PORTB_IN " & hex(d) & ": expected PORTB_OUT " & hex(v) & ", saw " & hex(PORTB_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end portb;
+
+		procedure colour(d, v : std_logic_vector(7 downto 0)) is
+		begin
+			COLOUR_IN <= d;
+			wait until falling_edge(clk);
+			assert COLOUR_OUT = v
+				report cname.all & ": COLOUR_IN " & hex(d) & ": expected COLOUR_OUT " & hex(v) & ", saw " & hex(COLOUR_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end colour;
+
+		procedure speaker(d, v : std_logic) is
+		begin
+			SPEAKER_IN <= d;
+			wait until falling_edge(clk);
+			assert SPEAKER_OUT = v
+				report cname.all & ": SPEAKER_IN " & std_logic'image(d) & ": expected SPEAKER_OUT " & std_logic'image(v)
+				       & ", saw " & std_logic'image(SPEAKER_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end speaker;
+
+		procedure serout(d, v : std_logic) is
+		begin
+			SEROUT_IN <= d;
+			wait until falling_edge(clk);
+			assert SEROUT_OUT = v
+				report cname.all & ": SEROUT_IN " & std_logic'image(d) & ": expected SEROUT_OUT " & std_logic'image(v)
+				       & ", saw " & std_logic'image(SEROUT_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end serout;
+
+		procedure gtia_wr_tap(d, v : std_logic) is
+		begin
+			GTIA_WR_IN <= d;
+			wait until falling_edge(clk);
+			assert GTIA_WR_OUT = v
+				report cname.all & ": GTIA_WR_IN " & std_logic'image(d) & ": expected GTIA_WR_OUT " & std_logic'image(v)
+				       & ", saw " & std_logic'image(GTIA_WR_OUT)
+				severity error;
+			wait until rising_edge(clk);
+			GTIA_WR_IN <= '0';
+		end gtia_wr_tap;
+
+		-- one clock with RDY_IN d: RDY_OUT = v
+		procedure rdy(d, v : std_logic) is
+		begin
+			RDY_IN <= d;
+			wait until falling_edge(clk);
+			assert RDY_OUT = v
+				report cname.all & ": RDY_IN " & std_logic'image(d) & ": expected RDY_OUT " & std_logic'image(v)
+				       & ", saw " & std_logic'image(RDY_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end rdy;
+
+		-- RDY_OUT = RDY_IN at both levels (two clocks); RDY_IN is then '1'
+		procedure rdy_passes is
+		begin
+			rdy('0', '0');
+			rdy('1', '1');
+		end rdy_passes;
+
+		-- one CPU write clock with ADDR a and ANTIC_WR_IN w: ANTIC_WR_OUT =
+		-- wr_v and RDY_OUT = rdy_v in that clock (RDY_IN as it stands)
+		procedure antic_wr(a : std_logic_vector(15 downto 0); w, wr_v, rdy_v : std_logic) is
+		begin
+			CPU_READY <= '1';
+			ANTIC_READY <= '0';
+			CPU_WRITE_N <= '0';
+			ADDR <= a;
+			ANTIC_WR_IN <= w;
+			wait until falling_edge(clk);
+			assert ANTIC_WR_OUT = wr_v and RDY_OUT = rdy_v
+				report cname.all & ": an ANTIC write at " & hex(a) & " with ANTIC_WR_IN " & std_logic'image(w)
+				       & ": expected ANTIC_WR_OUT " & std_logic'image(wr_v) & " and RDY_OUT " & std_logic'image(rdy_v)
+				       & ", saw " & std_logic'image(ANTIC_WR_OUT) & " and " & std_logic'image(RDY_OUT)
+				severity error;
+			wait until rising_edge(clk);
+			ANTIC_WR_IN <= '0';
+			bus_idle;
+		end antic_wr;
+
+		-- n clocks: RDY_OUT = v on each (RDY_IN as it stands)
+		procedure rdy_stays(n : positive; v : std_logic) is
+		begin
+			for i in 1 to n loop
+				wait until falling_edge(clk);
+				assert RDY_OUT = v
+					report cname.all & ": clock " & integer'image(i) & " of " & integer'image(n) & " with RDY_IN "
+					       & std_logic'image(RDY_IN) & ": expected RDY_OUT " & std_logic'image(v) & ", saw "
+					       & std_logic'image(RDY_OUT)
+					severity error;
+				wait until rising_edge(clk);
+			end loop;
+		end rdy_stays;
 
 		-- n ENABLE_179 pulses on n clocks in a row
 		procedure fast_pulses(n : natural) is
@@ -1849,6 +2075,208 @@ begin
 		assert nflip >= 77 and nflip <= 179
 			report cname.all & ": flaky under a stuck mask: $FF came " & integer'image(nflip) & " times, not 77 to 179"
 			severity error;
+
+		---------------------------------------------------------------
+		-- N5: PORTB bit 0 held low: the MMU sees PB0 = 0, the OS ROM out
+		start_case("n5_pb0");
+		set_faults(f1(F_FLAGS1, 16#08#));
+		portb(x"FF", x"FE");
+		portb(x"01", x"00");
+		portb(x"B2", x"B2");
+		PORTB_IN <= x"FF";
+		-- beyond the brief: nothing else moves; (ruling PB16) but the core's
+		-- own empty reads are on F_EMPTY's model, as with any flag
+		taps_both("PB0 low", T_PORTB);
+		rd(x"D300", SRC_OTHER, x"FF", x"FF");
+		rd(x"D301", SRC_OTHER, x"A5", x"A5");
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+
+		---------------------------------------------------------------
+		-- N6: GTIA not there: its page reads empty, its writes are lost,
+		-- no colour, the speaker at rest, which is '0' (ruling PB9:
+		-- GTIA_SOUND = not CONSOL_OUT(3), and gtia.vhdl resets
+		-- consol_output_reg to all '1')
+		start_case("n6_gtia_out");
+		set_faults(f1(F_FLAGS0, 16#80#));
+		rd(x"D000", SRC_OTHER, x"0F", x"FF");
+		rd(x"D01F", SRC_OTHER, x"0F", x"FF");
+		rd(x"D0FF", SRC_OTHER, x"0F", x"FF");
+		rd(x"D100", SRC_OTHER, x"55", x"55");
+		rd(x"D20A", SRC_OTHER, x"55", x"55");
+		rd_antic(x"D000", SRC_OTHER, x"0F", x"FF");   -- beyond the brief: on ANTIC's read too
+		gtia_wr_tap('1', '0');
+		gtia_wr_tap('0', '0');
+		colour(x"94", x"00");
+		colour(x"FF", x"00");
+		COLOUR_IN <= x"00";
+		speaker('1', '0');
+		speaker('0', '0');
+		taps_both("GTIA out", T_GTIA_WR + T_COLOUR + T_SPEAKER);   -- ANTIC's write enable, RDY, PORTB, SEROUT
+		pokey_wr(x"D200", x"A5", x"A5", '1');
+		pia_en('1', '1', '1', '1');
+		-- the reads are empty reads, not a fixed $FF
+		set_faults(f2(F_FLAGS0, 16#80#, F_EMPTY, EMPTY_RANDOM));
+		varies(x"D010", SRC_OTHER, x"0F", 256);
+		set_faults(f2(F_FLAGS0, 16#80#, F_EMPTY, EMPTY_LAST_BUS));
+		wr(x"4000", x"5A");
+		rd(x"D010", SRC_OTHER, x"0F", x"5A");
+
+		---------------------------------------------------------------
+		-- the empty read wins over the collisions' "and $F0" and TRIG3's "and $FE"
+		start_case("n6_beats_collisions");
+		set_faults(f1(F_FLAGS0, 16#C0#));
+		rd(x"D000", SRC_OTHER, x"0F", x"FF");
+		ATARI800MODE <= '0';
+		set_faults(f2(F_FLAGS0, 16#80#, F_FLAGS1, 16#04#));
+		rd(x"D013", SRC_OTHER, x"00", x"FF");
+		ATARI800MODE <= '1';
+
+		---------------------------------------------------------------
+		-- N7: SEROUT dead: the line at its idle level, '1' (pokey.vhdl
+		-- resets sio_out_reg to '1')
+		start_case("n7_serout");
+		set_faults(f1(F_FLAGS0, 16#08#));
+		serout('0', '1');
+		serout('1', '1');
+		pokey_wr(x"D20D", x"A5", x"A5", '1');
+		rd(x"D20A", SRC_OTHER, x"5A", x"5A");
+		rd(x"D20D", SRC_OTHER, x"5A", x"5A");
+		taps_both("SEROUT dead", T_SEROUT);
+		-- (ruling PB16) the core's own empty reads are on F_EMPTY's model
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+
+		---------------------------------------------------------------
+		-- N9: the video buffer dead: no colour; the chips fine. (Ruling
+		-- PB16) it is a fault as any other, so the core's own empty reads
+		-- are on F_EMPTY's model
+		start_case("n9_video_off");
+		set_faults(f1(F_FLAGS1, 16#20#));
+		colour(x"94", x"00");
+		colour(x"FF", x"00");
+		COLOUR_IN <= x"00";
+		rd(x"D000", SRC_OTHER, x"0F", x"0F");
+		rd(x"D40B", SRC_OTHER, x"37", x"37");
+		taps_both("video off", T_COLOUR);                        -- GTIA's write enable and the speaker among them
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+		set_faults(f2(F_FLAGS1, 16#20#, F_EMPTY, EMPTY_LAST_BUS));
+		wr(x"4000", x"5A");
+		rd(x"C000", SRC_EMPTY, x"C0", x"5A");
+
+		---------------------------------------------------------------
+		-- N12: RDY held after a WSYNC write: RDY '1' lets the CPU run
+		-- (cpu.vhd: not_rdy <= not(rdy) and not(we)), so '0' from the clock
+		-- after the write, until a reset
+		start_case("n12_rdy_held");
+		set_faults(f1(F_FLAGS1, 16#02#));
+		reset;
+		rdy_passes;
+		antic_wr(x"D40B", '1', '1', '1');
+		rdy_passes;
+		antic_wr(x"D40E", '1', '1', '1');                        -- beyond the brief: NMIEN, DMACTL, DLISTL, CHBASE
+		antic_wr(x"D400", '1', '1', '1');
+		antic_wr(x"D402", '1', '1', '1');
+		antic_wr(x"D409", '1', '1', '1');
+		rdy_passes;
+		antic_wr(x"D40A", '1', '1', '1');                        -- the write goes through, RDY still '1' in its clock
+		rdy_stays(1000, '0');
+		rdy('0', '0');
+		rdy('1', '0');
+		taps_both("RDY held", T_RDY);
+		antic_wr(x"D40A", '1', '1', '0');                        -- ANTIC's writes still pass
+		reset;
+		rdy_passes;
+		rdy_stays(100, '1');
+		antic_wr(x"D4FA", '1', '1', '1');                        -- a mirror
+		rdy_stays(100, '0');
+		-- beyond the brief: the reset's own clocks let RDY through, and a
+		-- WSYNC write during the reset does not count
+		RESET_N <= '0';
+		clocks(1);
+		rdy_passes;
+		antic_wr(x"D40A", '1', '1', '1');
+		RESET_N <= '1';
+		clocks(1);
+		rdy_passes;
+		rdy_stays(100, '1');
+		-- beyond the brief: ANTIC's own reads are untouched
+		rd(x"D40B", SRC_OTHER, x"37", x"37");
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");                    -- (ruling PB16)
+
+		---------------------------------------------------------------
+		start_case("n12_needs_the_write");
+		set_faults(f1(F_FLAGS1, 16#02#));
+		reset;
+		antic_wr(x"D40A", '0', '0', '1');
+		rdy_passes;
+		rdy_stays(100, '1');
+		-- beyond the brief: nor does another chip's write at a $xA address
+		pokey_wr(x"D20A", x"00", x"00", '1');
+		GTIA_WR_IN <= '1';
+		wr(x"D00A", x"00");
+		GTIA_WR_IN <= '0';
+		rdy_passes;
+		-- beyond the brief: held, then the flag gone with no reset: RDY passes
+		antic_wr(x"D40A", '1', '1', '1');
+		rdy_stays(10, '0');
+		set_faults(Z);
+		rdy_passes;
+		identity_check(64);
+		-- beyond the brief: a WSYNC write with the flag off does not count
+		-- once the flag is on (in the core the vector changes only in a reset)
+		reset;
+		antic_wr(x"D40A", '1', '1', '1');
+		set_faults(f1(F_FLAGS1, 16#02#));
+		rdy_passes;
+		rdy_stays(10, '1');
+		antic_wr(x"D40A", '1', '1', '1');
+		rdy_stays(10, '0');
+
+		---------------------------------------------------------------
+		-- N14: ANTIC not there: its page reads empty, its writes are lost
+		-- (so no DMA and no NMI: DMACTL and NMIEN stay 0 from reset), RDY
+		-- never held, no colour
+		start_case("n14_antic_out");
+		set_faults(f1(F_FLAGS1, 16#01#));
+		reset;
+		rd(x"D40B", SRC_OTHER, x"37", x"FF");
+		rd(x"D4FF", SRC_OTHER, x"37", x"FF");
+		rd(x"D400", SRC_OTHER, x"37", x"FF");
+		rd(x"D300", SRC_OTHER, x"37", x"37");
+		rd(x"D500", SRC_OTHER, x"37", x"37");
+		rd_antic(x"D40B", SRC_OTHER, x"37", x"FF");
+		antic_wr(x"D400", '1', '0', '1');
+		antic_wr(x"D40A", '1', '0', '1');
+		antic_wr(x"D40A", '0', '0', '1');
+		rdy('0', '1');
+		rdy('1', '1');
+		colour(x"94", x"00");
+		colour(x"FF", x"00");
+		COLOUR_IN <= x"00";
+		taps_both("ANTIC out", T_ANTIC_WR + T_RDY + T_COLOUR);  -- GTIA's write enable, PORTB, the speaker, SEROUT
+		pokey_wr(x"D200", x"A5", x"A5", '1');
+		-- the reads are empty reads, not a fixed $FF
+		set_faults(f2(F_FLAGS1, 16#01#, F_EMPTY, EMPTY_RANDOM));
+		varies(x"D40B", SRC_OTHER, x"37", 256);
+
+		---------------------------------------------------------------
+		start_case("n14_beats_vcount_and_rdy");
+		set_faults(f2(F_FLAGS1, 16#03#, F_VCOUNT, 1));
+		reset;
+		rd(x"D40B", SRC_OTHER, x"37", x"FF");
+		antic_wr(x"D40A", '1', '0', '1');
+		rdy_stays(50, '1');
+		RDY_IN <= '0';
+		rdy_stays(50, '1');
+		RDY_IN <= '1';
+		set_faults(f2(F_FLAGS1, 16#01#, F_VCOUNT, 3));
+		rd(x"D40B", SRC_OTHER, x"9B", x"FF");
+		-- beyond the brief: both chips out, and the video off with them
+		set_faults(f2(F_FLAGS0, 16#80#, F_FLAGS1, 16#21#));
+		rd(x"D000", SRC_OTHER, x"0F", x"FF");
+		rd(x"D40B", SRC_OTHER, x"37", x"FF");
+		colour(x"94", x"00");
+		COLOUR_IN <= x"00";
+		taps_both("GTIA and ANTIC out", T_ANTIC_WR + T_GTIA_WR + T_RDY + T_COLOUR + T_SPEAKER);
 
 		---------------------------------------------------------------
 		-- the "value only" bytes alone are no fault
