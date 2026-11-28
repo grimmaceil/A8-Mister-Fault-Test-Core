@@ -759,6 +759,12 @@ begin
 		rd(x"D200", SRC_EMPTY, x"55", x"FF");
 		rd(x"D30A", SRC_OTHER, x"55", x"55");
 		pokey_wr(x"D200", x"A5", x"A5", '0');
+		-- (fix round 1, FR7) the reads are empty reads, not a fixed $FF
+		cfg(CHIP_POKEY_OUT, RAM_NONE, 0, 0, EMPTY_RANDOM);
+		varies(x"D20A", SRC_OTHER, x"55", 256);
+		cfg(CHIP_POKEY_OUT, RAM_NONE, 0, 0, EMPTY_LAST_BUS);
+		wr(x"4000", x"5A");
+		rd(x"D20A", SRC_OTHER, x"55", x"5A");
 
 		---------------------------------------------------------------
 		start_case("pokey_random_t1");
@@ -811,6 +817,12 @@ begin
 		rd(x"D200", SRC_OTHER, x"12", x"12");
 		pia_en('1', '0', '0', '0');
 		pia_en('0', '1', '0', '0');
+		-- (fix round 1, FR7) the reads are empty reads, not a fixed $FF
+		cfg(CHIP_PIA_OUT, RAM_NONE, 0, 0, EMPTY_LAST_BUS);
+		wr(x"4000", x"5A");
+		rd(x"D300", SRC_OTHER, x"12", x"5A");
+		cfg(CHIP_PIA_OUT, RAM_NONE, 0, 0, EMPTY_RANDOM);
+		varies(x"D300", SRC_OTHER, x"12", 256);
 
 		---------------------------------------------------------------
 		start_case("pia_a0");
@@ -877,6 +889,8 @@ begin
 		rd(x"D0EF", SRC_OTHER, x"FF", x"F0");
 		rd(x"D010", SRC_OTHER, x"FF", x"FF");
 		rd(x"D01F", SRC_OTHER, x"FF", x"FF");
+		-- (fix round 1, FR7) DATA_IN and $F0, not a fixed $F0
+		rd(x"D000", SRC_OTHER, x"A5", x"A0");
 
 		---------------------------------------------------------------
 		start_case("vcount");
@@ -900,6 +914,12 @@ begin
 		varies(x"BEFF", SRC_CART, x"FF", 256);
 		CART_OFFSET <= std_logic_vector(to_unsigned(CART_BYTE + 1, 23));
 		rd(x"BF00", SRC_CART, x"FF", x"FF");
+		-- (fix round 1) the same $BEFF in another bank is a plain read: the
+		-- byte must stay in bank 21 (banks 0-2 are romsum-checked on entry)
+		CART_OFFSET <= std_logic_vector(to_unsigned(CART_BYTE - 16#2000#, 23));   -- bank 20
+		rd(x"BEFF", SRC_CART, x"FF", x"FF");
+		CART_OFFSET <= std_logic_vector(to_unsigned(16#01EFF#, 23));              -- bank 0
+		rd(x"BEFF", SRC_CART, x"FF", x"FF");
 		CART_OFFSET <= std_logic_vector(to_unsigned(CART_BYTE, 23));
 		rd(x"BEFF", SRC_RAM, x"FF", x"FF");
 		CART_OFFSET <= (others => '0');
