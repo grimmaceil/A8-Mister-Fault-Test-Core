@@ -506,23 +506,40 @@ Native Windows; WSL isn't needed.
    ```
 
    (or open `Atari800_Faults.qpf` in the Quartus GUI and run Processing,
-   Start Compilation). The command line keeps Quartus from rewriting the
-   qsf. `sys/build_id.tcl` writes `build_id.v` with the date on each run.
-3. Time: not yet measured on this machine. A full compile of this core
-   (VBXE, PokeyMax with its SIDs and PSGs) can be expected to take roughly
-   15 to 30 minutes on a current desktop, most of it in the fitter. Record
-   the first run's time here.
+   Start Compilation). The command line rewrites the qsf too: the baseline
+   build changed `LAST_QUARTUS_VERSION` to "17.0.2 Lite Edition", so undo
+   it after each build (item 1). `sys/build_id.tcl` writes `build_id.v`
+   with the date on each run.
+3. Time: 25 min 45 s for the upstream baseline on this machine (the flow's
+   Total; 26 min 16 s on the wall clock), 21 min of it in the fitter
+   (Analysis & Synthesis 3:29, Fitter 21:05, Assembler 0:31, TimeQuest
+   0:40).
 4. Check the Flow Summary (no errors; logic a few hundred ALMs above an
    upstream build at most) and TimeQuest: the `clk_sys` slack should be no
-   worse than an upstream build's beyond noise. MiSTer cores often carry a
-   few small negative-slack paths, so compare with upstream rather than
-   expect zero. The upstream numbers come from one build of the
-   `Atari800` revision (`quartus_sh --flow compile Atari800`) on master.
+   worse than an upstream build's beyond noise. In TimeQuest `clk_sys`
+   (the emu PLL's `outclk_0`, 28.64 MHz) is
+   `emu|pll|pll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk`.
+   MiSTer cores often carry a few small negative-slack paths, so compare
+   with upstream rather than expect zero. The upstream numbers come from
+   one build of the `Atari800` revision (`quartus_sh --flow compile
+   Atari800`) with the RTL still at upstream 87b8f40 (see Builds below).
 5. Copy `output_files\Atari800_Faults.rbf` to the MiSTer's `_Computer`
    folder (network share, FTP or the SD card), with the date added.
 6. `clean.bat` removes `db`, `incremental_db` and `output_files` when a
    clean build is wanted. `.gitignore` already keeps the build products out
    of git.
+
+Builds:
+
+| build | date | Quartus | elapsed | ALMs | registers | block memory bits | DSPs | clk_sys setup slack | clk_sys hold slack |
+|---|---|---|---|---|---|---|---|---|---|
+| upstream Atari800 (RTL 87b8f40) | 2026-11-28 | 17.0.2 Build 602 Lite | 25:45 | 22,520 / 41,910 (54 %) | 27,615 | 4,810,754 / 5,662,720 (85 %) | 77 / 112 | 4.784 ns | 0.241 ns |
+
+The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
+Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
+148.5 MHz): -0.116 ns. Its reports (`Atari800.flow.rpt`, `.fit.summary`,
+`.sta.summary`) are kept in `baseline\`, which `*.rpt` and `*.summary`
+keep out of git.
 
 ## 11. Testing
 
