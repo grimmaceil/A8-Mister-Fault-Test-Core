@@ -1281,6 +1281,68 @@ begin
 		rd(x"0000", SRC_RAM, x"12", x"00");
 
 		---------------------------------------------------------------
+		-- (Part B Task 1's review) the vector driven directly, in ways no
+		-- menu pick gives. The rule for a data bit in both F_RAM_STUCK0 and
+		-- F_RAM_STUCK1: it reads 1 ("at 1" wins). flt.py never writes such
+		-- a file (ruling PB26); the core takes a hand-made one this way.
+		start_case("vector_direct");
+		-- a stuck mask over two banks and two bits: banks 1 and 3, D0 and D5 at 0
+		wv := with_byte(Z, F_EMPTY, EMPTY_FF);
+		wv := with_byte(wv, F_RAM_STUCK_AT, 16#05#);
+		wv := with_byte(wv, F_RAM_STUCK0, 16#21#);
+		FAULTS <= wv;
+		clocks(3);
+		rd(x"0000", SRC_RAM, x"FF", x"DE");
+		rd(x"3FFF", SRC_RAM, x"FF", x"DE");
+		rd(x"8000", SRC_RAM, x"FF", x"DE");
+		rd(x"BFFF", SRC_RAM, x"A5", x"84");
+		rd(x"4000", SRC_RAM, x"FF", x"FF");
+		rd(x"C000", SRC_RAM, x"FF", x"FF");
+		rd(x"0000", SRC_OTHER, x"FF", x"FF");
+		-- a bit in both masks reads 1: D3 here; D4 only at 0, D6 only at 1
+		wv := with_byte(Z, F_EMPTY, EMPTY_FF);
+		wv := with_byte(wv, F_RAM_STUCK_AT, 16#01#);
+		wv := with_byte(wv, F_RAM_STUCK0, 16#18#);
+		wv := with_byte(wv, F_RAM_STUCK1, 16#48#);
+		FAULTS <= wv;
+		clocks(3);
+		rd(x"0000", SRC_RAM, x"FF", x"EF");
+		rd(x"0000", SRC_RAM, x"00", x"48");
+		rd(x"0000", SRC_RAM, x"B7", x"EF");
+		rd(x"4000", SRC_RAM, x"00", x"00");
+		-- a multi-bit OS flaky mask: D2, D5 and D7 at $E000 invert together or not at all
+		wv := with_byte(Z, F_EMPTY, EMPTY_FF);
+		wv := with_byte(wv, F_OS_FLAKY_AT, 16#04#);
+		wv := with_byte(wv, F_OS_FLAKY, 16#A4#);
+		FAULTS <= wv;
+		clocks(3);
+		flaky_reads(x"E123", SRC_OSROM, x"00", 256, x"A4", nflip);
+		assert nflip >= 77 and nflip <= 179
+			report cname.all & ": 256 x rd($E123, OSROM, $00): $A4 came " & integer'image(nflip)
+			       & " times, not 77 to 179"
+			severity error;
+		flaky_reads(x"E123", SRC_OSROM, x"FF", 64, x"A4", nflip);
+		assert nflip >= 1
+			report cname.all & ": 64 x rd($E123, OSROM, $FF) never gave $5B" severity error;
+		for i in 1 to 64 loop
+			rd(x"F123", SRC_OSROM, x"00", x"00");
+		end loop;
+		-- A0 and A1 held together at different levels
+		wv := with_byte(Z, F_EMPTY, EMPTY_FF);
+		FAULTS <= with_byte(wv, F_PIA_SEL, 16#0B#);       -- A1 at 0, A0 at 1
+		clocks(3);
+		pia_addr(x"D300", "01");
+		pia_addr(x"D301", "01");
+		pia_addr(x"D302", "01");
+		pia_addr(x"D303", "01");
+		FAULTS <= with_byte(wv, F_PIA_SEL, 16#0E#);       -- A1 at 1, A0 at 0
+		clocks(3);
+		pia_addr(x"D300", "10");
+		pia_addr(x"D301", "10");
+		pia_addr(x"D302", "10");
+		pia_addr(x"D303", "10");
+
+		---------------------------------------------------------------
 		report "tb_fault_inject: PASS";
 		running <= false;
 		wait;
