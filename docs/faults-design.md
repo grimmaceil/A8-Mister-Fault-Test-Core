@@ -507,13 +507,14 @@ commas or semicolons inside a label):
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
-	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 ```
 
-The `FC1` line and the `I` entry are Part B's (`Atari800.sv:212`, `:219`;
-16.3, 16.4). The `I` entry is not a menu line: Main_MiSTer splits CONF_STR
+The `FC1` line and the `I` entry are Part B's (`Atari800.sv:209`, `:227`;
+16.3, 16.4). The `I` entry is not a menu line, and it is not on the page:
+it sits at CONF_STR's end (below). Main_MiSTer splits CONF_STR
 on `;` and takes a popup's text from the first entry whose first character
-is `I`. So CONF_STR may hold only one such entry, and `sim/check_static.py
+is `I`, wherever it is (`user_io.cpp:2609-2628`, `show_core_info`). So
+CONF_STR may hold only one such entry, and `sim/check_static.py
 confstr` checks that: one with the macro, ours, and none without it.
 
 The note is two short lines because a `-` text line doesn't scroll: menu.cpp
@@ -531,8 +532,32 @@ characters ("POKEY RANDOM+T1 dead", "GTIA collisions dead" and the two
 "from 30s" entries): 1 + 4 + 20 = 25. `sim/check_static.py confstr` checks
 every page 6 line.
 
-Also inside the `ifdef`: `"v,90;",` after `"ATARI800;;",` (section 9), and
-the last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`.
+Also inside the `ifdef`, at CONF_STR's end, after upstream's `J` entry
+(`Atari800.sv:222-232`): `"v,90;",` (section 9), the `I` entry, and the
+last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`.
+
+**No non-drawn line before a drawn row** (rulings PB31, PB32). Main_MiSTer
+draws the menu in one loop and maps the highlighted row back to a CONF_STR
+entry in another, and the two count differently (`menu.cpp`, master). The
+display loop (`:2219-2496`) draws a row only for the types it knows: `P`,
+`F`, `S`, `C`, `T`, `R`, `t`, `r`, `O`, `o` and `DIP` can be picked
+(`:2284`, `:2315`, `:2392`, `:2424`, `:2438`, `:2235`), and `-` is a row
+that can't (`:2488`). The selection loop (`:2644-2697`) counts every entry
+that is on the page, not hidden and starts with `A` or above, except `f`
+(`:2679`, `:2682`, `:2694-2695`). So `v`, `I`, `J` and `V` are counted and
+draw nothing, and one of them ahead of a drawn row makes every row below
+it pick the wrong entry. Upstream's `J` and `V` are harmless because they
+come after its last row, and MiSTer's template puts its `v,0` there too.
+The first faults build had `v,90` directly after `ATARI800;;`, and Mike
+saw the result on his MiSTer (2026-11-30): every pick on the main page
+was one row off. Part B's `I` entry sat ahead of the three reset rows and
+would have moved those as well. Both are now after the `J` entry, and
+`sim/check_static.py menumap` models the two loops for the main page and
+pages 1 to 9, with every mask bit clear and every mask bit set, and fails
+unless drawn row k is the entry the selection loop stops at for k. Where
+they sit doesn't matter to their own readers: `parse_config` looks at
+every entry for `v` (`user_io.cpp:489-796`, the `v` at `:693-700`), and
+the popup takes the first `I` entry (`:2609-2628`).
 
 Where that text shows, in Main_MiSTer's `menu.cpp` (master, 2026-11-27):
 - **Not in the OSD's title.** The title bar shows CONF_STR's name,
@@ -556,8 +581,8 @@ instantiates inside the `ifdef`. They are VHDL so that GHDL can test them
 (`sim/tb_fault_config.vhd`). The Verilog mask and latch snippets this
 section first carried were never added to `Atari800.sv`.
 
-As built with Part B (`Atari800.sv:327-344`, `:359-365`, `:616-648`,
-`:661`), in short:
+As built with Part B (`Atari800.sv:328-345`, `:360-366`, `:617-649`,
+`:662`), in short:
 
 ```verilog
 `ifdef ATARI800_FAULTS
@@ -699,18 +724,18 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
     loops back into the PIA stays raw, so the CPU reads back what it
     wrote.
   And the audio mute zeroes `AUDIO_L` and `AUDIO_R` in `Atari800.sv`
-  (`:609-610`), beside upstream's own mute conditions.
+  (`:610-611`), beside upstream's own mute conditions.
 - **Not touched at all:** `sdram_statemachine` and every `SDRAM_*` signal,
   the DMA port, `hps_ext`, the PLLs, clocks and resets, the scandoubler,
   `video_mixer` and the scaler. The first build listed "the audio output"
   and `hps_io` here too. Since Part B the audio output has the mute
   above, and `hps_io`, whose file is unchanged, has two more of its ports
-  connected: `info_req` and `info`, for the popups (`Atari800.sv:523-524`).
+  connected: `info_req` and `info`, for the popups (`Atari800.sv:524-525`).
   GTIA's speaker still reaches the output through PokeyMax's mixer, which
   runs whether POKEY's registers are written or not.
 - **The faults file never reaches the DMA port or SDRAM (Part B).** Its
   download is ioctl index 1. The one `if` that raises `dma_req` is guarded
-  by `!fault_file_sel` (`Atari800.sv:459`), so an index 1 download takes
+  by `!fault_file_sel` (`Atari800.sv:460`), so an index 1 download takes
   the block's `else` and asks the DMA for nothing. The bytes go to
   `fault_file`'s registers and nowhere else. Without the guard they would
   be written into SDRAM at the SID-data address. `sim/check_static.py
@@ -758,10 +783,10 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   `` `ifdef ATARI800_FAULTS ``. Five of its lines are outside, and each
   reduces to upstream's line because its wire is a constant 0 in the
   `else`:
-  - `:459`, the download block's condition: `!fault_file_sel` is 1.
-  - `:523-524`, `hps_io`'s `.info_req(finfo_req)` and `.info(finfo)`: no
+  - `:460`, the download block's condition: `!fault_file_sel` is 1.
+  - `:524-525`, `hps_io`'s `.info_req(finfo_req)` and `.info(finfo)`: no
     request, ever.
-  - `:609-610`, `faudio_mute` in the two lines that mute `AUDIO_L` and
+  - `:610-611`, `faudio_mute` in the two lines that mute `AUDIO_L` and
     `AUDIO_R`: one more term that is 0.
 
 ## 9. The core's name and output
@@ -777,7 +802,9 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   faults file is remembered the same way, as `config/ATARI800.f1` (Part B
   plan, decision 2). The normal core has no index 1 entry, so it never
   loads it.
-- **Its own settings file.** A `v` entry in CONF_STR, `"v,90;"`, makes Main_MiSTer
+- **Its own settings file.** A `v` entry in CONF_STR, `"v,90;"`, at its end
+  (section 6: an entry that draws no menu row must not come before one
+  that does; `menu.cpp:2644-2697` counts it), makes Main_MiSTer
   load and save this core's status as `ATARI800_v90.CFG` (`user_io.cpp`,
   `user_io_create_config_name`: `_v<N>` from the `v` entry). The normal
   core has no `v` entry and keeps `ATARI800.CFG`. The Faults core
@@ -1135,7 +1162,7 @@ The diff, as built with Part B. Sizes for upstream's files are `git diff
 | `sim/` | new: `run.py`, `check_static.py`, `flt.py` (Part B), four testbenches (GHDL). No part of the build | 7 files |
 | `Atari800_Faults.qpf`, `.qsf`, `.srf` | new | a few lines |
 | `files800.qip` | three lines added | 3 |
-| `Atari800.sv` | the Faults page, `v`, `V`, `FC1` and `I`; the wires and the `fault_file` and `fault_config` instances in `ifdef` blocks; the `hps_io`, `FAULT_CONFIG` and audio connections; the download block's condition | 90 added, 3 removed |
+| `Atari800.sv` | the Faults page, `v`, `V`, `FC1` and `I`; the wires and the `fault_file` and `fault_config` instances in `ifdef` blocks; the `hps_io`, `FAULT_CONFIG` and audio connections; the download block's condition | 91 added, 3 removed |
 | `rtl/atari800top.vhd` | port, port map | 2 |
 | `rtl/common/a8core/atari800core_simple_sdram.vhd` | port, port map | 2 |
 | `rtl/common/a8core/atari800core.vhd` | port, signals, the block's instance, fourteen port maps and two assignments re-pointed | 57 added, 17 removed |
@@ -1352,8 +1379,8 @@ Two things were asked for:
   `idx` at bits `8*idx+7 downto 8*idx` (`fault_inject.vhd:75-78`, `:119`).
   Each fault has its own field, and all 0 is "no fault".
 - The vector is `fault_inject`'s `FAULTS` port (`:448`), `FAULT_CONFIG` on
-  the three wrappers (5.1) and `fault_cfg` in `Atari800.sv` (`:331`, and
-  `224'd0` in the `else`, `:340`).
+  the three wrappers (5.1) and `fault_cfg` in `Atari800.sv` (`:332`, and
+  `224'd0` in the `else`, `:341`).
 - It is also the body of a faults file, byte for byte: body byte `idx` is
   file offset 8 + `idx`.
 - The menu's two picks become a vector through `menu_to_wide`
@@ -1475,7 +1502,7 @@ PC tool never writes such a file.
 ### 16.3 How a file loads, and how to end it
 
 - **The entry** is `"P6FC1,FLT,Load faults;"` on the Faults page
-  (`Atari800.sv:212`). It takes no status bit and no menu-mask bit.
+  (`Atari800.sv:209`). It takes no status bit and no menu-mask bit.
 - **Main_MiSTer does the remembering.** Four facts were read line by line
   in Main_MiSTer at 8f2fc4c before Part B's Task 1 (ruling PB13; the
   ledger has each file and line):
@@ -1486,8 +1513,8 @@ PC tool never writes such a file.
   3. An info popup that arrives while the OSD is open is dropped.
   4. Backspace in the file browser clears the remembered name.
 - **In the core** the download is ioctl index 1: `fault_file_sel`
-  (`Atari800.sv:362`) gates `fault_file`'s `DOWNLOAD` (`:623`) and keeps
-  the download block off the DMA (`:459`; section 8).
+  (`Atari800.sv:363`) gates `fault_file`'s `DOWNLOAD` (`:624`) and keeps
+  the download block off the DMA (`:460`; section 8).
 - **Nothing changes at the load.** The file's faults are latched at the
   next reset that raises `areset`, like a menu pick: F10, the OSD's Cold
   Reset, a cartridge mount, core load, and on an XL/XE F9 too.
@@ -1501,12 +1528,12 @@ PC tool never writes such a file.
 Three things an index 1 download does that look wrong and aren't:
 
 - **`LED_USER` lights during the load.** Upstream's `file_download` is
-  `ioctl_download` with any index but 99 (`Atari800.sv:448`), and it
+  `ioctl_download` with any index but 99 (`Atari800.sv:449`), and it
   drives the LED (`:32`). It is a 48-byte download, so the flash is
   short.
 - **`HPS_DMA_ADDR` shows the SID-data address.** With index 1 the address
-  mux falls through to its last branch (`:707`, `:885`). No request goes
-  with it: `dma_req` is raised only inside the guarded block (`:459`), so
+  mux falls through to its last branch (`:708`, `:886`). No request goes
+  with it: `dma_req` is raised only inside the guarded block (`:460`), so
   the DMA does nothing with the address.
 - **`fault_file_sel` stays 1 after the load,** until Main_MiSTer's next
   index command: `hps_io` changes `ioctl_index` nowhere else
@@ -1517,10 +1544,18 @@ Three things an index 1 download does that look wrong and aren't:
 
 ### 16.4 The popups
 
-CONF_STR's `I` entry (`Atari800.sv:219`) holds four texts. `fault_file`
+CONF_STR's `I` entry (`Atari800.sv:227`) holds four texts. `fault_file`
 raises `INFO_REQ` for one clock with the text's number on `INFO`, and
 `hps_io` keeps the number at `INFO_REQ`'s rising edge
 (`sys/hps_io.sv:292-293`).
+
+The `I` entry is CONF_STR's last but one, after every menu row. The
+selection loop of `menu.cpp` counts an `I` entry and the display loop
+draws no row for it (`:2644-2697`, `:2219-2496`), so anywhere above a row
+it would move that row's pick: the rule is "no non-drawn line before a
+drawn row" (section 6; `sim/check_static.py menumap`). The popup doesn't
+mind: `show_core_info` walks the entries from index 2 and takes the
+first that starts with `I` (`user_io.cpp:2609-2628`).
 
 | `INFO` | Text | When |
 |---|---|---|
@@ -1629,7 +1664,7 @@ on an XL/XE (`fault_inject.vhd:782-784`). An XE's bus floats, so the
   merged `F_EMPTY` is 0, the latch stores 3, "random"
   (`fault_config.vhd:165-167`). `fault_inject` didn't change for it.
 - **`XE` is "XL/XE with RAM XL at 128K"**: `~menu_mode800 &
-  (status[15:13] == 3'd1)` (`Atari800.sv:645`; ruling PB23). No status
+  (status[15:13] == 3'd1)` (`Atari800.sv:646`; ruling PB23). No status
   bit is free to name the machine, and 128K is how the 130XE
   configuration is set up. An 800XL set to 128K therefore reads a
   floating bus too, unless `F_EMPTY` or the menu's "$FF" says otherwise.
@@ -1657,7 +1692,7 @@ ANTIC make, and on nothing the HPS reads.
 | N5 | PORTB bit 0 held low: the OS ROM switched out | `B_PB0_LOW` | the MMU sees PB0 = 0. The PIA's own readback is unchanged | block `:938`; core `:759`, `:769` |
 | N6 | GTIA not there | `B_GTIA_OUT` | page $D0's reads are empty reads; GTIA's write enable is held off, so it keeps its reset state; the colour is 0; the speaker is held at rest | block `:814`, `:926`, `:928`, `:930`; core `:781`, `:835`, `:839`, `:760` |
 | N7 | SEROUT dead | `B_SEROUT_DEAD` | POKEY's serial out is held at 1, the line's idle level. POKEY itself works | block `:939`; core `:486`, `:761` |
-| N8 | The sound path dead | `B_AUDIO_MUTE` | `AUDIO_L` and `AUDIO_R` are 0: POKEY, the words and the speaker are all lost from the output | `fault_config.vhd:174`; `Atari800.sv:609-610` |
+| N8 | The sound path dead | `B_AUDIO_MUTE` | `AUDIO_L` and `AUDIO_R` are 0: POKEY, the words and the speaker are all lost from the output | `fault_config.vhd:174`; `Atari800.sv:610-611` |
 | N9 | The video buffer dead | `B_VIDEO_OFF` | the colour is 0; nothing else. The chips work | block `:717`, `:930`; core `:760` |
 | N10 | A RAM fault that starts warm | `F_RAM_FLAKY_AT`, `F_RAM_FLAKY`, `F_RAM_FLAKY_START` | once the seconds counter has reached `START`: on a base RAM read in a bank of the mask, the bits of `F_RAM_FLAKY` are inverted on a random half of the reads | read path; block `:674`, `:840`, `:843` |
 | N11 | Supply noise | `F_NOISE` = n | on any read, with chance 2^-n, one data bit chosen at random is inverted | read path; block `:701-703`, `:841`, `:844` |
@@ -1801,7 +1836,7 @@ review).
 - `python sim/run.py`: four testbenches under GHDL, `--std=93c`:
   `tb_fault_inject`, `tb_address_decoder_tags`, `tb_fault_config`,
   `tb_fault_file`.
-- `python sim/check_static.py`: six checks.
+- `python sim/check_static.py`: seven checks.
   - `tags`, `bits`: as before Part B.
   - `wiring`: 24 signals, 57 uses, `fault1`'s 36 ports, the seven raw
     lines. It reads `fault_inject`'s entity, so a port the instance
@@ -1813,6 +1848,13 @@ review).
   - `flt`: `flt.py` against the package and the testbenches (16.2).
   - `loadpath`: index 1 kept off the DMA; the two instances' ports; each
     new wire declared and used exactly where expected.
+  - `menumap` (the menu fix, rulings PB31 and PB32): Main_MiSTer's display
+    and selection loops, modelled from `menu.cpp:2219-2496` and
+    `:2644-2697`. For the main page and pages 1 to 9, with every mask bit
+    clear and set, drawn row k must be the entry picked for k: no
+    non-drawn line before a drawn row. It reads CONF_STR with the macro
+    and without it, so upstream's own string is held to the rule too.
+    `confstr` pins the end of the faults string: `J`, `v,90`, `I`, `V`.
 - `python sim/flt.py --selftest`.
 
 ### 16.12 Still to do
@@ -1823,4 +1865,8 @@ review).
   `fault1` (5.1). It also makes the test files for Task 9 with `flt.py`.
 - **Task 9: Mike's hardware steps,** in the Part B plan. Ruling PB15
   changed its step 7 and moved its N13 bullet to Part A's checklist.
+  Ruling PB32 added the first plan's Task 8 steps 4, 6 and 7 (a saved
+  fault cleared at core load; the HPS paths beside the official core;
+  F9 and F10 applying a pick), which the menu bug blocked on the first
+  build: they are Task 9's steps 1a to 1c.
 - **Results** go here once Task 9 has run.

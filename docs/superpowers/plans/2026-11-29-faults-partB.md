@@ -26,7 +26,7 @@
 - Licence: each new VHDL file, RTL or testbench, gets the header `rtl/fault_config.vhd` has (derived from Mark Watson's Atari800 core, non-commercial use only).
 - LFSR use, fixed so the faults stay independent: a random byte is `LFSR(7:0)`; a flaky bit inverts when `LFSR(8)` = '1'; the noise bit number is `LFSR(11:9)`; the noise draw is `LFSR(30:16)`.
 - **Quartus builds** follow ruling FR14 (the design's 10.1): Quartus 25.1 at `C:\altera_lite\25.1std`, clean `git archive` copies at `C:\Users\you\q25build\faults` and `\base`, `sys/pll_q25.qip` copied from `pll_q17.qip` in the copies only, an added `.qsf` line on a line of its own. Timing passes as in FR15 and FR16: every constraint met, no negative slack.
-- **Gate:** no Quartus build of Part B starts until Mike's basic check of the current core (`Atari800_Faults_20261128.rbf`; the old plan's Task 8, steps 1 to 7) is recorded as passed. Tasks 1 to 7 need no Quartus and run now.
+- **Gate:** no Quartus build of Part B starts until Mike's basic check of the current core (`Atari800_Faults_20261128.rbf`; the old plan's Task 8, steps 1 to 7) is recorded as passed. Tasks 1 to 7 need no Quartus and run now. **Ruling PB32 (2026-11-30):** Mike's run of that build counts as the basic check of the core's logic (it boots, runs the cartridge and passes the tests). Its main menu picked the wrong rows (ruling PB31: `v,90` ahead of the drawn rows; fixed, and held by `check_static.py menumap`), which blocked the old plan's steps 4, 6 and 7: those are now Task 9's steps 1a to 1c, on the fixed build. So Task 8b may build once the menu fix is reviewed.
 - Hardware tests are Mike's: short steps, in order, last. The MiSTer checks three outputs (the screen, the words, the speaker) and never serial. No step asks him to pull or swap a chip.
 
 ## Decisions this plan makes
@@ -62,7 +62,7 @@ The fault-suite design leaves these to the builder.
 | `rtl/fault_config.vhd` | 1, 3 | the merge, the latch, the XE rule, the audio mute |
 | `sim/flt.py` | 2 | the reference `.flt` writer and reader, for the test files and for `mkfaults.py` to copy |
 | `sim/tb_fault_inject.vhd`, `sim/tb_fault_config.vhd`, `sim/tb_fault_file.vhd` | 1 to 5 | the testbenches |
-| `sim/run.py`, `sim/check_static.py` | 1, 2, 6, 7 | the runner; the checks `wiring`, `confstr`, `flt`, `loadpath` |
+| `sim/run.py`, `sim/check_static.py` | 1, 2, 6, 7 | the runner; the checks `wiring`, `confstr`, `flt`, `loadpath`; and `menumap`, added by the menu fix (ruling PB31) |
 | `rtl/common/a8core/atari800core.vhd`, `atari800core_simple_sdram.vhd`, `rtl/atari800top.vhd` | 1, 6 | the port's width; the new taps |
 | `Atari800.sv`, `files800.qip` | 1, 7 | the file entry, the popup, the download's route, the instances |
 | `docs/faults-design.md` | 8, 9 | Part B as built; results |
@@ -452,7 +452,7 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 **Interfaces:**
 - Consumes: `fault_file` (Task 2), `fault_config`'s new ports (Task 3).
 - Produces, in `Atari800.sv`, all inside `` `ifdef ATARI800_FAULTS `` with constant 0 in the `else`:
-  - **CONF_STR:** on page 6, after the two note lines and their `"P6-;"`: `"P6FC1,FLT,Load faults;",` then `"P6-;",`. Anywhere in the faults block: `"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",`. The order of the four texts is `INFO`'s 1 to 4.
+  - **CONF_STR:** on page 6, after the two note lines and their `"P6-;"`: `"P6FC1,FLT,Load faults;",` then `"P6-;",`. At CONF_STR's end, after the `J` entry and `"v,90;"` and before `V` (ruling PB31: Main_MiSTer's selection loop counts an `I` entry and draws no row for it, so it must not come before a drawn row; this line first said "anywhere in the faults block"): `"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",`. The order of the four texts is `INFO`'s 1 to 4.
   - **Wires:** `wire fault_file_sel = ioctl_index == 8'd1;` (else `1'b0`); `wire [223:0] ffile_faults; wire finfo_req; wire [7:0] finfo; wire faudio_mute;` (else 0).
   - **The download's route:** the block's condition becomes `if(ioctl_index[5:0] != 2 && !fault_file_sel && (ioctl_download | ioctl_upload))`. An index 1 download then takes the `else`: `ioctl_wait <= 0`, and no `dma_req`.
   - **Instances:** `fault_file fault_file(.CLK(clk_sys), .ARESET(areset), .DOWNLOAD(ioctl_download & fault_file_sel), .WR(ioctl_wr), .DATA(ioctl_dout), .FILE_FAULTS(ffile_faults), .INFO_REQ(finfo_req), .INFO(finfo));` and, on `fault_config`: `.FILE_FAULTS(ffile_faults), .XE(~menu_mode800 & (status[15:13] == 3'd1)), .AUDIO_MUTE(faudio_mute)`.
@@ -488,7 +488,7 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 - Consumes: Tasks 1 to 7; the design's 10.1.
 - Produces: `C:\Users\you\q25build\faults\output_files\Atari800_Faults_<yyyyMMdd>.rbf` and its sha256; the test files of step 7.
 
-- [ ] **Step 1: The gate. Do not build before this passes.** Read the ledger (`.superpowers/sdd/2026-11-27-atari800-faults/progress.md`) for a line recording that Mike's basic check of `Atari800_Faults_20261128.rbf` passed: the old plan's Task 8, steps 1 to 7 (the core loads; a saved fault is cleared at load; faults off, the dead test passes on both machines; the HPS paths match the official core; F9 and F10 apply a pick as ruling FR8 says).
+- [ ] **Step 1: The gate. Do not build before this passes.** Read the ledger (`.superpowers/sdd/2026-11-27-atari800-faults/progress.md`) for a line recording that Mike's basic check of `Atari800_Faults_20261128.rbf` passed: the old plan's Task 8, steps 1 to 7 (the core loads; a saved fault is cleared at load; faults off, the dead test passes on both machines; the HPS paths match the official core; F9 and F10 apply a pick as ruling FR8 says). **Ruling PB32:** Mike's run of 2026-11-30 is that check for steps 1 to 3 and 5; steps 4, 6 and 7 needed the menu, which picked the wrong rows on that build, and are Task 9's steps 1a to 1c. The gate is open once the menu fix (ruling PB31) is reviewed; Task 8b's build is the first with the fixed menu.
   - If the line is there: go on.
   - If it isn't, or a step failed: stop. Report `BLOCKED: Mike's basic check of the current core hasn't passed`, with the steps still open. Part B must not be built on a core with an unknown fault. Tasks 1 to 7's commits stand.
 - [ ] **Step 2: Make the two clean copies** and `sys\pll_q25.qip` in each, as the design's 10.1 steps 1 and 2 say, from this branch's HEAD. Delete the old copies first.
@@ -535,6 +535,9 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 The coordinator sends Mike these one block at a time and relays his results. Every check is on the screen, the words or the speaker. To end a fault: load `none.flt`, then F10.
 
 - [ ] **Step 1:** Copy the new `.rbf` to `/media/fat/_Computer/` and the nine `.flt` files to `games/ATARI800/`. Load the core, with the settings of the design's 11.1, 400/800, and the diag cartridge. Expected: `DEAD TEST -- PASS`, and no popup.
+- [ ] **Step 1a (the menu, and a saved fault; the old plan's Task 8 step 4, ruling PB32):** First the menu itself, which was wrong on the first build (ruling PB31). On the main page, try the rows from the top down: each one opens or changes what its own text says. "Faults", the last page row, opens the Faults page, and the three reset rows under it reset. Expected: no row acts as its neighbour. Then on the Faults page set Chip to "POKEY out", Save settings, and load the core again. Expected: the Faults page shows None.
+- [ ] **Step 1b (faults off, the HPS paths; the old plan's Task 8 step 6):** Boot an .atr, use "Load XEX", boot a .cas, save a flash cartridge (and PBI/HSIO if you use it). Do the same on the official Atari800 core, side by side. Expected: no difference.
+- [ ] **Step 1c (warm versus cold; the old plan's Task 8 step 7):** Set Hardware & OS to 400/800, then F10. Pick "VCOUNT stuck at 0", then press F9. Expected: the dead test still passes (on a 400/800, F9 is an RNMI). Then press F10. Expected: `ANTIC BAD GTIA --  POKEY OK  PIA OK`. Then set both slots None, switch to XL/XE and press F10; pick "VCOUNT stuck at 0" again and press F9. Expected: the same ANTIC fault at once (on an XL/XE, F9 is a real reset; ruling FR8). Then both slots None, 400/800, F10.
 - [ ] **Step 2 (a file loads):** Faults page, "Load faults", `gtia-out.flt`. Expected: the dead test still runs untouched. A "Faults file loaded" popup may or may not show: Main_MiSTer usually drops it because the OSD is open (ruling PB22), so its absence is not a failure. Press F10. Expected: a popup, "Faults file ACTIVE"; then a black picture and no speaker tick; the words are still spoken.
 - [ ] **Step 3 (visible at every reset):** Press F10 again. Expected: the popup again.
 - [ ] **Step 4 (remembered, no interaction):** Load the core again from the MiSTer's menu and press nothing. Expected: the popup, and the black picture, from the first boot. The Faults page reads None for both slots.

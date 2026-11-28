@@ -79,9 +79,6 @@ wire [5:0] CPU_SPEEDS[8] ='{6'd1,6'd2,6'd4,6'd8,6'd16,6'd0,6'd0,6'd0};
 `include "build_id.v" 
 localparam CONF_STR = {
 	"ATARI800;;",
-`ifdef ATARI800_FAULTS
-	"v,90;",
-`endif
 	"-;",
 	"S6,ATRXEXXDFATX,Boot D1;",
 	"S5,XEXCOMEXE,Load XEX;",
@@ -216,7 +213,6 @@ localparam CONF_STR = {
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
-	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 `endif
 	"-;",
 	"R[39],Warm Reset (F9);",
@@ -224,6 +220,11 @@ localparam CONF_STR = {
 	"R[0],Reset (Detach All);",
 	"J,Fire 1,Fire 2,Fire 3,Paddle LT,Paddle RT,Start,Select,Option,Reset(F9),Reset(F10);",
 `ifdef ATARI800_FAULTS
+	// Main_MiSTer counts these two when it maps the picked row to an entry, and draws
+	// no row for them: ahead of a drawn row they move every pick by one. So they go
+	// here, after the last row (sim/check_static.py menumap).
+	"v,90;",
+	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	"V,faults ",`BUILD_DATE
 `else
 	"V,v",`BUILD_DATE

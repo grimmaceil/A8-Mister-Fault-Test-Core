@@ -89,12 +89,19 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       literals, in order:
       - Both builds: the first is "ATARI800;;" (the name Main_MiSTer
         recognises the core by stays ATARI800).
-      - With the macro, "v,90;" comes next, from inside the `ifdef (the
-        Faults core's own ATARI800_v90.CFG). Without it, there is no "v,"
-        entry at all.
+      - With the macro, there is one "v," entry, "v,90;", from inside the
+        `ifdef (the Faults core's own ATARI800_v90.CFG). Without it, there
+        is no "v," entry at all.
       - With the macro, the last is "V,faults " followed by `BUILD_DATE, from
         inside the `ifdef; without it, "V,v" followed by `BUILD_DATE, from
         its `else. Each build has one "V," entry.
+      - With the macro, CONF_STR ends: the "J," entry, "v,90;", INFO_ENTRY,
+        "V,faults ". Main_MiSTer draws no menu row for v and I but counts
+        them when it maps a picked row to its entry, so they come after
+        every row (the menumap check; rulings PB31, PB32). parse_config
+        reads a v entry wherever it is (user_io.cpp:693-700, in its loop
+        over every entry, 489-796), and the popup's text comes from the
+        first I entry wherever it is (show_core_info, 2609-2628).
       - With the macro, the Faults page P6_PAGE (spec 6's lines as fixed
         copy) follows "P5O[6],Mouse Y,Normal,Inverted;" directly, each line
         from inside the `ifdef; no other entry is on page 6. Without it, no
@@ -150,6 +157,39 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
           strings, joined and split on ';', hold exactly one such entry
           with the macro, INFO_ENTRY, and none without it. An "Ixyz" entry
           ahead of ours would give its texts to our popups.
+
+menumap  (the menu fix; rulings PB31, PB32) Main_MiSTer draws the core's menu
+      in one loop and maps the highlighted row back to a CONF_STR entry in
+      another, and the two don't count the same entries. This check models
+      both (menu.cpp, master: the display loop at 2219-2496 in
+      MENU_GENERIC_MAIN2, the selection loop at 2644-2697 in
+      MENU_GENERIC_MAIN3) and holds CONF_STR to: drawn row k is the entry
+      the selection loop stops at for menusub k, for every k.
+      - The entries: CONF_STR's strings joined (`BUILD_DATE as six digits),
+        split on ';', read from index 2 to the first empty one
+        (user_io_get_confstr, user_io.cpp:2995-3017).
+      - Both loops: "DIP" and "DEFMRA," entries apart, the mask prefixes
+        (h, H, d, D and one character, while the entry is longer than 2)
+        come off first; h and H may hide the entry. Then "Pn" not followed
+        by ',' puts the entry on page n (and off the main page) and comes
+        off; "Pn," is the main page's row for page n.
+      - The display loop draws a row that can be picked for P, F, S, C (two
+        with a manual), T, R, t, r, O, o and, with DIP switches, "DIP"; a
+        row that can't be picked for '-'; and nothing for anything else (v,
+        I, J, V, f, DEFMRA).
+      - The selection loop counts every entry on the page, not hidden, whose
+        first character is 'A' or above, but 'f' (C twice with a manual).
+        So it counts v, I, J, V and DEFMRA, which draw nothing, and skips
+        '-'.
+      - So an entry that is counted and not drawn moves every pick below it
+        by one: the rule is "no non-drawn line before a drawn row". Such
+        entries (v, I, J, V) go at the end of CONF_STR.
+      Each page 0-9 is walked with every mask bit clear and every bit set,
+      with and without DIP switches and a manual. Both builds are checked:
+      with the macro and without it (upstream's own string). The model is
+      first run on MENUMAP_SELFTEST's strings, whose answers are known.
+      The summary is "<rows> rows that can be picked, <pages> pages", with
+      the macro and every mask bit clear.
 
 bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       Atari800.sv (its `else counts as outside), comments aside, nothing
@@ -901,13 +941,17 @@ def check_confstr():
         if len(vs) != 1:
             problems.append(f"{SV}: {view} {MACRO}, {len(vs)} \"V,\" entries, not 1")
 
-    if len(fv) < 2 or fv[1][1] != "v,90;" or fv[1][2] != "faults":
-        got = f"{SV}:{fv[1][0]}: {fv[1][1]!r}" if len(fv) > 1 else "nothing"
-        problems.append(f"with {MACRO}, the entry after \"ATARI800;;\" is {got}, "
-                        f"not \"v,90;\" {inside}")
-    for n, text, _, _ in fv[2:]:
-        if text.startswith("v,"):
-            problems.append(f"{SV}:{n}: another \"v,\" entry: {text!r}")
+    vs = [x for x in fv if x[1].startswith("v,")]
+    if len(vs) != 1 or vs[0][1] != "v,90;" or vs[0][2] != "faults":
+        got = ", ".join(f"{SV}:{x[0]}: {x[1]!r}" for x in vs) or "none"
+        problems.append(f"with {MACRO}, the \"v,\" entries are {got}; expected one, \"v,90;\" {inside}")
+    # the end: J, v, I, V. v and I draw no menu row, so they follow every row (the menumap check)
+    tail = fv[-4:]
+    if (len(tail) < 4 or not tail[0][1].startswith("J,") or tail[1][1] != "v,90;"
+            or tail[2][1] != INFO_ENTRY or not tail[3][1].startswith("V,")):
+        got = ", ".join(repr(x[1][:12]) for x in tail)
+        problems.append(f"{SV}: with {MACRO}, CONF_STR ends {got}; expected the \"J,\" entry, \"v,90;\", "
+                        f"the \"I,\" entry and \"V,faults \" (v and I after every menu row)")
     for n, text, _, _ in pv:
         if text.startswith("v,"):
             problems.append(f"{SV}:{n}: without {MACRO}, a \"v,\" entry: {text!r} "
@@ -1506,6 +1550,172 @@ def check_loadpath():
     return not problems, None, problems
 
 
+MENU_PICK = "PFSCTRtrOo"  # the first characters menu.cpp's display loop draws a row for that can be picked
+MENU_DATE = "000000"      # `BUILD_DATE's place in the string
+# (CONF_STR, the first row that maps wrong on the main page or None, the same on page 1)
+MENUMAP_SELFTEST = [
+    ("X;;-;O[1],A,B,C;R[0],Reset;J,A,B;v,0;V,v000000", None, None),      # MiSTer's template: v at the end
+    ("X;;v,0;-;O[1],A,B,C;R[0],Reset;J,A,B;V,v000000", 0, None),         # v first: every pick is one off
+    ("X;;O[1],A,B,C;I,one,two;R[0],Reset;V,v000000", 1, None),           # an info entry ahead of a row
+    ("X;;O[1],A,B,C;P1,Page;P1O[2],C,D,E;P1I,x;R[0],Reset", None, None), # not drawn, but page 1's last
+    ("X;;P1,Page;P1J,x;P1O[2],C,D,E;P1T[3],Go;R[0],Reset", None, 0),     # not drawn, ahead of page 1's rows
+    ("X;;F1,BIN;f1,TXT,Extra;S0,IMG;-,text;h0O[3],A,B,C;T[4],Go", None, None),  # f and '-' count in neither
+    ("X;;O[1],A,B,C;h0I,x;H0J,x;R[0],Reset", 1, None),                   # hidden or not, by the mask
+]
+
+
+def menu_entries(seq):
+    """CONF_STR as user_io_get_confstr hands it out from index 2: [(text, line)], to the first empty one."""
+    items, cur = [], []
+    for n, text, _, after in seq:
+        for c in text + (MENU_DATE if BUILD_DATE.match(after) else ""):
+            if c == ";":
+                items.append(cur)
+                cur = []
+            else:
+                cur.append((c, n))
+    items.append(cur)
+    out = []
+    for it in items[2:]:
+        if not it:
+            break
+        out.append(("".join(c for c, _ in it), it[0][1]))
+    return out
+
+
+def menu_prefix(p, page, flg, strip):
+    """Both loops' start: the mask prefixes, then the page prefix. Returns (p, hidden, in the page)."""
+    h, inpage = False, not page
+    if strip:
+        while p[0] in "HDhd" and len(p) > 2:  # menu.cpp:2251-2259, 2657-2665
+            if p[0] == "H":
+                h = h or flg
+            if p[0] == "h":
+                h = h or not flg
+            p = p[2:]
+    if p[:1] == "P" and p[2:3] != ",":  # 2261-2268, 2668-2677 (flat off, no MGL running)
+        n = ord(p[1:2] or "\0") - ord("0")
+        if page and page == n:
+            inpage = True
+        if not page and n:
+            inpage = False
+        p = p[2:]
+    return p, h, inpage
+
+
+def menu_drawn(entries, page, flg, dips, manual):
+    """menu.cpp's display loop (2219-2496): the rows that can be picked, in order, as (entry, what)."""
+    rows = []
+    for i, (text, _) in enumerate(entries):
+        if text == "DIP":  # 2235-2247
+            if not page and dips:
+                rows.append((i, "row"))
+            continue
+        # 2232: a "DEFMRA," entry's prefixes aren't read; its 'D' draws nothing
+        p, h, inpage = menu_prefix(text, page, flg, not text.startswith("DEFMRA,"))
+        if h or not inpage:  # 2282 (no MRA pending)
+            continue
+        if p[:1] == "C" and manual:  # 2392-2402
+            rows.append((i, "manual"))
+        if p[:1] and p[0] in MENU_PICK:  # 2284, 2315, 2392, 2424, 2438; '-' (2488) can't be picked
+            rows.append((i, "row"))
+    return rows
+
+
+def menu_counted(entries, page, flg, dips, manual):
+    """menu.cpp's selection loop (2644-2697): what menusub 0, 1, ... stop at, as (entry, what)."""
+    slots = []
+    for i, (text, _) in enumerate(entries):
+        h, strip = False, False
+        if text == "DIP":  # 2653
+            h = bool(page) or not dips
+        elif not text.startswith("DEFMRA,"):  # 2654
+            strip = True
+        p, hm, inpage = menu_prefix(text, page, flg, strip)
+        if not inpage or h or hm or p[:1] < "A":  # 2679
+            continue
+        if p[0] == "f":  # 2682-2686
+            continue
+        if p[0] == "C" and manual:  # 2688-2692
+            slots.append((i, "manual"))
+        slots.append((i, "row"))  # 2694-2695
+    return slots
+
+
+def menu_first_wrong(drawn, counted):
+    """The first row k whose menusub k is another entry, or None."""
+    return next((k for k, d in enumerate(drawn) if counted[k:k + 1] != [d]), None)
+
+
+def menu_faults(entries):
+    """What is wrong with one CONF_STR: {(line, message)}, and the rows and pages seen with every bit clear."""
+    found, rows0, pages = {}, 0, set()
+    for page in range(10):
+        for flg in (False, True):
+            for dips in (False, True):
+                for manual in (False, True):
+                    drawn = menu_drawn(entries, page, flg, dips, manual)
+                    counted = menu_counted(entries, page, flg, dips, manual)
+                    if drawn and not flg and not dips and not manual:
+                        pages.add(page)
+                        rows0 += len(drawn)
+                    name = "the main page" if not page else f"page {page}"
+                    # the rule: a counted entry that draws nothing, with a drawn row after it
+                    for i in sorted({i for i, _ in counted} - {i for i, _ in drawn}):
+                        below = [d for d in drawn if d[0] > i]
+                        if below:
+                            text, line = entries[i]
+                            first = entries[below[0][0]]
+                            found.setdefault(
+                                (line, f"{text[:40]!r} draws no row on {name}, but the selection loop counts "
+                                       f"it: the rows after it, from {first[0][:40]!r} (line {first[1]}) on, "
+                                       f"each pick an entry above their own"), None)
+                    # the assertion itself: row k is menusub k's entry
+                    k = menu_first_wrong(drawn, counted)
+                    if k is not None:
+                        d, got = drawn[k], counted[k] if k < len(counted) else None
+                        g = "nothing" if got is None else repr(entries[got[0]][0][:40])
+                        found.setdefault(
+                            (entries[d[0]][1], f"{name}, row {k} ({entries[d[0]][0][:40]!r}) picks {g}"), None)
+    return found, rows0, len(pages)
+
+
+def check_menumap():
+    """Returns (ok, summary, problems): Main_MiSTer's two menu loops agree on every row."""
+    problems = []
+    for text, want0, want1 in MENUMAP_SELFTEST:
+        entries = menu_entries([(0, text, None, "")])
+        for page, want in ((0, want0), (1, want1)):
+            got = menu_first_wrong(menu_drawn(entries, page, False, False, False),
+                                   menu_counted(entries, page, False, False, False))
+            if got != want:
+                problems.append(f"check_static.py: the model on {text!r}, page {page}: the first wrong row "
+                                f"is {got}, expected {want}")
+        if bool(menu_faults(entries)[0]) != (want0 is not None or want1 is not None):
+            problems.append(f"check_static.py: the model on {text!r}: menu_faults disagrees")
+
+    lines, sides = read_sv(problems)
+    start = next((i for i, l in enumerate(lines) if CONF_STR_START.search(l)), None)
+    end = None if start is None else next(
+        (i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("}")), None)
+    if start is None or end is None:
+        return False, None, problems + [f"{SV}: no 'localparam CONF_STR = {{ ... }};'"]
+    lits = [(n + 1, m.group(1), sides[n], lines[n][m.end():].strip())
+            for n in range(start, end + 1) for m in STRING.finditer(lines[n])]
+    summary = None
+    for view, keep in (("with", "faults"), ("without", "plain")):
+        entries = menu_entries([x for x in lits if x[2] in (None, keep)])
+        if not entries:
+            problems.append(f"{SV}: {view} {MACRO}, CONF_STR has no entry after its first two")
+            continue
+        found, rows, pages = menu_faults(entries)
+        if view == "with":
+            summary = f"{rows} rows that can be picked, {pages} pages"
+        for line, msg in sorted(found):
+            problems.append(f"{SV}:{line}: {view} {MACRO}: {msg}")
+    return not problems, summary, problems
+
+
 CHECKS = {
     "tags": check_tags,
     "wiring": check_wiring,
@@ -1513,6 +1723,7 @@ CHECKS = {
     "bits": check_bits,
     "flt": check_flt,
     "loadpath": check_loadpath,
+    "menumap": check_menumap,
 }
 
 
