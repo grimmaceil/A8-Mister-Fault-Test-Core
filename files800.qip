@@ -7,6 +7,7 @@ set_global_assignment -name VHDL_FILE rtl/common/a8core/cpu.vhd
 set_global_assignment -name VHDL_FILE rtl/common/a8core/cpu_65xx.vhd
 set_global_assignment -name VHDL_FILE rtl/common/a8core/freezer_logic.vhd
 set_global_assignment -name VHDL_FILE rtl/common/a8core/address_decoder.vhdl
+set_global_assignment -name VHDL_FILE rtl/common/a8core/fault_inject.vhd
 set_global_assignment -name VHDL_FILE rtl/common/a8core/antic.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/antic_counter.vhdl
 set_global_assignment -name VHDL_FILE rtl/common/a8core/antic_dma_clock.vhdl

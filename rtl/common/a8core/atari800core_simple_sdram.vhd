@@ -166,6 +166,7 @@ ENTITY atari800core_simple_sdram is
 		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0) := "000";
 		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0) := (others => '0');
 		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0) := (others => '0');
+		FAULT_CONFIG : IN STD_LOGIC_VECTOR(15 downto 0) := (others => '0'); -- faults: to atari800core
 
 		HALT : in std_logic;
 		THROTTLE_COUNT_6502 : in std_logic_vector(5 downto 0); -- standard speed is cycle_length-1
@@ -552,6 +553,7 @@ PORT MAP
 	VBXE_PALETTE_RGB => VBXE_PALETTE_RGB,
 	VBXE_PALETTE_INDEX => VBXE_PALETTE_INDEX,
 	VBXE_PALETTE_COLOR => VBXE_PALETTE_COLOR,
+	FAULT_CONFIG => FAULT_CONFIG,
 	ROM_IN_RAM => ROM_IN_RAM,
 	THROTTLE_COUNT_6502 => THROTTLE_COUNT_6502,
 	HALT => HALT,

@@ -200,6 +200,7 @@ ENTITY atari800core IS
 		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
+		FAULT_CONFIG : IN STD_LOGIC_VECTOR(15 downto 0) := (others => '0'); -- faults: fault_inject's CONFIG; 0 = no fault
 
 		-- debugging
 		freezer_state_out: out std_logic_vector(2 downto 0);
@@ -378,6 +379,16 @@ signal SID_ROM_ADDRESS : std_logic_vector(16 downto 0);
 signal SID_ROM_REQUEST : std_logic;
 signal SID_ROM_READY : std_logic;
 
+-- faults: fault_inject sits between the decoder and the CPU, ANTIC, GTIA, POKEY and PIA
+signal MEMORY_DATA_F : std_logic_vector(7 downto 0);
+signal POKEY_DATA_IN_F : std_logic_vector(7 downto 0);
+signal POKEY_WRITE_ENABLE_F : std_logic;
+signal PIA_READ_ENABLE_F : std_logic;
+signal PIA_WRITE_ENABLE_F : std_logic;
+signal PIA_ADDR_F : std_logic_vector(1 downto 0);
+signal READ_SOURCE : std_logic_vector(2 downto 0);
+signal SDRAM_ADDR_INT : std_logic_vector(24 downto 0);
+
 BEGIN 
 
 PBI_WIDTH_8bit_ACCESS <= WIDTH_8bit_access;
@@ -411,7 +422,7 @@ PORT MAP(CLK => CLK,
 		 MEMORY_READY => MEMORY_READY_CPU,
 		 THROTTLE => CPU_SHARED_ENABLE,
 		 RDY => ANTIC_RDY,
-		 DI => MEMORY_DATA(7 DOWNTO 0),
+		 DI => MEMORY_DATA_F,
 		 R_W_n => R_W_N,
 		 CPU_FETCH => CPU_FETCH,
 		 A => CPU_ADDR,
@@ -430,7 +441,7 @@ PORT MAP(CLK => CLK,
 		 lightpen => ANTIC_LIGHTPEN,
 		 ADDR => PBI_ADDR_INT(3 DOWNTO 0),
 		 CPU_DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 MEMORY_DATA_IN => MEMORY_DATA(7 DOWNTO 0),
+		 MEMORY_DATA_IN => MEMORY_DATA_F,
 		 NMI_N_OUT => NMI_n,
 		 ANTIC_READY => ANTIC_RDY,
 		 COLOUR_CLOCK_OUT => ANTIC_COLOUR_CLOCK_OUT,
@@ -453,9 +464,9 @@ PORT MAP(CLK => CLK,
 	ENABLE_179 => ANTIC_ENABLE_179,
 	ENABLE_179_DOUBLE => ANTIC_ENABLE_179_DOUBLE,
 	ADDR => PBI_ADDR_INT(7 downto 0),
-	DATA_IN => WRITE_DATA(7 downto 0),
+	DATA_IN => POKEY_DATA_IN_F,
 	REQUEST => POKEY_REQUEST,
-	WR_EN => POKEY_WRITE_ENABLE,
+	WR_EN => POKEY_WRITE_ENABLE_F,
 	D6_WR_EN => D6_WRITE_ENABLE,
 	DATA_OUT => POKEY_DO,
 	DRIVE_DATA_OUT => DRIVE_POKEY_DO,
@@ -489,8 +500,8 @@ PORT MAP(CLK => CLK,
 
 pia1 : entity work.pia
 PORT MAP(CLK => CLK,
-		 EN => PIA_READ_ENABLE,
-		 WR_EN => PIA_WRITE_ENABLE,
+		 EN => PIA_READ_ENABLE_F,
+		 WR_EN => PIA_WRITE_ENABLE_F,
 		 RESET_N => RESET_N,
 		 ENABLE_ORIG => ENABLE_179_MEMWAIT,
 		 CA1 => CA1_IN,
@@ -501,7 +512,7 @@ PORT MAP(CLK => CLK,
 		 CB2_DIR_OUT => CB2_DIR_OUT,
 		 CB2_IN => CB2_IN,
 		 CB2_OUT => CB2_OUT,
-		 ADDR => PBI_ADDR_INT(1 DOWNTO 0),
+		 ADDR => PIA_ADDR_F,
 		 CPU_DATA_IN => WRITE_DATA(7 DOWNTO 0),
 		 IRQA_N => PIA_IRQA,
 		 IRQB_N => PIA_IRQB,
@@ -706,10 +717,11 @@ PORT MAP(CLK => CLK,
 		 SDRAM_WRITE_EN => SDRAM_WRITE_ENABLE,
 		 SDRAM_REQUEST => SDRAM_REQUEST,
 		 MEMORY_DATA => MEMORY_DATA,
+		 READ_SOURCE => READ_SOURCE,
 		 PBI_ADDR => PBI_ADDR_INT,
 		 RAM_ADDR => RAM_ADDR,
 		 ROM_ADDR => ROM_ADDR,
-		 SDRAM_ADDR => SDRAM_ADDR,
+		 SDRAM_ADDR => SDRAM_ADDR_INT,
 		 WRITE_DATA => WRITE_DATA,
 		 cart_select => CART_EMULATION_SELECT,
 		 cart2_select => CART2_EMULATION_SELECT,
@@ -720,6 +732,18 @@ PORT MAP(CLK => CLK,
 		 freezer_activate => freezer_activate,
 		 freezer_state_out => freezer_state_out,
 		 state_reg_out => state_reg_out);
+
+-- faults: reads faulted only on the way to the CPU, ANTIC and GTIA (PBI_SNOOP_DATA, the HPS's view, stays raw);
+-- writes only on the way into pokeym and pia1. With FAULT_CONFIG = 0 every output equals its input.
+fault1 : entity work.fault_inject
+PORT MAP(CLK => CLK, RESET_N => RESET_N, CONFIG => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
+  ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
+  DATA_IN => MEMORY_DATA(7 downto 0), DATA_OUT => MEMORY_DATA_F,
+  CPU_READY => MEMORY_READY_CPU, ANTIC_READY => MEMORY_READY_ANTIC, ENABLE_179 => ANTIC_ENABLE_179,
+  CPU_WRITE_N => R_W_N, WRITE_DATA => WRITE_DATA(7 downto 0),
+  POKEY_WR_IN => POKEY_WRITE_ENABLE, POKEY_WR_OUT => POKEY_WRITE_ENABLE_F, POKEY_DATA_OUT => POKEY_DATA_IN_F,
+  PIA_RD_IN => PIA_READ_ENABLE, PIA_WR_IN => PIA_WRITE_ENABLE,
+  PIA_RD_OUT => PIA_READ_ENABLE_F, PIA_WR_OUT => PIA_WRITE_ENABLE_F, PIA_ADDR_OUT => PIA_ADDR_F);
 
 	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_INT,CART_TRIG3_OUT)
 	begin
@@ -780,7 +804,7 @@ PORT MAP(CLK => CLK,
 		 ADDR => PBI_ADDR_INT(4 DOWNTO 0),
 		 AN => ANTIC_AN,
 		 CPU_DATA_IN => WRITE_DATA(7 DOWNTO 0),
-		 MEMORY_DATA_IN => MEMORY_DATA(7 DOWNTO 0),
+		 MEMORY_DATA_IN => MEMORY_DATA_F,
 		 VSYNC => VIDEO_VS,
 		 HSYNC => VIDEO_HS,
 		 CSYNC => VIDEO_CS,
@@ -869,6 +893,7 @@ port map(
 
 -- outputs
 PBI_ADDR <= PBI_ADDR_INT;
+SDRAM_ADDR <= SDRAM_ADDR_INT;
 ENABLE_179_EARLY <= ANTIC_ENABLE_179;
 PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;
