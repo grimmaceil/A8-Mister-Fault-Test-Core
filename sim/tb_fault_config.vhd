@@ -404,9 +404,10 @@ begin
 		wait until falling_edge(clk);
 		assert (status_set_a = '0' or status_set_a = '1') and (status_set_b = '0' or status_set_b = '1')
 		       and (status_set_c = '0' or status_set_c = '1') and (status_set_d = '0' or status_set_d = '1')
+		       and (status_set_e = '0' or status_set_e = '1')
 			report "STATUS_SET is not 0 or 1: dut_a " & std_logic'image(status_set_a) & ", dut_b "
 			       & std_logic'image(status_set_b) & ", dut_c " & std_logic'image(status_set_c)
-			       & ", dut_d " & std_logic'image(status_set_d)
+			       & ", dut_d " & std_logic'image(status_set_d) & ", dut_e " & std_logic'image(status_set_e)
 			severity error;
 	end process;
 
@@ -956,6 +957,18 @@ begin
 		reset_e;
 		chk_e(REF_VEC, 0);
 		fields_e(0, 0, 0, 0, 0);
+		-- (the review's) N13 doesn't wait for fault_ok either: a 130XE
+		-- setup's core load, with a remembered file and with none
+		xe_e <= '1';
+		reset_e;
+		chk_e(with_byte(REF_VEC, F_EMPTY, 3), 0);
+		file_e <= NO_FAULTS;
+		reset_e;
+		chk_e(with_byte(NO_FAULTS, F_EMPTY, 3), 0);
+		xe_e <= '0';
+		file_e <= REF_VEC;
+		reset_e;
+		chk_e(REF_VEC, 0);
 
 		---------------------------------------------------------------
 		-- the menu's picks join the file's faults (PB19). The menu: VCOUNT
@@ -980,6 +993,18 @@ begin
 		assert merge_faults(menu_e, REF_VEC) /= merge_faults(REF_VEC, menu_e)
 			report cname.all & ": merge_faults gives the same either way round"
 			severity error;
+		reset_e;
+		chk_e(merge_faults(REF_VEC, menu_e), 1);
+		-- (the review's) a union of flags: the menu's "POKEY out" beside
+		-- the file's "GTIA not there" and "PIA out" in F_FLAGS0
+		fields_e(CHIP_POKEY_OUT, 0, 0, 0, 0);
+		reset_e;
+		assert with_byte(REF_VEC, F_FLAGS0, 16#91#) /= REF_VEC
+		       and menu_to_wide(make_config(CHIP_POKEY_OUT, 0, 0, 0, 0)) = with_byte(NO_FAULTS, F_FLAGS0, 16#01#)
+			report cname.all & ": POKEY out is not F_FLAGS0 bit 0 alone"
+			severity error;
+		chk_e(with_byte(REF_VEC, F_FLAGS0, 16#91#), 1);
+		fields_e(18, 2, 3, 1, 3);
 		reset_e;
 		chk_e(merge_faults(REF_VEC, menu_e), 1);
 

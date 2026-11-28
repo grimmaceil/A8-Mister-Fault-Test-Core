@@ -119,7 +119,6 @@ architecture rtl of fault_config is
 	signal settle     : natural range 0 to SETTLE_CLKS - 1 := 0;  -- clocks in state 2 with the slots zero
 	signal config_reg : fault_vec := (others => '0');
 	signal menu_cfg   : std_logic_vector(15 downto 0);            -- the fields, in make_config's order
-	constant EMPTY_RANDOM : std_logic_vector(7 downto 0) := x"03"; -- F_EMPTY: random
 
 	alias chip : std_logic_vector(4 downto 0) is STATUS(127 downto 123);
 	alias ram  : std_logic_vector(1 downto 0) is STATUS(122 downto 121);
@@ -164,7 +163,7 @@ begin
 				end if;
 				v := merge_faults(FILE_FAULTS, menu_v);
 				if XE = '1' and fbyte(v, F_EMPTY) = x"00" then
-					v(8 * F_EMPTY + 7 downto 8 * F_EMPTY) := EMPTY_RANDOM;   -- N13
+					v(8 * F_EMPTY + 7 downto 8 * F_EMPTY) := std_logic_vector(to_unsigned(EMPTY_RANDOM, 8));   -- N13: the package's 3
 				end if;
 				config_reg <= v;
 			end if;
