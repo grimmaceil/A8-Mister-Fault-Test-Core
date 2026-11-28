@@ -1,9 +1,11 @@
 # Atari800_Faults: a fault-injection build of the MiSTer Atari800 core
 
-Design only, 2026-11-27. Branch `faults` of a clone of
+Design, 2026-11-27, brought up to date on 2026-11-28 with what was built
+(plan Tasks 0-7, `docs/superpowers/plans/2026-11-27-atari800-faults.md`;
+rulings FR1-FR16 in `.superpowers/sdd/2026-11-27-atari800-faults/progress.md`).
+Branch `faults` of a clone of
 <https://github.com/MiSTer-devel/Atari800_MiSTer> at 87b8f40 ("Altirra OS
-roms as default (#94)"). No VHDL or build file has changed yet; this file
-is the plan. The branch is local and is not pushed.
+roms as default (#94)"). The branch is local and is not pushed.
 
 File references (`file:line`) are to 87b8f40.
 
@@ -34,10 +36,10 @@ decides, not either model.
   three things that read the Atari's bus: the CPU (`cpu6502` `DI`), ANTIC
   and GTIA (`MEMORY_DATA_IN`, for display and player/missile DMA). The
   HPS's DMA keeps reading the untouched `MEMORY_DATA`.
-- The block is keyed by address and machine type, plus a two-bit tag
-  saying where the byte came from (RAM, OS ROM, cartridge, other). The
-  tag is set in `address_decoder.vhdl`, one line beside each existing data
-  select. It is the one thing the address can't tell on an XL/XE, where
+- The block is keyed by address and machine type, plus a three-bit tag
+  saying where the byte came from (RAM, OS ROM, cartridge, the decoder's
+  own empty read, other). The tag is set in `address_decoder.vhdl`, one
+  line under each existing data select. It is the one thing the address can't tell on an XL/XE, where
   the same address can be RAM, OS ROM, BASIC or a cartridge.
 - Three kinds of fault need more than the read path, and get small taps in
   `atari800core.vhd` beside the chips' instances: no POKEY (its write
@@ -48,7 +50,9 @@ decides, not either model.
   one RAM fault and one chip or ROM fault at a time, so the dead test's
   no-RAM ROM phase can meet a chip fault, as most of `tools/deadtest.py`'s
   `rid-*` checks do. The choice is latched at the Atari's reset
-  (`areset`), as the machine type already is.
+  (`areset`), as the machine type already is, by a second small entity,
+  `fault_config` (`rtl/fault_config.vhd`). It also clears a saved fault at
+  core load and makes the page's menu masks (section 6).
 - The core keeps the name `ATARI800` in CONF_STR (Main_MiSTer's disk,
   cartridge, tape and XEX support depends on it), gets its own settings
   file (`v,90` in CONF_STR: `ATARI800_v90.CFG`) and a marker in the OSD
@@ -174,19 +178,21 @@ P1 to P9).
 
 ```vhdl
 entity fault_inject is
+generic (CART_BYTE_OFFSET : natural := CART_BYTE;     -- 16#2BEFF#: bank 21 $BEFF (section 14, answer 4)
+         LATE_CYCLES      : natural := LATE_30S);     -- 53693175 ENABLE_179 pulses: 30 s (answer 6)
 port (
-  CLK, RESET_N   : in  std_logic;
+  CLK, RESET_N   : in  std_logic;                     -- RESET_N is areset_n: low while areset is high
   CONFIG         : in  std_logic_vector(15 downto 0); -- all 0: no fault (section 6)
   ATARI800MODE   : in  std_logic;                     -- 1: 400/800
   ADDR           : in  std_logic_vector(15 downto 0); -- PBI_ADDR_INT (the decoder's addr_next)
-  READ_SOURCE    : in  std_logic_vector(1 downto 0);  -- 00 other, 01 base RAM, 10 OS ROM, 11 cartridge
+  READ_SOURCE    : in  std_logic_vector(2 downto 0);  -- the tag of 5.2
   CART_OFFSET    : in  std_logic_vector(22 downto 0); -- SDRAM_ADDR on a cartridge read
   DATA_IN        : in  std_logic_vector(7 downto 0);  -- MEMORY_DATA(7 downto 0)
   DATA_OUT       : out std_logic_vector(7 downto 0);  -- to the CPU, ANTIC and GTIA
   CPU_READY      : in  std_logic;                     -- MEMORY_READY_CPU
   ANTIC_READY    : in  std_logic;                     -- MEMORY_READY_ANTIC
+  ENABLE_179     : in  std_logic;                     -- ANTIC_ENABLE_179, the machine cycle: the 30 s counter
   CPU_WRITE_N    : in  std_logic;                     -- R_W_N
-  CPU_DO         : in  std_logic_vector(7 downto 0);  -- the byte the CPU writes
   WRITE_DATA     : in  std_logic_vector(7 downto 0);  -- WRITE_DATA(7 downto 0), the chips' input
   POKEY_WR_IN    : in  std_logic;
   POKEY_WR_OUT   : out std_logic;
@@ -200,6 +206,14 @@ port (
 end fault_inject;
 ```
 
+As built, the list differs from the first design in four ways: the tag is
+three bits (5.2); `ENABLE_179` and the two generics serve the cartridge
+byte and the "from 30s" entries (section 14, answers 4 and 6); and
+`CPU_DO` is gone, since a write's byte comes from `WRITE_DATA`, which is
+what the decoder's own `last_bus_reg` takes. The same file holds the
+package `fault_inject_pkg`: the tag and fault codes, `make_config` and
+`lfsr_next`.
+
 In `atari800core.vhd`:
 
 - `cpu6502`: `DI => MEMORY_DATA_F`; `antic1` and `gtia1`:
@@ -209,8 +223,13 @@ In `atari800core.vhd`:
 - `pia1`: `EN => PIA_READ_ENABLE_F`, `WR_EN => PIA_WRITE_ENABLE_F`,
   `ADDR => PIA_ADDR_F`.
 - `SDRAM_ADDR` is an out port of `atari800core`; for `CART_OFFSET`, mmu1's
-  `SDRAM_ADDR` goes to an internal signal that drives the port (two
-  lines). Only the cartridge fault uses it.
+  `SDRAM_ADDR` goes to an internal signal, `SDRAM_ADDR_INT`, that drives
+  the port (two lines). The block takes mmu1's combinational value, never
+  a registered copy downstream. Only the cartridge fault uses it.
+- The instance is `fault1`, with `RESET_N => RESET_N` (the core's
+  `areset_n`) and `ENABLE_179 => ANTIC_ENABLE_179`. It has no generic map:
+  `sim/check_static.py wiring` forbids one, and checks every association
+  above.
 - A new port, `FAULT_CONFIG : in std_logic_vector(15 downto 0) := (others
   => '0')`, on `atari800core`, `atari800core_simple_sdram` and
   `atari800top`. The default keeps any other user of those entities
@@ -221,27 +240,41 @@ With `CONFIG` = 0 every output equals its input.
 
 Timing: `DATA_OUT` is `DATA_IN` through one AND/OR/XOR stage and a
 select. Every select is decoded from `ADDR`, `READ_SOURCE` and the
-registered config, in parallel with the decoder's own mux, so the
-SDRAM-to-CPU path gains a LUT level or two. The build compares the
-`clk_sys` slack with an upstream build (section 10).
+registered config, in parallel with the decoder's own mux. Quartus maps
+`DATA_IN` to `DATA_OUT` through two LUT levels, and that is accepted
+(ruling FR6): a `keep` attribute would force one level, but leaves logic
+behind when `CONFIG` is 0 and so breaks the rule above. The build compares
+the `clk_sys` slack with a macro-off build (section 10).
 
 ### 5.2 The read-source tag
 
 A new out port on `address_decoder`:
-`READ_SOURCE : out std_logic_vector(1 downto 0)`. In the data-mux process:
+`READ_SOURCE : out std_logic_vector(2 downto 0)`, valid in the cycle
+`MEMORY_READY_CPU` or `MEMORY_READY_ANTIC` is high. It has three bits, not
+the two first planned: answer 12 (section 14) needs the block to see the
+decoder's own empty reads, and a two-bit tag can't carry a fifth value.
 
-- `READ_SOURCE <= "00";` at the top, with the other defaults.
-- In the `has_ram` branch (`:1145`): `"01"` when `extended_bank(8 downto
-  2) = "0000000"`, the base 64K. The 130XE's and Axlon's extra banks stay
-  `"00"` (an open question, section 14).
-- In each override, next to its `MEMORY_DATA_INT` line: the I/O pages $D0
-  to $D7 `"00"` (7 lines); the self-test ROM `"10"`; the cartridge at
-  $8000 and at $A000 `"11"` (2); BASIC `"00"`; the PBI ROM at $D800
-  `"00"`; the OS ROM at $D800, $C000 and $E000-$FFFF `"10"` (3); the PBI
-  and freezer takeovers `"00"` (2).
+| Tag | Source | Set on |
+|---|---|---|
+| `000` | other | a chip's register (GTIA, POKEY, PIA, ANTIC), BASIC, the PBI ROM, the PBI and freezer takeovers, VBXE, memac, an `x"ff"` cartridge read, and RAM outside the base 64K |
+| `001` | base RAM | the `has_ram` branch, as `"00" & not(or_reduce(extended_bank(8 downto 2)))`: `001` in the base 64K, `000` in the 130XE's and Axlon's extra banks |
+| `010` | OS ROM | the OS ROM at $C000, $D800 and $E000-$FFFF, and the self-test ROM at $5000 |
+| `011` | cartridge | `emu_cart_int_d_out`, at $8000 and at $A000 |
+| `100` | the decoder's own empty read | every `last_bus_reg` read: no RAM at the address, $D1, $D5, $D6/$D7 with nothing there, and POKEY undriven |
 
-About 20 one-line additions, each beside an existing assignment, no logic
-moved. The 5200 core's instance leaves the new out port open.
+In the data-mux process, `READ_SOURCE <= "000";` sits with the other
+defaults. Then one tag line goes directly under each of the 39 byte
+assignments to `MEMORY_DATA_INT` in the Atari (`system=0`) section. No
+logic moved. `sim/check_static.py tags` fails on a byte assignment with no
+tag under it, so a branch that upstream adds later can't slip through
+(section 12). The tags are literals, with no package: `files5200.qip`
+compiles the decoder without `fault_inject.vhd`. The 5200 core's instance
+leaves the new port open.
+
+**The Axlon RAM sizes.** With RAM 800 "4MB(Axlon)" or RAM XL "4MB(Axlon)",
+$4000-$7FFF is the Axlon bank window and is always tagged `000`. A RAM
+fault on bank 2 has no effect there. Pick another bank, or another RAM
+size.
 
 Why a tag and not the address: on an XL/XE, $A000 is a cartridge, BASIC or
 RAM by RD5 and PORTB bit 1; $C000 and $D800 are OS ROM or RAM by PORTB bit
@@ -278,7 +311,8 @@ Chip slot:
 | GTIA collisions dead | `--gtiadead` | the 16 collision registers ($D000-$D00F and their mirrors every $20) read 0 in their low four bits. sim.py zeroes only P0PF-P3PF (section 14) | read path |
 | VCOUNT stuck at 0 / 200 | `--vcountstuck 0`, `--vcountstuck 200` | $D40B (and every $10 up the page) reads 0 or 200; ANTIC's own counter, its NMIs, WSYNC and the video timing go on | read path |
 | VCOUNT tops at 128 | `--vcounttop 128` | $D40B reads the smaller of VCOUNT and 128 | read path |
-| Cart byte varies | none | one byte of the cartridge image (a constant offset, `CART_OFFSET` and `READ_SOURCE` = cartridge) reads a new random byte each time (section 14) | read path |
+| Cart byte varies | none | one byte of the cartridge image (a constant offset, 16#2BEFF#: bank 21 $BEFF; `CART_OFFSET` and `READ_SOURCE` = cartridge) reads a new random byte each time (section 14, answer 4) | read path |
+| PIA A1 at 0 / 1 from 30s | `--piaa1 0 --piaaat 30`, `--piaa1 1 --piaaat 30` | as "PIA A1 pin at 0 / 1", but only once 53,693,175 machine cycles (`ENABLE_179` pulses: 30 s on NTSC, 30.3 s on PAL) have come since the last reset that raised `areset`. That is machine time, the same at any CPU speed. Before that the PIA works (section 14, answer 6) | `PIA_ADDR_OUT` |
 
 The POKEY and PIA taps go beyond sim.py, which has no IRQs and no PIA
 outputs, toward the hardware: a real dead timer raises no IRQ, and a
@@ -335,6 +369,8 @@ Fields, all 0 = no fault:
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
 | 109:107 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 
+`fault_inject` reads chip codes 1 to 23 as a fault and 24 to 31 as None.
+
 Two slots: one RAM fault and one chip fault at once. They share the data
 bit, so a stuck RAM bit and a flaky OS bit together are the same bit
 number. The chip list is 24 entries long to step through; it is grouped by
@@ -366,8 +402,10 @@ An option line has to fit too (ruling FR11). menu.cpp writes " " + label +
 1 + label + value, the space after the colon goes; above 27, it cuts the
 label (" Chip fault" with "OS $D800 chip out" showed " Chip faul:"). So the
 chip slot's label is "Chip", and the late entries read "PIA A1 at 0 from
-30s" and "PIA A1 at 1 from 30s". The widest is "POKEY RANDOM+T1 dead":
-1 + 4 + 20 = 25. `sim/check_static.py confstr` checks every page 6 line.
+30s" and "PIA A1 at 1 from 30s". Four values tie as the widest at 20
+characters ("POKEY RANDOM+T1 dead", "GTIA collisions dead" and the two
+"from 30s" entries): 1 + 4 + 20 = 25. `sim/check_static.py confstr` checks
+every page 6 line.
 
 Also inside the `ifdef`: `"v,90;",` after `"ATARI800;;",` (section 9), and
 the last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`.
@@ -379,42 +417,66 @@ Where that text shows, in Main_MiSTer's `menu.cpp` (master, 2026-11-27):
 - **In the help line and the About page.** The `V` text goes after the name
   only into `OsdCoreNameSet`, which feeds the help line that scrolls along
   the main page's bottom and the About page (centred, up to 30 characters).
-  Both read "ATARI800 faults 261128", whole.
+  Both read "ATARI800 faults 261128", whole. The help line starts to
+  scroll after about 10 s with no key pressed (`helptext_timeouts`,
+  10000 ms), on every page of the menu.
 - `OsdSetTitle`'s limit (a character starts only below column 120) would
   cut that string after "26112". It never gets the string.
 
-Lines that show only when they apply (`h` + mask digit: shown when that
-mask bit is 1), from the live `status`, so the page follows Mike's choice
-at once:
+Lines that show only when they apply carry `h` and a mask digit: the line
+shows while that bit of `status_menumask` is 1.
+
+The masks, the latch and the clear at core load are in
+`rtl/fault_config.vhd` (entity `fault_config`), which `Atari800.sv`
+instantiates inside the `ifdef`. They are VHDL so that GHDL can test them
+(`sim/tb_fault_config.vhd`). The Verilog mask and latch snippets this
+section first carried were never added to `Atari800.sv`.
 
 ```verilog
 `ifdef ATARI800_FAULTS
-wire [4:0] fsel_chip = status[127:123];
-wire [1:0] fsel_ram  = status[122:121];
-wire fmask_bank  = |fsel_ram;                                                  // D
-wire fmask_bit   = fsel_ram == 2'd1 || fsel_ram == 2'd2
-                || (fsel_chip >= 5'd4 && fsel_chip <= 5'd7);                   // E
-wire fmask_empty = fsel_ram == 2'd3 || (fsel_chip >= 5'd1 && fsel_chip <= 5'd3)
-                || fsel_chip == 5'd8 || fsel_chip == 5'd12;                    // F
+wire   [2:0] fmask;       // the menu masks F, E, D
+wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
+wire         fstatus_set;
+wire  [15:0] fault_cfg;   // the latched fault choice
 `else
-wire fmask_bank = 1'b0, fmask_bit = 1'b0, fmask_empty = 1'b0;
+wire   [2:0] fmask = 3'd0;         // and the other three tied to 0 the same way
 `endif
-// .status_menumask({fmask_empty, fmask_bit, fmask_bank, menu_ntsc, ...})
-```
-
-The latch, beside the machine type's (`Atari800.sv:839`):
-
-```verilog
-`ifdef ATARI800_FAULTS
-reg [15:0] fault_cfg = 16'd0;
-always @(posedge clk_sys) if(areset)
-	fault_cfg <= {status[127:123], status[122:121], status[120:118],
-	              status[109:107], status[117:116], 1'b0};
-`else
-wire [15:0] fault_cfg = 16'd0;
-`endif
+// hps_io:      .status_in(fstatus_in), .status_set(fstatus_set),
+//              .status_menumask({fmask, menu_ntsc, ...})   F, E, D = bits 15, 14, 13
+// after "wire areset;", inside the ifdef:
+fault_config fault_config(.CLK(clk_sys), .ARESET(areset), .STATUS(status), .CONFIG(fault_cfg),
+	.STATUS_IN(fstatus_in), .STATUS_SET(fstatus_set), .MENU_MASK(fmask));
 // atari800top: .FAULT_CONFIG(fault_cfg)
 ```
+
+What `fault_config` does:
+
+- **The masks,** from the live `status`, so the page follows a pick at
+  once:
+  - D, RAM bank: the RAM slot is not None.
+  - E, Data bit: a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7).
+  - F, Empty reads: either slot is not None, as `fault_inject` reads it:
+    the RAM slot not 0, or the chip slot 1 to 23 (ruling FR10). It shows
+    for any fault because of answer 12: with a fault on, the core's own
+    empty reads follow "Empty reads" too.
+- **The latch:** on each clock with `areset` high, `CONFIG` takes the five
+  fields in the order below, or 0 while `fault_ok` is 0.
+- **The clear at core load** (section 14, answer 9): Main_MiSTer's
+  `user_io_init` holds status bit 0 high while it sends the saved
+  settings, then drops it. At that first fall the block raises
+  `status_set` for one clock, and `hps_io` takes `status_in`: the status
+  with bits 127:116 and 109:107 zeroed. Main_MiSTer writes it back, so the
+  page reads None. A later pulse of bit 0 (the OSD's "Reset (Detach All)")
+  clears nothing.
+- **`fault_ok`** (ruling FR9) rises once the slot fields, bits 127:121,
+  have read zero for `SETTLE_CLKS` clocks in a row after that clear was
+  asked for, and then stays 1. The default is 2^20 clocks: 36.6 ms at
+  28.636 MHz. Any slot bit at 1 restarts the count. The wait is for an MGL
+  `<option>`: there Main_MiSTer sends the status with bit 0 already 0 and
+  the low word first, so bit 0 falls while the upper words still hold
+  zeros, and the saved slots arrive a few microseconds later. Without the
+  wait a saved fault could be latched. Only the slots count: with both
+  slots None the other fields do nothing.
 
 `CONFIG` inside the VHDL: 15:11 chip fault, 10:9 RAM fault, 8:6 RAM bank,
 5:3 data bit, 2:1 empty reads, 0 spare.
@@ -515,27 +577,31 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   - `Atari800_Faults.qpf`: `QUARTUS_VERSION = "17.0"`,
     `PROJECT_REVISION = "Atari800_Faults"` (the folder already holds two
     projects, `Atari800` and `Atari5200`).
-  - `Atari800_Faults.qsf`: `Atari800.qsf`'s assignments plus
-    `set_global_assignment -name VERILOG_MACRO "ATARI800_FAULTS=1"`. Try
-    first a three-line qsf that does `source Atari800.qsf` and adds the
-    macro, so upstream changes to `Atari800.qsf` carry over by themselves;
-    if Quartus objects, use a full copy.
+  - `Atari800_Faults.qsf`: three lines. A comment, `source Atari800.qsf`,
+    and `set_global_assignment -name VERILOG_MACRO "ATARI800_FAULTS=1"`.
+    Upstream changes to `Atari800.qsf` carry over by themselves. Quartus
+    rewrites the file in full when it builds (10.1), so builds run in a
+    copy and the repo keeps the three lines.
   - `Atari800_Faults.srf`: a copy of `Atari800.srf` (its message
-    suppressions), optional.
-  - `files800.qip`: one line for `fault_inject.vhd` (both revisions need
-    the entity to elaborate).
+    suppressions).
+  - `files800.qip`: two lines. `rtl/common/a8core/fault_inject.vhd`, after
+    the `address_decoder.vhdl` line: both revisions need the entity to
+    elaborate. And `rtl/fault_config.vhd`, before the `rtl/atari800top.vhd`
+    line: only the faults revision instantiates it.
 - **Output:** `output_files\Atari800_Faults.rbf`. On the MiSTer:
   `/media/fat/_Computer/Atari800_Faults_YYYYMMDD.rbf` (the menu hides the
   date), beside the normal `Atari800_*.rbf`.
 
 ## 10. The build
 
-Native Windows; WSL isn't needed.
+Native Windows; WSL isn't needed. Items 1 to 6 are the first way, on
+Quartus 17.0.2, and they made the upstream baseline. They stay as history.
+The core Mike tests was built on Quartus 25.1: see 10.1.
 
 1. Quartus Prime Lite 17.0.2 (17.0 Lite, the 17.0.2 update, Cyclone V
    support), the version the qsf names (`LAST_QUARTUS_VERSION`). The qsf
    says "Standard Edition"; Lite builds MiSTer cores (the 5CSEBA6U23I7 is a
-   Lite device) and rewrites that line if it saves the qsf. Don't commit
+   Lite device) and rewrites that line on every build. Don't commit
    that change (`git checkout -- Atari800.qsf`).
 2. On branch `faults`, in `C:\Users\you\mister-atari800-faults`:
 
@@ -567,17 +633,124 @@ Native Windows; WSL isn't needed.
    clean build is wanted. `.gitignore` already keeps the build products out
    of git.
 
-Builds:
+Builds. Elapsed is min:s, the flow's Total. Slacks are the slow corner
+only (the qsf has multicorner analysis off).
 
 | build | date | Quartus | elapsed | ALMs | registers | block memory bits | DSPs | clk_sys setup slack | clk_sys hold slack |
 |---|---|---|---|---|---|---|---|---|---|
 | upstream Atari800 (RTL 87b8f40) | 2026-11-28 | 17.0.2 Build 602 Lite | 25:45 | 22,520 / 41,910 (54 %) | 27,615 | 4,810,754 / 5,662,720 (85 %) | 77 / 112 | 4.784 ns | 0.241 ns |
+| Atari800, macro off (36c3948) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,354 | 27,516 | 4,810,754 | 72 | 4.791 ns | not recorded |
+| Atari800_Faults (36c3948), seed 1: the test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
+| Atari800_Faults (36c3948), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
 148.5 MHz): -0.116 ns. Its reports (`Atari800.flow.rpt`, `.fit.summary`,
 `.sta.summary`) are kept in `baseline\`, which `*.rpt` and `*.summary`
 keep out of git.
+
+### 10.1 Building with Quartus 25.1
+
+Rulings FR14 to FR16. Mike asked for the core to test while Quartus 17.0.2
+was out of use (COMODO had quarantined its `quartus_map.exe`), so the
+builds moved to the Quartus already installed: Quartus Prime Lite
+25.1std.0 Build 1129, at `C:\altera_lite\25.1std`, with Cyclone V.
+
+**How to build.** In the steps, `$Q25` is
+`C:\altera_lite\25.1std\quartus\bin64`.
+
+1. **Build in a clean copy, never in the repo.** Quartus 25.1 upgrades the
+   project files when it opens them. Make the copies with `git archive`,
+   from the repo:
+
+   ```
+   New-Item -ItemType Directory -Force C:\Users\you\q25build\faults, C:\Users\you\q25build\base
+   git archive --format=tar HEAD | tar -x -C C:\Users\you\q25build\faults
+   git archive --format=tar HEAD | tar -x -C C:\Users\you\q25build\base
+   ```
+
+   `\faults` builds the `Atari800_Faults` revision and `\base` the
+   `Atari800` revision (the macro off), from the same commit. Delete an
+   old copy first, so no stale `db` is left.
+2. **Make `sys/pll_q25.qip` in each copy.** `sys/sys.qip` loads
+   `pll_q<major>.qip`, by Quartus's major version, and the framework ships
+   only `pll_q13.qip` and `pll_q17.qip`. Without the file, Analysis &
+   Synthesis stops with five errors: `pll`, `pll_cfg`, `pll_hdmi`,
+   `pll_cfg_hdmi` and `pll_audio` undefined.
+
+   ```
+   Copy-Item sys\pll_q17.qip sys\pll_q25.qip
+   ```
+
+   This is done in the copies only. Section 12 forbids `sys/` changes in
+   the repo.
+3. **Build both at once,** each in its own copy:
+
+   ```
+   & $Q25\quartus_sh.exe --flow compile Atari800_Faults *> C:\Users\you\q25build\build-faults.log
+   & $Q25\quartus_sh.exe --flow compile Atari800 *> C:\Users\you\q25build\build-base.log
+   ```
+
+   Each log ends with `Quartus Prime Full Compilation was successful. 0
+   errors`. Two in parallel took 48 min 54 s each; one alone took 32 min
+   7 s.
+4. **Adding a line to a `.qsf` in a copy** (a `SEED`, for example):
+   Quartus rewrites the `.qsf` with no final newline. Start the added text
+   with a newline, so it is on a line of its own. Otherwise it joins the
+   last assignment's line.
+5. **The `.rbf`** is `output_files\Atari800_Faults.rbf` in the copy. Copy
+   it with the date added, `Atari800_Faults_YYYYMMDD.rbf`.
+
+**What to compare.** The 17.0.2 baseline isn't directly comparable with a
+25.1 build, so the macro-off build on the same Quartus is the reference:
+
+- Block memory bits, RAM blocks and DSPs equal the macro-off build's
+  (ruling FR4: block RAM is full, so the fault logic may infer none).
+- No negative slack on any clock.
+- ALMs a few hundred above the macro-off build.
+- `map.rpt` has the instances `|fault_config:` and `|fault_inject:` in the
+  faults build. The macro-off build has no `fault_config`, and its
+  `fault_inject` is folded away (`CONFIG` is 0).
+
+**The results of 2026-11-28,** both at commit 36c3948:
+
+| | Atari800_Faults | Atari800, macro off |
+|---|---|---|
+| ALMs | 22,790 (+436) | 22,354 |
+| Registers | 27,794 | 27,516 |
+| Block memory bits | 4,810,754 | 4,810,754 |
+| RAM blocks | 553 / 553 | 553 / 553 |
+| DSPs | 72 | 72 |
+| Negative slack | none | none |
+| `clk_sys` setup slack | 2.561 ns | 4.791 ns |
+
+- Both builds: 0 errors, 34 warnings. Quartus 25.1 also closes the HDMI
+  path that 17.0.2 left at -0.116 ns.
+- **The `clk_sys` slack is 2.23 ns less with the faults on,** and the
+  plan's rule was "the reference minus 0.2 ns at most". The 10 worst
+  `clk_sys` setup paths were listed (`report_timing -setup -npaths 10`).
+  All ten are register-to-register hand-offs in upstream's
+  `sdram_statemachine` (`data_out_reg` to `DATA_OUT_sreg`,
+  `sdram_state_reg` to `reset_client_n_reg`), launched by the SDRAM clock
+  (`counter[1]`) into `clk_sys` (`counter[0]`), 8.732 ns apart. None goes
+  through `fault1`.
+- **Seed 2** (`SEED 2` in the copy's `.qsf` only): setup slack 3.403 ns,
+  hold 0.241 ns, no negative slack, 23,032 ALMs (+678).
+- **Ruling FR16:** the seed alone moves that slack by about 0.9 ns and the
+  ALMs by about 240, so a 0.2 ns rule can't tell the fault logic from the
+  fitter's noise. Both seeds meet every constraint. Seed 1 is the test
+  build. Seed 2's `.rbf` is kept as the alternate with more margin
+  (`C:\Users\you\q25build\faults\output_files\Atari800_Faults_20261128_seed2.rbf`).
+  The cost if this is wrong: a marginal SDRAM hand-off on a hot MiSTer,
+  which the macro-off core shares in kind.
+- **The test build:** `Atari800_Faults_20261128.rbf`, sha256
+  `55981492b6561b1d2b1a10523aab1d54ec8b55c6eb7a46b34d938318c8338904`. It is
+  staged for Mike at `\\nas\share\games\ATARI800\_faultcore\`, with
+  `boot0.rom` and `boot2.rom`: the genuine XL/XE rev 2 and 400/800 rev B
+  OS ROMs (11.1).
+- `LAST_QUARTUS_VERSION` in the repo's qsf still names 17.0.2. A release
+  build may be made again on 17.0.2 once it is reinstalled; its baseline
+  numbers above stay for that.
 
 ## 11. Testing
 
@@ -708,17 +881,20 @@ The planned diff:
 | File | Change | Size |
 |---|---|---|
 | `docs/faults-design.md` | new | this file |
-| `rtl/common/a8core/fault_inject.vhd` | new | about 250 lines |
-| `Atari800_Faults.qpf`, `.qsf` (`.srf`) | new | a few lines |
-| `files800.qip` | one line added | 1 |
-| `Atari800.sv` | the Faults page, `v`, `V`, menu masks and latch in `ifdef` blocks; the `FAULT_CONFIG` connection | about 40 |
+| `rtl/common/a8core/fault_inject.vhd` | new: the package and the block | 1 file |
+| `rtl/fault_config.vhd` | new: the latch, the clear at core load, the menu masks | 1 file |
+| `sim/` | new: `run.py`, `check_static.py`, three testbenches (GHDL). No part of the build | 5 files |
+| `Atari800_Faults.qpf`, `.qsf`, `.srf` | new | a few lines |
+| `files800.qip` | two lines added | 2 |
+| `Atari800.sv` | the Faults page, `v`, `V`, the wires and the `fault_config` instance in `ifdef` blocks; the `hps_io` and `FAULT_CONFIG` connections | about 40 |
 | `rtl/atari800top.vhd` | port, port map | 2 |
 | `rtl/common/a8core/atari800core_simple_sdram.vhd` | port, port map | 2 |
 | `rtl/common/a8core/atari800core.vhd` | port, signals, the block's instance, seven port maps re-pointed | about 35 |
-| `rtl/common/a8core/address_decoder.vhdl` | `READ_SOURCE` port and its tags | about 22 |
+| `rtl/common/a8core/address_decoder.vhdl` | `READ_SOURCE` port, its default and its 39 tags | 41 |
 
 No chip file (`pokey.vhdl`, `pia.vhdl`, `gtia.vhdl`, `antic.vhdl`,
-`pokeymax/`) and no `sys/` file changes.
+`pokeymax/`) and no `sys/` file changes. The one `sys/` file a Quartus
+25.1 build needs, `pll_q25.qip`, is made in the build copy (10.1).
 
 When upstream releases a new core (Mike updates his normal core), rebase:
 
@@ -741,10 +917,13 @@ After each rebase:
    bit, move the fault fields: only the faults core's own settings file is
    affected.
 2. The decoder: a new override branch in the data mux needs its tag.
-3. `Atari800_Faults.qsf` still matches `Atari800.qsf` (if it is a copy
-   rather than a `source`).
-4. Build, the faults-off check (11.2), and a few faults: bank 2 D4, OS
-   $E000 chip out, POKEY out, VCOUNT stuck at 0.
+   `python sim/check_static.py` finds a missing one, and checks the bits
+   of item 1 too (`bits`), the wiring and the Faults page.
+3. `python sim/run.py`: the three testbenches. It patches sim-only copies
+   of four upstream lines that GHDL rejects (ruling FR1), and stops with
+   "PATCH FAILED" if upstream changed one of them: update its `PATCHES`.
+4. Build (10.1), the faults-off check (11.2), and a few faults: bank 2 D4,
+   OS $E000 chip out, POKEY out, VCOUNT stuck at 0.
 
 ## 13. Approaches considered
 
@@ -758,7 +937,7 @@ After each rebase:
   to one. Against: the decoder's own `last_bus_reg` still sees unfaulted
   bytes, so the block keeps its own for empty reads (5.4), and upstream's
   own empty reads just after a faulted read can differ from a real bus by
-  the faulted bits. The 20 tag lines are the one place a rebase may
+  the faulted bits. The 39 tag lines are the one place a rebase may
   conflict.
 - **B. Taps at the decoder's mux inputs** (the `SDRAM_DATA` in the RAM and
   OS ROM branches replaced by faulted copies). Exact source with no tag,
@@ -783,7 +962,7 @@ After each rebase:
 
 - **E. OSD status bits (chosen).** No Main_MiSTer change, the standard
   MiSTer way, visible on screen, saved per core. Limited to 15 bits: hence
-  two slots, a shared data bit and a 22-entry chip list.
+  two slots, a shared data bit and a 24-entry chip list.
 - **F. A fault file through an OSD file entry** (`"P6FC10,FLT,Fault
   file;"`). Main_MiSTer already loads such a file, and remembers it for
   the next core load, so no Main_MiSTer change; the core would catch index
@@ -811,9 +990,20 @@ proposed answers stand, except 4, which Mike put back in.
 4. **The cartridge byte: kept** (Mike: "add 4 back").
    - The byte sits in padding that test 1's cartridge self-check reads (its
      CRC32 covers each code bank's $A000-$BEFF) and nothing executes.
-   - The plan finds such a byte in the build's listings, for example the
-     last unused byte before a code bank's tail, and fixes `CART_OFFSET`
-     to it. Each read returns a new random byte.
+   - The byte is bank 21's $BEFF: `CART_OFFSET` = 16#2BEFF#
+     (`CART_BYTE` in `fault_inject_pkg`), confirmed against diag 0.16's
+     8 Mbit `.car`. Bank 21 is a dead-test program bank (`rread-XC0_0`,
+     code $A000-$A461); the rest up to $BEFF is padding. Each read returns
+     a new random byte.
+   - Not banks 0 to 2: each code bank checks its own 16-bit bank sum when
+     it is entered (`romsum`, every byte of the bank). A varying byte
+     there would stop the suite with a load error before test 1.
+   - Test 1's `selfchk` CRC-checks banks 0 to 2 and the dead test's
+     program banks 5 to 87, so bank 21 is read. Nothing sums or executes
+     its padding.
+   - If the cartridge's layout changes, the rule is: a bank in the
+     `selfchk` range above 2 whose $BEFF is padding. Then `CART_BYTE`
+     changes and the core is rebuilt.
    - Expected result: test 1's item 6, "this program's own copy fails its
      CRC32", every run or nearly.
 5. **"Like hardware" on an XL/XE**: $FF, from Altirra's help. It stays a
@@ -821,7 +1011,10 @@ proposed answers stand, except 4, which Mike put back in.
 6. **A fault that starts later**: all 15 free status bits are in use, so
    the "from 30 s" variants go into the chip list's spare entries as
    "PIA A1 pin at 0 from 30 s" and "PIA A1 pin at 1 from 30 s" (sim.py's
-   `--piaaat 30`). A counter in the block starts at the cold reset. On the
+   `--piaaat 30`). A counter in the block counts machine cycles
+   (`ENABLE_179`) and starts again at every reset that raises `areset`:
+   F10, the OSD's Cold Reset, a cartridge mount, and on an XL/XE F9 too
+   (ruling FR8). So on an XL/XE, F9 starts the 30 s again. On the
    OSD they read "PIA A1 at 0 from 30s" and "PIA A1 at 1 from 30s", to fit
    (ruling FR11, section 6).
 7. **GTIA**: all 16 collision registers read 0 in their low four bits, as

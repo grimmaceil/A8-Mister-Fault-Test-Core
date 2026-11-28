@@ -40,7 +40,7 @@
 -- The wait (ruling FR9): with an MGL <option>, Main_MiSTer sends the
 -- status between loading the settings and sending them, bit 0 = 0 and
 -- word 1 (bits 15:0) first. Bit 0 then falls while words 2-8 still hold
--- the earlier zeros, and the saved slots arrive a few clocks later;
+-- the earlier zeros, and the saved slots arrive a few microseconds later;
 -- atari800_init's REG_RESET pulse can follow at once. The default, 2^20
 -- clocks (about 37 ms at 28.6 MHz), spans that send. Only the slots count:
 -- with both slots None the other fields do nothing (fault_inject is a
