@@ -329,7 +329,7 @@ Fields, all 0 = no fault:
 
 | Status bits | Field | Values |
 |---|---|---|
-| 127:123 | Chip fault | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-31 spare |
+| 127:123 | Chip fault | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 pin at 0 / 1 from 30 s (section 14, answer 6); 24-31 spare |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
@@ -337,7 +337,7 @@ Fields, all 0 = no fault:
 
 Two slots: one RAM fault and one chip fault at once. They share the data
 bit, so a stuck RAM bit and a flaky OS bit together are the same bit
-number. The chip list is 22 entries long to step through; it is grouped by
+number. The chip list is 24 entries long to step through; it is grouped by
 chip.
 
 The Faults page, inside `` `ifdef ATARI800_FAULTS `` in CONF_STR (no
@@ -346,14 +346,20 @@ commas or semicolons inside a label):
 ```
 	"P6,Faults;",
 	"P6-;",
-	"P6-,  Test core: faults apply at the next reset (F10. F9 too on an XL/XE);",
+	"P6-,  Test core: picks apply;",
+	"P6-,  at F10 (XL/XE: F9 too);",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
-	"P6O[127:123],Chip fault,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies;",
+	"P6O[127:123],Chip fault,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 pin at 0 from 30 s,PIA A1 pin at 1 from 30 s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
+
+The note is two short lines because a `-` text line doesn't scroll: menu.cpp
+writes it after one space, and the OSD shows 28 columns, so each line here
+is 25. "Picks apply at F10" is short for the rule below: the next reset that
+raises `areset`, and F9 too on an XL/XE (ruling FR8).
 
 Also inside the `ifdef`: `"v,90;",` after `"ATARI800;;",` (section 9), and
 the last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`,
@@ -400,8 +406,10 @@ So a change on the page takes effect at the next reset that raises
 XL/XE F9 too (section 4.3, ruling FR8). On a 400/800, F9 is an RNMI and
 changes nothing. A fault stays through every reset until it is changed.
 
-CONF_STR grows by about 600 bytes. `hps_io` keeps CONF_STR in logic by
-default (`CONF_STR_BRAM=0`); if the fit gets tight, `CONF_STR_BRAM=1`.
+CONF_STR grows by 801 bytes, from 3654 to 4455 (Main_MiSTer reads up to
+10 KiB, and 2 KiB per entry; the chip line is 444). `hps_io` keeps CONF_STR
+in logic (`CONF_STR_BRAM=0`, a byte mux). `CONF_STR_BRAM=1` is no way out
+if the fit gets tight: the block RAM is full (553 of 553 blocks).
 
 ## 7. Randomness
 
