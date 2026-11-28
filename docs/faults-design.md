@@ -3,11 +3,21 @@
 Design, 2026-11-27, brought up to date on 2026-11-28 with what was built
 (plan Tasks 0-7, `docs/superpowers/plans/2026-11-27-atari800-faults.md`;
 rulings FR1-FR16 in `.superpowers/sdd/2026-11-27-atari800-faults/progress.md`).
+Brought up to date again on 2026-11-30 with Part B, the faults file and
+the new faults N1 to N14 (plan Tasks 1-7,
+`docs/superpowers/plans/2026-11-29-faults-partB.md`; rulings PB1-PB29 in
+`.superpowers/sdd/2026-11-29-faults-partB/progress.md`): section 16 is
+new, and a paragraph marked "Part B" in an earlier section says what
+Part B changed there. Part B has passed GHDL, the static checks and one
+analysis and elaboration per revision. Its full Quartus builds and its
+hardware checks are still to come (16.12).
 Branch `faults` of a clone of
 <https://github.com/MiSTer-devel/Atari800_MiSTer> at 87b8f40 ("Altirra OS
 roms as default (#94)"). The branch is local and is not pushed.
 
-File references (`file:line`) are to 87b8f40.
+File references (`file:line`) are to 87b8f40. Those in section 16, and in
+a paragraph marked "Part B", are to this branch at 4435742: the fork's own
+files, and the fork's lines in upstream's.
 
 ## 1. Why
 
@@ -60,6 +70,19 @@ decides, not either model.
   `Atari800_Faults`, defines a Verilog macro that switches the Faults page
   and the latch on. Without the macro the same sources build the upstream
   core: the fault config is a constant 0 and synthesis removes the block.
+- **Part B (section 16).**
+  - The choice is no longer 16 bits. It is a 224-bit fault vector, one
+    byte field per fault, and the menu's two slots are turned into it
+    (`menu_to_wide`).
+  - A faults file (`.flt`, 48 bytes) loaded from the Faults page sets any
+    number of faults at once. A third entity, `fault_file`
+    (`rtl/fault_file.vhd`), takes it into registers and refuses a wrong
+    file whole. Main_MiSTer remembers the file and sends it again at
+    every core load, so a popup says when a file is in force.
+  - `fault_inject` has seven more taps: the write enables of ANTIC and
+    GTIA, RDY into the CPU, the PIA's port B into the MMU, GTIA's colour,
+    the console speaker and POKEY's serial out. The audio mute is in
+    `Atari800.sv`.
 
 ## 3. Licence
 
@@ -172,17 +195,23 @@ That is 15 usable bits. `status_menumask` is 16 bits and uses 0 to C; D,
 E and F are free. Pages P1 to P5 are taken; P6 is free (Main_MiSTer allows
 P1 to P9).
 
+**Part B.** The Faults page took the 15 bits and the three mask bits, so
+none is left: the faults file has no option line and no masked line. Its
+file entry takes no status bit. It takes ioctl index 1, the one free
+single-digit index (0 and 2 to 9 are taken; Main_MiSTer reads one index
+character after `FC`). Ruling PB13 has Main_MiSTer's lines for it. Status
+bit 1 is still free and still left to upstream.
+
 ## 5. Where each fault goes
 
 ### 5.1 The block
 
 ```vhdl
 entity fault_inject is
-generic (CART_BYTE_OFFSET : natural := CART_BYTE;     -- 16#2BEFF#: bank 21 $BEFF (section 14, answer 4)
-         LATE_CYCLES      : natural := LATE_30S);     -- 53693175 ENABLE_179 pulses: 30 s (answer 6)
+generic (CYCLES_PER_SECOND : natural := 1789772);     -- ENABLE_179 pulses in a second (1.7897725 MHz)
 port (
   CLK, RESET_N   : in  std_logic;                     -- RESET_N is areset_n: low while areset is high
-  CONFIG         : in  std_logic_vector(15 downto 0); -- all 0: no fault (section 6)
+  FAULTS         : in  fault_vec;                     -- the 224-bit fault vector; all 0: no fault (16.1)
   ATARI800MODE   : in  std_logic;                     -- 1: 400/800
   ADDR           : in  std_logic_vector(15 downto 0); -- PBI_ADDR_INT (the decoder's addr_next)
   READ_SOURCE    : in  std_logic_vector(2 downto 0);  -- the tag of 5.2
@@ -191,7 +220,7 @@ port (
   DATA_OUT       : out std_logic_vector(7 downto 0);  -- to the CPU, ANTIC and GTIA
   CPU_READY      : in  std_logic;                     -- MEMORY_READY_CPU
   ANTIC_READY    : in  std_logic;                     -- MEMORY_READY_ANTIC
-  ENABLE_179     : in  std_logic;                     -- ANTIC_ENABLE_179, the machine cycle: the 30 s counter
+  ENABLE_179     : in  std_logic;                     -- ANTIC_ENABLE_179, the machine cycle: the seconds counter
   CPU_WRITE_N    : in  std_logic;                     -- R_W_N
   WRITE_DATA     : in  std_logic_vector(7 downto 0);  -- WRITE_DATA(7 downto 0), the chips' input
   POKEY_WR_IN    : in  std_logic;
@@ -201,18 +230,45 @@ port (
   PIA_WR_IN      : in  std_logic;
   PIA_RD_OUT     : out std_logic;
   PIA_WR_OUT     : out std_logic;
-  PIA_ADDR_OUT   : out std_logic_vector(1 downto 0)
+  PIA_ADDR_OUT   : out std_logic_vector(1 downto 0);
+  ANTIC_WR_IN    : in  std_logic;                     -- antic1's write enable
+  ANTIC_WR_OUT   : out std_logic;
+  GTIA_WR_IN     : in  std_logic;                     -- gtia1's write enable
+  GTIA_WR_OUT    : out std_logic;
+  RDY_IN         : in  std_logic;                     -- ANTIC's RDY to the CPU: '1' lets it run
+  RDY_OUT        : out std_logic;
+  PORTB_IN       : in  std_logic_vector(7 downto 0);  -- the PIA's port B
+  PORTB_OUT      : out std_logic_vector(7 downto 0);  -- to the MMU
+  COLOUR_IN      : in  std_logic_vector(7 downto 0);  -- GTIA's colour
+  COLOUR_OUT     : out std_logic_vector(7 downto 0);
+  SPEAKER_IN     : in  std_logic;                     -- GTIA_SOUND, the console speaker: '0' at rest
+  SPEAKER_OUT    : out std_logic;
+  SEROUT_IN      : in  std_logic;                     -- POKEY's serial out: '1' idle
+  SEROUT_OUT     : out std_logic
 );
 end fault_inject;
 ```
 
-As built, the list differs from the first design in four ways: the tag is
-three bits (5.2); `ENABLE_179` and the two generics serve the cartridge
-byte and the "from 30s" entries (section 14, answers 4 and 6); and
-`CPU_DO` is gone, since a write's byte comes from `WRITE_DATA`, which is
-what the decoder's own `last_bus_reg` takes. The same file holds the
-package `fault_inject_pkg`: the tag and fault codes, `make_config` and
-`lfsr_next`.
+This is the entity as Part B left it (`fault_inject.vhd:444-483`): 36
+ports and one generic. Its history:
+
+- **The first build** differed from the first design in four ways. The
+  tag is three bits (5.2). `ENABLE_179` and two generics,
+  `CART_BYTE_OFFSET` and `LATE_CYCLES`, served the cartridge byte and the
+  "from 30s" entries (section 14, answers 4 and 6). `CPU_DO` went, since a
+  write's byte comes from `WRITE_DATA`, which is what the decoder's own
+  `last_bus_reg` takes.
+- **Part B** replaced the 16-bit `CONFIG` port with `FAULTS` (ruling PB1)
+  and added the fourteen ports from `ANTIC_WR_IN` down (Part B plan,
+  Task 5). Both old generics are gone, and `LATE_30S` left the package.
+  The cartridge byte's offset is a field of the vector, `F_CART_BYTE`.
+  One seconds counter, divided from `ENABLE_179` by `CYCLES_PER_SECOND`,
+  times every late fault (16.8).
+
+The same file holds the package `fault_inject_pkg`: the tag and menu
+codes, `make_config` and `lfsr_next`, and, from Part B, the vector's
+fields, the `.flt` format's constants, `byte_mask`, `any_fault`,
+`menu_to_wide` and `merge_faults` (`fault_inject.vhd:16-187`).
 
 In `atari800core.vhd`:
 
@@ -226,25 +282,43 @@ In `atari800core.vhd`:
   `SDRAM_ADDR` goes to an internal signal, `SDRAM_ADDR_INT`, that drives
   the port (two lines). The block takes mmu1's combinational value, never
   a registered copy downstream. Only the cartridge fault uses it.
-- The instance is `fault1`, with `RESET_N => RESET_N` (the core's
-  `areset_n`) and `ENABLE_179 => ANTIC_ENABLE_179`. It has no generic map:
+- **Part B's taps** (Part B plan, Task 6; the lines are in 16.7):
+  `cpu6502` `RDY => ANTIC_RDY_F`; `antic1` `WR_EN =>
+  ANTIC_WRITE_ENABLE_F`; `gtia1` `WR_EN => GTIA_WRITE_ENABLE_F` and
+  `COLOUR_out => COLOUR_RAW`; `pokeym` `SIO_OUT1 => SIO_TXD_RAW`;
+  `GTIA_SOUND_RAW <= not(CONSOL_OUT(3));`; and `PORTB_OPTIONS <=
+  PORTB_OUT_F;` in the process that feeds the MMU. Seven lines stay raw
+  (16.10).
+- The instance is `fault1` (`atari800core.vhd:748-761`), with `RESET_N =>
+  RESET_N` (the core's `areset_n`), `FAULTS => FAULT_CONFIG` and
+  `ENABLE_179 => ANTIC_ENABLE_179`. It has no generic map:
   `sim/check_static.py wiring` forbids one, and checks every association
-  above.
-- A new port, `FAULT_CONFIG : in std_logic_vector(15 downto 0) := (others
-  => '0')`, on `atari800core`, `atari800core_simple_sdram` and
-  `atari800top`. The default keeps any other user of those entities
-  compiling unchanged. (The 5200 core uses `address_decoder` but not
-  `atari800core`.)
+  above, all 36.
+- A port, `FAULT_CONFIG : IN STD_LOGIC_VECTOR(223 downto 0) := (others =>
+  '0')`, on `atari800core` (`:203`), `atari800core_simple_sdram` (`:169`)
+  and `atari800top` (`:110`). It was 16 bits wide before Part B. It is a
+  plain vector, not the package's subtype, on every port `Atari800.sv`
+  touches (ruling PB11). The default keeps any other user of those
+  entities compiling unchanged. (The 5200 core uses `address_decoder` but
+  not `atari800core`.)
 
-With `CONFIG` = 0 every output equals its input.
+With `FAULTS` = 0 every output equals its input.
 
-Timing: `DATA_OUT` is `DATA_IN` through one AND/OR/XOR stage and a
-select. Every select is decoded from `ADDR`, `READ_SOURCE` and the
-registered config, in parallel with the decoder's own mux. Quartus maps
-`DATA_IN` to `DATA_OUT` through two LUT levels, and that is accepted
-(ruling FR6): a `keep` attribute would force one level, but leaves logic
-behind when `CONFIG` is 0 and so breaks the rule above. The build compares
-the `clk_sys` slack with a macro-off build (section 10).
+Timing: `DATA_OUT(i)` is `(DATA_IN(i) and keep(i) and not (top(i) and
+DATA_IN(7))) xor flip(i)` (`fault_inject.vhd:896-898`). `keep`, `flip`
+and `top` are decoded from `ADDR`, `READ_SOURCE`, `CART_OFFSET` and the
+registered fields, in parallel with the decoder's own mux, so `DATA_IN`
+meets one LUT as written. Quartus mapped the first build's `DATA_IN` to
+`DATA_OUT` through two LUT levels, and that is accepted (ruling FR6): a
+`keep` attribute would force one level, but leaves logic behind when
+`FAULTS` is 0 and so breaks the rule above. The build compares the
+`clk_sys` slack with a macro-off build (section 10).
+
+**Part B.** The new read faults make the path from `ADDR`, `READ_SOURCE`
+and `CART_OFFSET` into `keep` and `flip` about two LUT levels longer
+(Part B Task 4's carry in the ledger). No full build has measured it yet:
+that is Task 8b's, with `report_timing -setup -through` on `fault1`'s
+cells (16.12).
 
 ### 5.2 The read-source tag
 
@@ -311,17 +385,24 @@ Chip slot:
 | GTIA collisions dead | `--gtiadead` | the 16 collision registers ($D000-$D00F and their mirrors every $20) read 0 in their low four bits. sim.py zeroes only P0PF-P3PF (section 14) | read path |
 | VCOUNT stuck at 0 / 200 | `--vcountstuck 0`, `--vcountstuck 200` | $D40B (and every $10 up the page) reads 0 or 200; ANTIC's own counter, its NMIs, WSYNC and the video timing go on | read path |
 | VCOUNT tops at 128 | `--vcounttop 128` | $D40B reads the smaller of VCOUNT and 128 | read path |
-| Cart byte varies | none | one byte of the cartridge image (a constant offset, 16#2BEFF#: bank 21 $BEFF; `CART_OFFSET` and `READ_SOURCE` = cartridge) reads a new random byte each time (section 14, answer 4) | read path |
-| PIA A1 at 0 / 1 from 30s | `--piaa1 0 --piaaat 30`, `--piaa1 1 --piaaat 30` | as "PIA A1 pin at 0 / 1", but only once 53,693,175 machine cycles (`ENABLE_179` pulses: 30 s on NTSC, 30.3 s on PAL) have come since the last reset that raised `areset`. That is machine time, the same at any CPU speed. Before that the PIA works (section 14, answer 6) | `PIA_ADDR_OUT` |
+| Cart byte varies | none | one byte of the cartridge image (`CART_OFFSET` and `READ_SOURCE` = cartridge) reads a new random byte each time (section 14, answer 4). The menu's offset is the constant `CART_BYTE`, 16#2BEFF#: bank 21 $BEFF. A faults file gives its own, in `F_CART_BYTE` (16.2) | read path |
+| PIA A1 at 0 / 1 from 30s | `--piaa1 0 --piaaat 30`, `--piaa1 1 --piaaat 30` | as "PIA A1 pin at 0 / 1", but only once the seconds counter reads 30 (Part B; `F_PIA_LATE` = 30): 30 x 1,789,772 = 53,693,160 machine cycles (`ENABLE_179` pulses: 30 s on NTSC, 30.3 s on PAL) since the last reset that raised `areset`. That is machine time, the same at any CPU speed. Before that the PIA works (section 14, answer 6) | `PIA_ADDR_OUT` |
 
 The POKEY and PIA taps go beyond sim.py, which has no IRQs and no PIA
 outputs, toward the hardware: a real dead timer raises no IRQ, and a
 missing PIA switches no banks. sim.py's register reads come out the same.
 
+**Part B.** These two tables are the menu's faults. `menu_to_wide` turns
+each pick into fields of the fault vector (`fault_inject.vhd:296-362`),
+and the block acts on the fields. A faults file can set the same fields
+more freely (a mask of bits, a mask of banks, several chips at once), and
+the fields the menu can't reach: the faults N1 to N14 of 16.7.
+
 ### 5.4 Empty reads
 
 The OSD's "Empty reads" decides what an empty read (RAM bank missing, an
-OS chip out, POKEY out, PIA out) returns:
+OS chip out, POKEY out, PIA out, and from Part B "GTIA not there" and
+"ANTIC not there") returns:
 
 - **Like hardware** (the default): on a 400/800 a random byte per read
   (Mike's real 800 reads varying data in every bit where a chip is out,
@@ -338,7 +419,22 @@ OS chip out, POKEY out, PIA out) returns:
   `--emptyread noise`.
 
 The core's own empty reads (no RAM above the configured size, unused I/O
-pages) keep the decoder's `last_bus_reg` whatever this is set to.
+pages; tag `100`) keep the decoder's `last_bus_reg` while no fault is on.
+With any fault on they follow this setting too (section 14, answer 12;
+`fault_inject.vhd:810`). The first design said they never did; answer 12
+changed that before the first build.
+
+**Part B.**
+- "Any fault" is `any_fault` of the latched vector: some byte set, other
+  than a "value only" one (`fault_inject.vhd:282-294`, `:677`). A flag
+  that changes only an output counts (SEROUT dead, video off, PB0 low,
+  RDY held, the audio mute), and so does an encoding that does nothing
+  (16.9; rulings PB16, PB24).
+- The setting is the vector's `F_EMPTY`. While a faults file with any
+  byte set is loaded, it is the file's and the menu's line is ignored
+  (16.5; ruling PB21).
+- "Like hardware" reads a random byte on the 130XE configuration too
+  (N13, 16.6).
 
 ### 5.5 What stays out
 
@@ -349,15 +445,31 @@ pages) keep the decoder's `last_bus_reg` whatever this is set to.
   Hardware & OS page ("OS 10K (400/800)" or "OS 16K"), or as
   `games/ATARI800/boot2.rom` / `boot0.rom`.
 - The ROM board's wiring (`--sockets`, `--fight`), `--romalias`,
-  `--mirror`, `--leak`, the 130XE's extended banks (`--stuck xN`), a fault
-  that starts later (`--piaaat`) and a bit that settles (`--romflaky
-  LO-HI:BIT:N`): not in this first version. Some are open questions
-  (section 14).
+  `--mirror`, `--leak`, the 130XE's extended banks (`--stuck xN`) and a
+  bit that settles (`--romflaky LO-HI:BIT:N`): not built. A fault that
+  starts later was on this list. It is built: `--piaaat` as the menu's
+  "from 30s" entries (section 14, answer 6), and from Part B a RAM bit
+  that turns flaky after a number of seconds (N10, 16.7).
+- **Part B:** a bit stuck throughout the OS ROM (`--romstuck`) no longer
+  needs a made image: `F_OS_STUCK0` and `F_OS_STUCK1` in a faults file do
+  it on every OS ROM read (N2, 16.7). The other ROM-content faults above
+  still take an image.
 - A chip failing inside rather than at its registers (a sound channel
   that won't play, ANTIC DMA that fails): sim.py has no model to compare
   with.
 
 ## 6. The OSD menu
+
+**Part B.** This section is the menu, and it still works as written, with
+three changes that the paragraphs below mark:
+- The page has one more entry, "Load faults", and CONF_STR an `I` entry
+  for the popups.
+- What is latched is a 224-bit fault vector: the faults file's fields
+  merged with the menu's picks (16.5). The 16-bit `CONFIG` survives only
+  as the menu's own fields, in `make_config`'s order, on their way into
+  `menu_to_wide`.
+- "None" in both slots means "no menu pick", not "no faults". A loaded
+  file may be in force; the popup at each reset says so (16.4).
 
 Fields, all 0 = no fault:
 
@@ -369,9 +481,12 @@ Fields, all 0 = no fault:
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
 | 109:107 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 
-`fault_inject` reads chip codes 1 to 23 as a fault and 24 to 31 as None.
+Chip codes 1 to 23 are a fault and 24 to 31 are None. Since Part B it is
+`menu_to_wide` that reads the codes (`fault_inject.vhd:328-357`);
+`fault_inject` sees only the vector.
 
-Two slots: one RAM fault and one chip fault at once. They share the data
+Two slots: one RAM fault and one chip fault at once from the menu (a
+faults file has no such limit). They share the data
 bit, so a stuck RAM bit and a flaky OS bit together are the same bit
 number. The chip list is 24 entries long to step through; it is grouped by
 chip.
@@ -385,12 +500,21 @@ commas or semicolons inside a label):
 	"P6-,  Test core: picks apply;",
 	"P6-,  at F10 (XL/XE: F9 too);",
 	"P6-;",
+	"P6FC1,FLT,Load faults;",
+	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 ```
+
+The `FC1` line and the `I` entry are Part B's (`Atari800.sv:212`, `:219`;
+16.3, 16.4). The `I` entry is not a menu line: Main_MiSTer splits CONF_STR
+on `;` and takes a popup's text from the first entry whose first character
+is `I`. So CONF_STR may hold only one such entry, and `sim/check_static.py
+confstr` checks that: one with the macro, ours, and none without it.
 
 The note is two short lines because a `-` text line doesn't scroll: menu.cpp
 writes it after one space, and the OSD shows 28 columns, so each line here
@@ -432,22 +556,38 @@ instantiates inside the `ifdef`. They are VHDL so that GHDL can test them
 (`sim/tb_fault_config.vhd`). The Verilog mask and latch snippets this
 section first carried were never added to `Atari800.sv`.
 
+As built with Part B (`Atari800.sv:327-344`, `:359-365`, `:616-648`,
+`:661`), in short:
+
 ```verilog
 `ifdef ATARI800_FAULTS
-wire   [2:0] fmask;       // the menu masks F, E, D
-wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
+wire   [2:0] fmask;        // the menu masks F, E, D
+wire [127:0] fstatus_in;   // the status with the fault fields cleared, at core load
 wire         fstatus_set;
-wire  [15:0] fault_cfg;   // the latched fault choice
+wire [223:0] fault_cfg;    // the latched fault vector
+wire [223:0] ffile_faults; // the loaded file's 28 field bytes, or 0. Declared here only
+wire         finfo_req;    // a popup: one clock, its number on finfo
+wire   [7:0] finfo;
+wire         faudio_mute;  // the latched audio mute (N8)
+wire fault_file_sel = ioctl_index == 8'd1;   // the faults file's download
 `else
-wire   [2:0] fmask = 3'd0;         // and the other three tied to 0 the same way
+wire   [2:0] fmask = 3'd0; // and the others tied to 0 the same way; fault_file_sel = 1'b0
 `endif
-// hps_io:      .status_in(fstatus_in), .status_set(fstatus_set),
+// hps_io:      .status_in(fstatus_in), .status_set(fstatus_set), .info_req(finfo_req), .info(finfo),
 //              .status_menumask({fmask, menu_ntsc, ...})   F, E, D = bits 15, 14, 13
 // after "wire areset;", inside the ifdef:
+fault_file fault_file(.CLK(clk_sys), .ARESET(areset), .DOWNLOAD(ioctl_download & fault_file_sel),
+	.WR(ioctl_wr), .DATA(ioctl_dout), .FILE_FAULTS(ffile_faults), .INFO_REQ(finfo_req), .INFO(finfo));
 fault_config fault_config(.CLK(clk_sys), .ARESET(areset), .STATUS(status), .CONFIG(fault_cfg),
-	.STATUS_IN(fstatus_in), .STATUS_SET(fstatus_set), .MENU_MASK(fmask));
+	.STATUS_IN(fstatus_in), .STATUS_SET(fstatus_set), .MENU_MASK(fmask),
+	.FILE_FAULTS(ffile_faults), .XE(~menu_mode800 & (status[15:13] == 3'd1)), .AUDIO_MUTE(faudio_mute));
 // atari800top: .FAULT_CONFIG(fault_cfg)
 ```
+
+`ffile_faults` has no `else` line: both its users are inside the `ifdef`,
+and a constant nothing reads gave the `Atari800` revision an extra warning
+10036 at Part B's analysis and elaboration. Task 8b's build is the first
+to show the warning gone.
 
 What `fault_config` does:
 
@@ -459,8 +599,15 @@ What `fault_config` does:
     the RAM slot not 0, or the chip slot 1 to 23 (ruling FR10). It shows
     for any fault because of answer 12: with a fault on, the core's own
     empty reads follow "Empty reads" too.
-- **The latch:** on each clock with `areset` high, `CONFIG` takes the five
-  fields in the order below, or 0 while `fault_ok` is 0.
+- **The latch:** on each clock with `areset` high, `CONFIG` takes the
+  fault vector (`fault_config.vhd:158-169`). Part B made it three steps:
+  1. The menu's part: `menu_to_wide` of the five fields in the order
+     below, or all 0 while `fault_ok` is 0.
+  2. `merge_faults` of the faults file's vector with it (16.5). The file
+     is not gated by `fault_ok`: the clear below is for the menu's picks
+     only.
+  3. N13: on the 130XE configuration a "like hardware" `F_EMPTY` becomes
+     "random" (16.6).
 - **The clear at core load** (section 14, answer 9): Main_MiSTer's
   `user_io_init` holds status bit 0 high while it sends the saved
   settings, then drops it. At that first fall the block raises
@@ -478,16 +625,21 @@ What `fault_config` does:
   wait a saved fault could be latched. Only the slots count: with both
   slots None the other fields do nothing.
 
-`CONFIG` inside the VHDL: 15:11 chip fault, 10:9 RAM fault, 8:6 RAM bank,
-5:3 data bit, 2:1 empty reads, 0 spare.
+The menu's fields inside the VHDL (`menu_cfg`, `fault_config.vhd:129-130`;
+before Part B this was `CONFIG` itself): 15:11 chip fault, 10:9 RAM fault,
+8:6 RAM bank, 5:3 data bit, 2:1 empty reads, 0 spare. `CONFIG` is now the
+224-bit vector (16.1).
 
 So a change on the page takes effect at the next reset that raises
 `areset`: F10, the OSD's "Cold Reset (F10)", a cartridge mount, and on an
 XL/XE F9 too (section 4.3, ruling FR8). On a 400/800, F9 is an RNMI and
 changes nothing. A fault stays through every reset until it is changed.
+A faults file's faults are latched by the same resets and no others.
 
-CONF_STR grows by 785 bytes, from 3654 to 4439 (Main_MiSTer reads up to
-10 KiB, and 2 KiB per entry; the chip line is 428). `hps_io` keeps CONF_STR
+CONF_STR grows by 894 bytes, from 3654 to 4548: 785 for the first build
+and 109 for Part B's file entry, its `P6-;` and the `I` entry
+(Main_MiSTer reads up to 10 KiB, and 2 KiB per entry; the chip line is
+428). `hps_io` keeps CONF_STR
 in logic (`CONF_STR_BRAM=0`, a byte mux). `CONF_STR_BRAM=1` is no way out
 if the fit gets tight: the block RAM is full (553 of 553 blocks).
 
@@ -504,6 +656,11 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   random byte, bit 8 for a flaky bit (inverted when 1, so half the reads).
   Reads are at least a clock apart, so each read sees at least 8 new bits.
   That is the "per access" asked for.
+- **Part B** uses more of the 32 bits, kept apart so the faults stay
+  independent (`fault_inject.vhd:502-504`): bits 11:9 are the data bit
+  the supply noise flips, and bits 30:16 are its draw (N11). A flaky RAM
+  bit (N10) inverts on bit 8, as a flaky OS bit does; no read is both a
+  RAM read and an OS ROM read.
 - Free-running means each run differs, as a real floating bus does. If
   Mike would rather have repeatable runs (one FPGA run against another),
   the LFSR can step on reads only and reset with the Atari: a one-line
@@ -520,38 +677,87 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   flash saves, PBI/HSIO sectors written to disk), keeps the raw
   `MEMORY_DATA`. The decoder's own `last_bus_reg`, its cartridge logic and
   the PokeyMax sample and SID engines are not on the faulted side.
-- **Writes are untouched except into two chips.** The POKEY taps change only
-  `pokeym`'s write enable and data in; the PIA taps only `pia1`'s enables
-  and address. The HPS's SIO and tape bridges meet POKEY at its serial
-  pins: a dead POKEY just means no serial traffic from the Atari, as on a
-  real machine. A PIA fault can hold the SIO command line (PIA CB2) or
-  never assert it: the drives don't answer, as with any program that
-  drives CB2 wrongly. Downloads and the DMA write path are not touched.
+- **Writes are untouched except into four chips.** The POKEY taps change
+  only `pokeym`'s write enable and data in; the PIA taps only `pia1`'s
+  enables and address. Part B added the write enables of `antic1` and
+  `gtia1`, held off for "not there" (the first build said "two chips").
+  The freezer's mirrors of ANTIC and GTIA and the decoder keep the raw
+  enables (16.10). The HPS's SIO and tape bridges meet POKEY at its
+  serial pins: a dead POKEY just means no serial traffic from the Atari,
+  as on a real machine. A PIA fault can hold the SIO command line (PIA
+  CB2) or never assert it: the drives don't answer, as with any program
+  that drives CB2 wrongly. Downloads and the DMA write path are not
+  touched.
+- **Part B faults what the emulated machine puts out, and nothing the
+  HPS reads.** Five outputs have a tap (16.7):
+  - GTIA's colour, blanked to 0. Sync isn't touched.
+  - The console speaker, held at rest.
+  - POKEY's serial out, held idle: the Atari sends nothing, and the HPS's
+    SIO bridge sees a silent line.
+  - RDY into the CPU, held low. The CPU stops; `rdy_out` stays raw.
+  - The PIA's port B on its way into the MMU, bit 0 low. The copy that
+    loops back into the PIA stays raw, so the CPU reads back what it
+    wrote.
+  And the audio mute zeroes `AUDIO_L` and `AUDIO_R` in `Atari800.sv`
+  (`:609-610`), beside upstream's own mute conditions.
 - **Not touched at all:** `sdram_statemachine` and every `SDRAM_*` signal,
-  the DMA port, `hps_io`, `hps_ext`, the PLLs, clocks and resets, the
-  scandoubler, `video_mixer` and the scaler, the audio output. GTIA's
-  speaker still reaches the output through PokeyMax's mixer, which runs
-  whether POKEY's registers are written or not.
+  the DMA port, `hps_ext`, the PLLs, clocks and resets, the scandoubler,
+  `video_mixer` and the scaler. The first build listed "the audio output"
+  and `hps_io` here too. Since Part B the audio output has the mute
+  above, and `hps_io`, whose file is unchanged, has two more of its ports
+  connected: `info_req` and `info`, for the popups (`Atari800.sv:523-524`).
+  GTIA's speaker still reaches the output through PokeyMax's mixer, which
+  runs whether POKEY's registers are written or not.
+- **The faults file never reaches the DMA port or SDRAM (Part B).** Its
+  download is ioctl index 1. The one `if` that raises `dma_req` is guarded
+  by `!fault_file_sel` (`Atari800.sv:459`), so an index 1 download takes
+  the block's `else` and asks the DMA for nothing. The bytes go to
+  `fault_file`'s registers and nowhere else. Without the guard they would
+  be written into SDRAM at the SID-data address. `sim/check_static.py
+  loadpath` pins the guard, and 16.3 has the two harmless things an
+  index 1 download still does.
+- **A wrong file is refused whole (Part B).** A file with a wrong magic
+  number, version, length or sum, or with a bit this core doesn't know,
+  applies no fault: `FILE_FAULTS` is all 0 unless the last download was
+  accepted, and all 0 from the first clock of a download (16.2).
 - **Video stays standard.** ANTIC's counters aren't touched; the VCOUNT
   faults change only what the CPU reads, so the sync the scaler sees is
   the normal one. A faulted display list or screen gives a wrong picture
-  in a normal frame.
+  in a normal frame. With "ANTIC not there" (Part B) ANTIC sits in its
+  reset state and still makes its sync; the picture is blanked at GTIA's
+  colour output, so the scaler sees a normal, black frame.
 - **Defaults are off.** Every field's 0 is "no fault". The Faults core has
   its own settings file (section 9), so a saved fault never reaches the
   normal core's `ATARI800.CFG`. The menu has the Faults page, and its help
   line and the About page say "faults" (section 6).
-- **Changes wait for a reset.** The config is latched while `areset` is
+  - **Part B: a loaded faults file is the one thing that comes back by
+    itself.** The menu's picks are still cleared at core load. The file
+    is not: Main_MiSTer remembers its name and sends it again at every
+    core load, and the Faults page then reads None while faults are in
+    force. That is against "a session never starts in a fault by
+    surprise" (section 14, answer 9), and it is what Part B was asked
+    for. The answer is the popup: "Faults file ACTIVE" at the end of
+    every reset while file faults are latched (ruling PB22; 16.4).
+  - An empty file, a missing file or `none.flt` means no faults.
+  - The normal core has no `FC1` entry and never asks for the file.
+- **Changes wait for a reset.** The vector is latched while `areset` is
   high (section 6): at F10, the OSD's Cold Reset, a cartridge mount, and
   on an XL/XE at F9 too. On a 400/800, F9 is an RNMI and latches nothing
   (section 4.3, ruling FR8: Main_MiSTer's `reboot_800`). A reset keeps
-  the fault.
+  the fault. A faults file follows the same rule: loading one changes
+  nothing until the next such reset, and that holds for a refused or
+  empty file too (16.4).
 - **The worst case** is what the same fault does to a real Atari: the
   program crashes or the screen stays dark. A cold reset with both slots
-  on None recovers. Nothing can wedge the HPS or the MiSTer menu, because
-  nothing the HPS reads or writes passes through the block.
+  on None, and no faults file in force (16.3 says how to end one),
+  recovers. Nothing can wedge the HPS or the MiSTer menu, because nothing
+  the HPS reads or writes passes through the block.
 - **The normal core is untouched.** It is a different `.rbf`, and on this
   branch its own revision (`Atari800`) builds with the fault config a
-  constant 0.
+  constant 0. Everything Part B added to `Atari800.sv` is inside
+  `` `ifdef ATARI800_FAULTS ``, with constant 0 wires in the `else`; the
+  one line outside is the download block's condition, where
+  `fault_file_sel` is then `1'b0`.
 
 ## 9. The core's name and output
 
@@ -562,7 +768,10 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   support for the core. The same name picks the home folder
   (`games/ATARI800`: `boot0-3.rom`, `sid_data.bin`) and the remembered OSD
   file loads (`ATARI800.f4` and so on), so the two cores share those: a
-  genuine OS loaded from one OSD is loaded in the other too.
+  genuine OS loaded from one OSD is loaded in the other too. Part B's
+  faults file is remembered the same way, as `config/ATARI800.f1` (Part B
+  plan, decision 2). The normal core has no index 1 entry, so it never
+  loads it.
 - **Its own settings file.** A `v` entry in CONF_STR, `"v,90;"`, makes Main_MiSTer
   load and save this core's status as `ATARI800_v90.CFG` (`user_io.cpp`,
   `user_io_create_config_name`: `_v<N>` from the `v` entry). The normal
@@ -584,10 +793,11 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
     copy and the repo keeps the three lines.
   - `Atari800_Faults.srf`: a copy of `Atari800.srf` (its message
     suppressions).
-  - `files800.qip`: two lines. `rtl/common/a8core/fault_inject.vhd`, after
-    the `address_decoder.vhdl` line: both revisions need the entity to
-    elaborate. And `rtl/fault_config.vhd`, before the `rtl/atari800top.vhd`
-    line: only the faults revision instantiates it.
+  - `files800.qip`: three lines. `rtl/common/a8core/fault_inject.vhd`
+    (`:10`), after the `address_decoder.vhdl` line: both revisions need
+    the entity to elaborate. Then `rtl/fault_file.vhd` (`:85`, Part B) and
+    `rtl/fault_config.vhd` (`:86`), before the `rtl/atari800top.vhd` line:
+    only the faults revision instantiates those two.
 - **Output:** `output_files\Atari800_Faults.rbf`. On the MiSTer:
   `/media/fat/_Computer/Atari800_Faults_YYYYMMDD.rbf` (the menu hides the
   date), beside the normal `Atari800_*.rbf`.
@@ -710,7 +920,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
 - ALMs a few hundred above the macro-off build.
 - `map.rpt` has the instances `|fault_config:` and `|fault_inject:` in the
   faults build. The macro-off build has no `fault_config`, and its
-  `fault_inject` is folded away (`CONFIG` is 0).
+  `fault_inject` is folded away (its fault vector is 0).
 
 **The results of 2026-11-28,** both at commit 36c3948:
 
@@ -752,6 +962,33 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   build may be made again on 17.0.2 once it is reinstalled; its baseline
   numbers above stay for that.
 
+### 10.2 Part B: analysis and elaboration only, so far
+
+No `.rbf` holds Part B yet. The numbers above are the first build's, at
+36c3948.
+
+- **The gate** (Part B plan, Task 8 step 1; ruling PB29): no full build of
+  Part B starts until Mike's basic check of the current core,
+  `Atari800_Faults_20261128.rbf`, is recorded as passed. Part B must not
+  be built on a core with an unknown fault.
+- **What has run** (ruling PB10, at 7225c16): one `quartus_map` per
+  revision on Quartus 25.1, in clean copies, with no fitter and no `.rbf`.
+  - `Atari800_Faults`: 0 errors, 1 warning. The hierarchy has
+    `fault_file` and `fault_config`.
+  - `Atari800`: 0 errors, 2 warnings, and no `fault_file` or
+    `fault_config` instance. One of the two warnings was 10036,
+    `ffile_faults` never read; 4435742 removes that wire from the `else`
+    (section 6).
+  - In both, the inferred memories are the same 9 `altsyncram` entries,
+    all in `ascal`, the scaler.
+- **What only the full build settles** (Task 8b): the RAM block and DSP
+  counts, that the macro-off build still folds the new logic away, and
+  timing through `fault1` (5.1). `sys/build_id.tcl` doesn't run under
+  `quartus_map` alone, so the copies' `build_id.v` was written by hand for
+  that run.
+- **Added to "What to compare"** in 10.1: the faults build's `map.rpt` has
+  `|fault_file:` as well, and the macro-off build has none.
+
 ## 11. Testing
 
 ### 11.1 Setup on the MiSTer
@@ -774,10 +1011,14 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   start.
 - **A fault:** pick it on the Faults page, then Cold Reset (F10). To end
   it: both slots None, F10.
+- **Part B:** these tables need no faults file. Check that none is in
+  force: no "Faults file ACTIVE" popup at F10. To end one, see 16.3. Part
+  B's own hardware steps are the Part B plan's Task 9.
 
 ### 11.2 Faults off: the self-check
 
-1. Both slots None. Cold start with the cartridge: `DEAD TEST -- PASS` with
+1. Both slots None, and no faults file in force (16.3). Cold start with
+   the cartridge: `DEAD TEST -- PASS` with
    the rows the official core shows. On a 400/800, NTSC: `OS $D800   REV
    A/B, ANY`, `OS $E000   REV B NTSC`, `OS $F000   REV B NTSC`, `ANTIC OK
    GTIA OK  POKEY OK  PIA OK`, `VCOUNT TOP 130  GTIA FLAG NTSC  TRIES 1`
@@ -788,7 +1029,8 @@ builds moved to the Quartus already installed: Quartus Prime Lite
    save it, and PBI/HSIO if Mike uses it. All as on the normal core.
 3. The same steps on the official `Atari800_*.rbf`, side by side: any
    difference is a bug in the fork.
-4. By construction: with `CONFIG` = 0 every tap is a wire. A testbench for
+4. By construction: with the fault vector 0 (`CONFIG` = 0 before Part B)
+   every tap is a wire. A testbench for
    `fault_inject` alone (GHDL, or ModelSim-Intel Starter, which comes with
    Quartus Lite 17.0) drives random `ADDR`, `READ_SOURCE` and `DATA_IN`
    and checks that `DATA_OUT` = `DATA_IN` and every tap = its input; then,
@@ -876,21 +1118,26 @@ Both slots with RAM: RAM stuck at 0, bank 2, D4 with POKEY out is
 
 ## 12. Keeping in step with upstream
 
-The planned diff:
+The diff, as built with Part B. Sizes for upstream's files are `git diff
+--stat 87b8f40..4435742` (lines added, lines removed):
 
 | File | Change | Size |
 |---|---|---|
 | `docs/faults-design.md` | new | this file |
 | `rtl/common/a8core/fault_inject.vhd` | new: the package and the block | 1 file |
-| `rtl/fault_config.vhd` | new: the latch, the clear at core load, the menu masks | 1 file |
-| `sim/` | new: `run.py`, `check_static.py`, three testbenches (GHDL). No part of the build | 5 files |
+| `rtl/fault_config.vhd` | new: the merge, the latch, the clear at core load, the 130XE rule, the audio mute, the menu masks | 1 file |
+| `rtl/fault_file.vhd` | new (Part B): the faults file into registers, the popups | 1 file |
+| `sim/` | new: `run.py`, `check_static.py`, `flt.py` (Part B), four testbenches (GHDL). No part of the build | 7 files |
 | `Atari800_Faults.qpf`, `.qsf`, `.srf` | new | a few lines |
-| `files800.qip` | two lines added | 2 |
-| `Atari800.sv` | the Faults page, `v`, `V`, the wires and the `fault_config` instance in `ifdef` blocks; the `hps_io` and `FAULT_CONFIG` connections | about 40 |
+| `files800.qip` | three lines added | 3 |
+| `Atari800.sv` | the Faults page, `v`, `V`, `FC1` and `I`; the wires and the `fault_file` and `fault_config` instances in `ifdef` blocks; the `hps_io`, `FAULT_CONFIG` and audio connections; the download block's condition | 90 added, 3 removed |
 | `rtl/atari800top.vhd` | port, port map | 2 |
 | `rtl/common/a8core/atari800core_simple_sdram.vhd` | port, port map | 2 |
-| `rtl/common/a8core/atari800core.vhd` | port, signals, the block's instance, seven port maps re-pointed | about 35 |
+| `rtl/common/a8core/atari800core.vhd` | port, signals, the block's instance, fourteen port maps and two assignments re-pointed | 57 added, 17 removed |
 | `rtl/common/a8core/address_decoder.vhdl` | `READ_SOURCE` port, its default and its 39 tags | 41 |
+
+Before Part B the same table read: `Atari800.sv` about 40, `atari800core.vhd`
+about 35 with seven port maps re-pointed, `files800.qip` two lines.
 
 No chip file (`pokey.vhdl`, `pia.vhdl`, `gtia.vhdl`, `antic.vhdl`,
 `pokeymax/`) and no `sys/` file changes. The one `sys/` file a Quartus
@@ -916,14 +1163,23 @@ After each rebase:
    and that upstream has no `v` entry with our number. If upstream took a
    bit, move the fault fields: only the faults core's own settings file is
    affected.
+   - **Part B:** also that upstream took neither ioctl index 1 nor an `I`
+     entry in CONF_STR (`confstr` fails on either), and that the download
+     block's condition still reads as `loadpath` expects. If upstream
+     takes index 1, no single-digit index is free: the faults file then
+     needs another way in.
 2. The decoder: a new override branch in the data mux needs its tag.
    `python sim/check_static.py` finds a missing one, and checks the bits
-   of item 1 too (`bits`), the wiring and the Faults page.
-3. `python sim/run.py`: the three testbenches. It patches sim-only copies
-   of four upstream lines that GHDL rejects (ruling FR1), and stops with
-   "PATCH FAILED" if upstream changed one of them: update its `PATCHES`.
+   of item 1 too (`bits`), the wiring and the Faults page. It runs six
+   checks: `tags`, `wiring`, `confstr`, `bits`, `flt`, `loadpath`.
+3. `python sim/run.py`: the four testbenches (`tb_fault_inject`,
+   `tb_address_decoder_tags`, `tb_fault_config`, `tb_fault_file`). It
+   patches sim-only copies of four upstream lines that GHDL rejects
+   (ruling FR1), and stops with "PATCH FAILED" if upstream changed one of
+   them: update its `PATCHES`.
 4. Build (10.1), the faults-off check (11.2), and a few faults: bank 2 D4,
-   OS $E000 chip out, POKEY out, VCOUNT stuck at 0.
+   OS $E000 chip out, POKEY out, VCOUNT stuck at 0. With Part B, a faults
+   file too: load one, F10, the popup.
 
 ## 13. Approaches considered
 
@@ -963,19 +1219,28 @@ After each rebase:
 - **E. OSD status bits (chosen).** No Main_MiSTer change, the standard
   MiSTer way, visible on screen, saved per core. Limited to 15 bits: hence
   two slots, a shared data bit and a 24-entry chip list.
-- **F. A fault file through an OSD file entry** (`"P6FC10,FLT,Fault
-  file;"`). Main_MiSTer already loads such a file, and remembers it for
-  the next core load, so no Main_MiSTer change; the core would catch index
-  10 into a register file instead of SDRAM, as it already does the VBXE
-  palette (index 2). Any number of faults, address ranges and masks, and a
-  Python tool could write the file from sim.py's flags. Against: a file to
-  edit for each test; a remembered file silently brings a fault back at the
+- **F. A fault file through an OSD file entry. Built in Part B, beside
+  E** (section 16), as `"P6FC1,FLT,Load faults;"`. Not `FC10`, as first
+  written here: Main_MiSTer reads one index character after `FC`, and 1
+  was the free one. The three points against it below were answered so:
+  the file is made by a tool (`sim/flt.py`, and the diag repo's
+  `mkfaults.py`); a remembered file is announced by a popup at every
+  reset (ruling PB22); and the download path changed by one guard, which
+  `loadpath` pins (section 8).
+
+  The first text, as considered: an entry `"P6FC10,FLT,Fault file;"`.
+  Main_MiSTer already loads such a file, and remembers it for the next
+  core load, so no Main_MiSTer change; the core would catch index 10 into
+  a register file instead of SDRAM, as it already does the VBXE palette
+  (index 2). Any number of faults, address ranges and masks, and a Python
+  tool could write the file from sim.py's flags. Against: a file to edit
+  for each test; a remembered file silently brings a fault back at the
   next core load (against "defaults off"); and it touches the ioctl
   download path. The way to grow if 15 bits get tight.
 - **G. A hidden HPS-side config** (a file Main_MiSTer reads, or a register
   set through `hps_ext`). Needs a Main_MiSTer change. Rejected.
 
-The pick: A with E.
+The pick: A with E. Part B added F.
 
 ## 14. Mike's answers (2026-11-27)
 
@@ -983,6 +1248,8 @@ Mike approved the design: "add 4 back. and I approve". The coordinator's
 proposed answers stand, except 4, which Mike put back in.
 
 1. **Two at once** (one RAM fault, one chip or ROM fault): enough.
+   *Part B:* that is still the menu's limit. A faults file sets any
+   number at once.
 2. **The $F000 chip out**: kept, though it shows only a dark screen, as a
    real 800 would.
 3. **RAM faults**: the base 64K first. The 130XE's extended banks
@@ -1004,6 +1271,9 @@ proposed answers stand, except 4, which Mike put back in.
    - If the cartridge's layout changes, the rule is: a bank in the
      `selfchk` range above 2 whose $BEFF is padding. Then `CART_BYTE`
      changes and the core is rebuilt.
+   - *Part B:* only the menu's "Cart byte varies" needs that rebuild. A
+     faults file carries the offset in `F_CART_BYTE` (16.2), so a rebuilt
+     cartridge needs a new file, not a new core.
    - Expected result: test 1's item 6, "this program's own copy fails its
      CRC32", every run or nearly.
 5. **"Like hardware" on an XL/XE**: $FF, from Altirra's help. It stays a
@@ -1017,6 +1287,10 @@ proposed answers stand, except 4, which Mike put back in.
    (ruling FR8). So on an XL/XE, F9 starts the 30 s again. On the
    OSD they read "PIA A1 at 0 from 30s" and "PIA A1 at 1 from 30s", to fit
    (ruling FR11, section 6).
+   *Part B:* the cycle counter became a seconds counter, 16 bits that
+   stop at 65535 (`fault_inject.vhd:735-750`). The two menu entries are
+   `F_PIA_LATE` = 30. A file can set any number of seconds up to 255
+   there, and up to 65535 for a RAM bit that turns flaky (N10).
 7. **GTIA**: all 16 collision registers read 0 in their low four bits, as
    designed. That is wider than sim.py's P0PF-P3PF; the comparison table
    says so.
@@ -1024,6 +1298,9 @@ proposed answers stand, except 4, which Mike put back in.
 9. **A saved fault: cleared at core load** (`hps_io`'s `status_set`), so a
    session never starts in a fault by surprise. Faults are picked fresh
    each time.
+   *Part B:* that holds for the menu's picks. A loaded faults file is
+   remembered and comes back at every core load, as Part B was asked to
+   do; a popup at every reset says so (section 8; 16.4).
 10. **Random**: free-running, so each run differs, as a real floating bus
     does.
 11. **POKEY's timer faults** also stop the timer's IRQ: fine, that's the
@@ -1047,3 +1324,494 @@ Each step a commit on `faults`, never pushed:
 6. Build, compare timing and size with upstream, copy the `.rbf`.
 7. The faults-off check (11.2), then 11.3: the rows with a simulator check
    first, then the first looks.
+
+## 16. Part B: the faults file and the new faults
+
+Built 2026-11-29 and 2026-11-30: the Part B plan's Tasks 1 to 7 (commits
+ca99a64 to 7225c16) and Task 8a's two small code changes (4435742). The
+spec is the diag repo's `docs/superpowers/specs/2026-11-29-fault-suite-design.md`
+("Part B", and the "Core" column of "New fault models"). Rulings PB1 to
+PB29 are in the ledger. File references here are to the branch at
+4435742.
+
+Two things were asked for:
+
+- A small faults file (`.flt`) that sets any number of faults at once and
+  comes back at every core start with no key pressed.
+- The fault suite's new core faults, N1 to N14.
+
+### 16.1 The fault vector
+
+- The choice of faults is a 224-bit vector, `fault_vec`: 28 bytes, byte
+  `idx` at bits `8*idx+7 downto 8*idx` (`fault_inject.vhd:75-78`, `:119`).
+  Each fault has its own field, and all 0 is "no fault".
+- The vector is `fault_inject`'s `FAULTS` port (`:448`), `FAULT_CONFIG` on
+  the three wrappers (5.1) and `fault_cfg` in `Atari800.sv` (`:331`, and
+  `224'd0` in the `else`, `:340`).
+- It is also the body of a faults file, byte for byte: body byte `idx` is
+  file offset 8 + `idx`.
+- The menu's two picks become a vector through `menu_to_wide`
+  (`fault_inject.vhd:296-362`), and `merge_faults` joins the file's vector
+  with it (16.5).
+- `any_fault` (`:282-294`) is true when some byte is set, other than a
+  "value only" one: `F_PIA_LATE`, `F_EMPTY`, `F_CART_BYTE`'s three bytes
+  and `F_RAM_FLAKY_START`'s two. While it is false, `fault_inject` is a
+  wire.
+- No RAM or ROM may be inferred, since block RAM is full (ruling FR4). So
+  the vector lives in registers: 224 for the file and 224 for the latch.
+  The package's functions are compares and byte copies, with no `case`
+  that returns constants (ruling PB2; `fault_inject.vhd:189-193`).
+
+### 16.2 The `.flt` file, version 1
+
+48 bytes, fixed. Bytes are little-endian. `sim/flt.py` is the reference
+writer and reader; the diag repo's `tools/mkfaults.py` copies its rules.
+
+| Offset | Bytes | Header field | Value |
+|---|---|---|---|
+| 0 | 4 | magic | `41 38 46 4C` ("A8FL") |
+| 4 | 1 | version | `01` |
+| 5 | 1 | body length | `28` (40) |
+| 6 | 2 | sum | the 40 body bytes added, mod 65536 |
+
+The body is the 28 field bytes, then 12 reserved bytes that must be 0. A
+field's 0 is "no fault". "Value only" means the byte alone is no fault.
+
+| Offset | idx | Field | May set | Meaning | For |
+|---|---|---|---|---|---|
+| 8 | 0 | `F_FLAGS0` | `FF` | bit 0 `B_POKEY_OUT`; 1 `B_POKEY_RANDOM_T1`; 2 `B_POKEY_T4`; 3 `B_SEROUT_DEAD`; 4 `B_PIA_OUT`; 5 `B_PIA_DDR_FF`; 6 `B_GTIA_COLL`; 7 `B_GTIA_OUT` | menu 8-12, 17; N7; N6 |
+| 9 | 1 | `F_FLAGS1` | `7F` | bit 0 `B_ANTIC_OUT`; 1 `B_RDY_HELD`; 2 `B_TRIG3_LOW`; 3 `B_PB0_LOW`; 4 `B_AUDIO_MUTE`; 5 `B_VIDEO_OFF`; 6 `B_CART_BYTE` | N14; N12; N4; N5; N8; N9; menu 21 |
+| 10 | 2 | `F_PIA_SEL` | `0F` | bits 1:0 the PIA's A0, bits 3:2 its A1: `10` held at 0, `11` held at 1, `0x` free | menu 13-16, 22, 23 |
+| 11 | 3 | `F_PIA_LATE` | `FF` | seconds after a reset before A1 is held; 0 = at once. Value only | menu 22, 23 |
+| 12 | 4 | `F_VCOUNT` | `03` | 1 stuck at 0; 2 stuck at 200; 3 tops at 128 | menu 18-20 |
+| 13 | 5 | `F_EMPTY` | `03` | empty reads: 0 like hardware, 1 last bus byte, 2 $FF, 3 random. Value only | 5.4; N13 |
+| 14 | 6 | `F_OS_OUT` | `0E` | OS chip out, 400/800 only: bit 1 $D800, 2 $E000, 3 $F000 | menu 1-3 |
+| 15 | 7 | `F_OS_FLAKY_AT` | `0F` | flaky in: bit 0 $C000-$CFFF, 1 $D800-$DFFF, 2 $E000-$EFFF, 3 $F000-$FFFF | menu 4-7 |
+| 16 | 8 | `F_OS_FLAKY` | `FF` | the data bits that are flaky there | menu 4-7 |
+| 17, 18 | 9, 10 | `F_OS_STUCK0`, `F_OS_STUCK1` | `FF` | data bits stuck at 0, at 1, on every OS ROM read | N2 |
+| 19, 20 | 11, 12 | `F_CART_STUCK0`, `F_CART_STUCK1` | `FF` | the same on every cartridge read | N2 |
+| 21 | 13 | `F_CART_OPEN` | `FF` | data lines open on cartridge reads: those bits take the empty value's bits | N3 |
+| 22-24 | 14-16 | `F_CART_BYTE` | `FF FF 7F` | the image offset of the byte that varies, used with `B_CART_BYTE`. Value only | N3; menu 21 |
+| 25, 26 | 17, 18 | `F_BUS_STUCK0`, `F_BUS_STUCK1` | `FF` | data bits stuck on every read the CPU and ANTIC make, whatever the source | N2 |
+| 27 | 19 | `F_NOISE` | `0F` | n = 1 to 15: one bit flips on a read with chance 2^-n | N11 |
+| 28 | 20 | `F_RAM_MISSING` | `0F` | banks missing: bit 0 bank 1 ($0000-$3FFF) to bit 3 bank 4 | menu |
+| 29 | 21 | `F_RAM_STUCK_AT` | `0F` | the banks the two stuck masks apply to | N1 |
+| 30, 31 | 22, 23 | `F_RAM_STUCK0`, `F_RAM_STUCK1` | `FF` | data bits stuck at 0, at 1 | N1 |
+| 32 | 24 | `F_RAM_FLAKY_AT` | `0F` | the banks with flaky bits | N10 |
+| 33 | 25 | `F_RAM_FLAKY` | `FF` | the flaky data bits | N10 |
+| 34, 35 | 26, 27 | `F_RAM_FLAKY_START` | `FF FF` | seconds after a reset before they turn flaky; 0 = at once. Value only | N10 |
+| 36-47 | | reserved | `00` | must be 0 | |
+
+The table is the package's (`fault_inject.vhd:80-163`). `sim/check_static.py
+flt` holds `flt.py` to it: the indexes, the lengths, the 40 "may set"
+masks, and the two files below.
+
+- **The reference file,** the over-voltage set on an 800XL (a RAM bit D3
+  stuck at 0 in every bank, the $E000 part's D0 flaky, PIA out, GTIA not
+  there): `41 38 46 4C 01 28 AC 00`, then the body `90 00 00 00 00 00 00
+  04 01`, 12 x `00`, `0F 08`, 17 x `00`.
+- **`none.flt`:** `41 38 46 4C 01 28 00 00` and 40 x `00`.
+
+**What the core refuses** (`fault_file.vhd:140-191`). A file is taken
+whole or not at all:
+
+- A byte of the magic, the version or the body length is wrong.
+- A body byte has a bit outside its "may set" mask (`byte_mask`,
+  `fault_inject.vhd:261-280`). For the reserved bytes the mask is 0.
+- The sum doesn't match.
+- The file is not exactly 48 bytes. The core counts the bytes itself and
+  doesn't read `ioctl_addr`. The count stops at 63, so a long file can't
+  wrap back into byte 0 (`fault_file.vhd:84`, `:170-172`; ruling PB5).
+- A download with no byte at all is an empty file. It isn't refused: it
+  means "no faults", and it clears a file accepted before
+  (`:131-136`, `:178-179`).
+
+`FILE_FAULTS` is the accepted file's 28 bytes, and all 0 otherwise: from
+the first clock of a download until that download is accepted (`:199`).
+Bytes of other downloads are never taken, since `DOWNLOAD` is
+`ioctl_download` while the index is 1 (ruling PB6; `tb_fault_file`'s
+`other_traffic`).
+
+**`F_CART_BYTE`: 22 bits can be reached.** The field's mask allows 23
+(`FF FF 7F`), and the block compares all 23 with `CART_OFFSET`
+(`fault_inject.vhd:693`, `:817`). `CART_OFFSET` is `SDRAM_ADDR(22 downto
+0)` (`atari800core.vhd:750`), and on a cartridge read that address is
+`"010"` and 22 bits of the cartridge's own address
+(`address_decoder.vhdl:967`). So bit 22 is always 0 on a cartridge read,
+and an offset of 4 MiB or more never matches: the file is accepted, the
+byte never varies, and `B_CART_BYTE` still counts as a fault (below). A
+writer should refuse an offset past the image; `mkfaults.py` is to do so
+(Part B Task 4's review).
+
+**The writer is stricter than the core** (rulings PB24 to PB26;
+`flt.py:124-163`). `flt.py` writes and accepts only canonical encodings,
+and `python sim/flt.py show` marks a file the core takes that isn't one
+(exit 3; 1 when the core refuses the file, 2 when it can't be read). It
+refuses:
+
+- `F_PIA_SEL` with a half of `01`. `01` holds nothing.
+- A group's masks set while its `_AT` byte is 0, or its `_AT` byte set
+  while its masks are all 0. The groups are the RAM stuck, RAM flaky and
+  OS flaky ones.
+- A "value only" field with nothing to use it: `F_PIA_LATE` without A1
+  held, `F_CART_BYTE` without `B_CART_BYTE`, `F_RAM_FLAKY_START` without
+  `F_RAM_FLAKY_AT`. `F_EMPTY` alone is legal: it is the bus model.
+- A data bit in both masks of a stuck pair.
+
+**The core takes all of those, and an encoding that does nothing still
+counts as a fault** (ruling PB24). `any_fault` looks only at whether a
+byte is set. So a hand-made file with `F_PIA_SEL` = $01, $04 or $05, or
+with a mask whose `_AT` byte is 0, holds no line and faults no read, yet
+it puts the core's own empty reads on `F_EMPTY`'s model (5.4) and takes
+"Empty reads" away from the menu (16.5). The core stays simple, and the
+PC tool never writes such a file.
+
+### 16.3 How a file loads, and how to end it
+
+- **The entry** is `"P6FC1,FLT,Load faults;"` on the Faults page
+  (`Atari800.sv:212`). It takes no status bit and no menu-mask bit.
+- **Main_MiSTer does the remembering.** Four facts were read line by line
+  in Main_MiSTer at 8f2fc4c before Part B's Task 1 (ruling PB13; the
+  ledger has each file and line):
+  1. An `FC` file is remembered (as `config/ATARI800.f1`) and sent again
+     at every core load, before the settings and before the reset pulse.
+     So a remembered file's faults are on from the first boot.
+  2. Index 1 was unused by the core and by Main_MiSTer's Atari support.
+  3. An info popup that arrives while the OSD is open is dropped.
+  4. Backspace in the file browser clears the remembered name.
+- **In the core** the download is ioctl index 1: `fault_file_sel`
+  (`Atari800.sv:362`) gates `fault_file`'s `DOWNLOAD` (`:623`) and keeps
+  the download block off the DMA (`:459`; section 8).
+- **Nothing changes at the load.** The file's faults are latched at the
+  next reset that raises `areset`, like a menu pick: F10, the OSD's Cold
+  Reset, a cartridge mount, core load, and on an XL/XE F9 too.
+- **To end it:**
+  - load `none.flt` and press F10; or
+  - open "Load faults", press Backspace in the file list, and load the
+    core again.
+
+  The Faults page's None doesn't end a file's faults.
+
+Three things an index 1 download does that look wrong and aren't:
+
+- **`LED_USER` lights during the load.** Upstream's `file_download` is
+  `ioctl_download` with any index but 99 (`Atari800.sv:448`), and it
+  drives the LED (`:32`). It is a 48-byte download, so the flash is
+  short.
+- **`HPS_DMA_ADDR` shows the SID-data address.** With index 1 the address
+  mux falls through to its last branch (`:707`, `:885`). No request goes
+  with it: `dma_req` is raised only inside the guarded block (`:459`), so
+  the DMA does nothing with the address.
+- **`fault_file_sel` stays 1 after the load,** until Main_MiSTer's next
+  index command: `hps_io` changes `ioctl_index` nowhere else
+  (`sys/hps_io.sv:663-666`). It does nothing while no download runs:
+  `fault_file` takes a byte only while `DOWNLOAD` is 1
+  (`fault_file.vhd:140`), and with no download or upload the download
+  block takes its `else` in any case.
+
+### 16.4 The popups
+
+CONF_STR's `I` entry (`Atari800.sv:219`) holds four texts. `fault_file`
+raises `INFO_REQ` for one clock with the text's number on `INFO`, and
+`hps_io` keeps the number at `INFO_REQ`'s rising edge
+(`sys/hps_io.sv:292-293`).
+
+| `INFO` | Text | When |
+|---|---|---|
+| 1 | Faults file loaded | a download ends and the file is accepted, with some field byte set |
+| 2 | Faults file REFUSED | a download ends and the file is refused; and at the end of every reset after that, until another file loads |
+| 3 | Faults file: no faults | a download ends with an accepted file whose 28 field bytes are all 0 (`none.flt`), or with no byte at all |
+| 4 | Faults file ACTIVE | at the end of every reset (`areset`'s fall) while an accepted file with some field byte set is loaded |
+
+(`fault_file.vhd:115-124`, `:175-191`.)
+
+- **The popup at every reset is the one to count on** (ruling PB22).
+  Main_MiSTer drops a popup that arrives while the OSD is open, and a
+  file is loaded from the OSD. So "loaded" is often lost, and "ACTIVE"
+  at the next F10 is the one seen. Mike was told on
+  2026-11-30 and may override it: showing it only at the first reset
+  after a load would be one flag.
+- **No popup at a reset means no file's faults were latched,** with the
+  one exception of corner 1 below.
+- **"REFUSED" and "no faults" while the Atari runs don't mean nothing is
+  in force.** They describe the file. The latched vector changes only
+  while `areset` is high (`fault_config.vhd:158`), so the faults of a
+  file loaded and latched earlier keep acting until the next reset. That
+  reset then takes nothing from the file. The same holds for "loaded": the
+  new file acts from the next reset.
+- **"ACTIVE" is about the file's bytes, not `any_fault`.** A file that
+  sets only a "value only" byte (say `F_EMPTY` alone) shows "loaded" and
+  "ACTIVE", though by itself it faults nothing: it sets the bus model for
+  whatever the menu picks (`fault_file.vhd:117`, `:182`).
+- **A download's popup wins over a reset's in the same clock,** and a
+  reset that ends during a download raises nothing, since `valid` and
+  `refused` are both 0 then (`:44-49`).
+- **Two popups in two clocks in a row are one popup.** If `areset` falls
+  in the clock after a download ends, `INFO_REQ` is high for two clocks:
+  one rising edge, so `hps_io` shows the first, the download's
+  (`:51-54`; `tb_fault_file`'s `adjacent_clock`).
+
+**The one-clock corners** (ruling PB27; `tb_fault_config`'s
+`popup_and_latch`, `sim/tb_fault_config.vhd:1133`). `fault_file` judges
+"ACTIVE" at `areset`'s fall; `fault_config` latches `FILE_FAULTS` on each
+clock `areset` is high. They part in two cases, both pinned as they are
+and not closed:
+
+1. **A download starts in a reset's last clock.** The latch has the file
+   as it stood. `fault_file`'s `valid` is 0 by `areset`'s fall, so no
+   "ACTIVE" comes. This is the one case of a file's faults in force with
+   no popup, and it lasts until the next reset.
+2. **A download ends in a reset's last clock.** The reset ran with the
+   file still loading, so the latch has 0. The download's popup and the
+   reset's are back to back: one edge, "loaded", not "ACTIVE". Nothing is
+   in force until the next reset, which says "ACTIVE".
+
+Both err on the safe side: "ACTIVE" never shows with nothing in force.
+And neither happens in use: Main_MiSTer sends an `FC` file before its
+reset pulse (fact 1 of 16.3), and a load from the menu happens with the
+Atari running. Only a hand-timed download during a reset gets there.
+
+### 16.5 The menu and the file together
+
+Both apply (ruling PB19). On each clock with `areset` high the latch
+takes `merge_faults(file, menu)` (`fault_inject.vhd:364-436`;
+`fault_config.vhd:164`):
+
+| Fields | Rule |
+|---|---|
+| `F_FLAGS0`, `F_FLAGS1`, `F_OS_OUT`, the OS, cartridge and bus stuck masks, `F_CART_OPEN`, `F_RAM_MISSING`, `F_RAM_FLAKY_AT`, `F_RAM_FLAKY` | ORed |
+| the RAM stuck group: `F_RAM_STUCK_AT`, `F_RAM_STUCK0`, `F_RAM_STUCK1` | the file's three bytes if the file's `F_RAM_STUCK_AT` is not 0, else the menu's (ruling PB20) |
+| the OS flaky group: `F_OS_FLAKY_AT`, `F_OS_FLAKY` | the file's two bytes if the file's `F_OS_FLAKY_AT` is not 0, else the menu's (PB20) |
+| `F_VCOUNT`; each 2-bit half of `F_PIA_SEL` | the menu's if it is not 0, else the file's |
+| `F_PIA_LATE` | the menu's if the menu holds A1, else the file's |
+| `F_CART_BYTE` | the file's if the file has `B_CART_BYTE`, else the menu's |
+| `F_NOISE`, `F_RAM_FLAKY_START` | the file's: no menu pick sets them |
+| `F_EMPTY` | the file's if the file has any byte set, else the menu's (ruling PB21) |
+
+- **A group is one fault, so it is never mixed (PB20).** The Part B
+  plan's first text ORed the RAM stuck and OS flaky bytes. That would
+  have made a fault neither side named: the menu's bit in the file's
+  banks. A proof must be able to name its faults, so the file's group
+  replaces the menu's. To have both, put both in the file.
+- **The rule is keyed on the `_AT` byte.** So a file group that does
+  nothing, `F_OS_FLAKY_AT` set with `F_OS_FLAKY` 0, still overrides the
+  menu's OS flaky pick (`fault_inject.vhd:394-396`), and the same for the
+  RAM stuck group (`:385-388`). `flt.py` doesn't write such a group
+  (16.2).
+- **The menu's "Empty reads" is ignored while a file with any byte set
+  is loaded (PB21).** The file owns the bus model. Mike may change the
+  line and see nothing change. "Any byte" includes the "value only" ones
+  and `F_EMPTY` itself (`:430`); with `none.flt`, or no file, the menu's
+  line applies as before.
+- **The file is not gated by `fault_ok`.** The clear at core load is for
+  the menu's picks only (`fault_config.vhd:158-164`;
+  `file_needs_no_fault_ok`).
+- **A reset during a download latches no part of a file:**
+  `FILE_FAULTS` is 0 while one loads (`reset_mid_download`).
+
+### 16.6 N13: the 130XE's floating bus
+
+"Like hardware" (`F_EMPTY` = 0) reads a random byte on a 400/800 and $FF
+on an XL/XE (`fault_inject.vhd:782-784`). An XE's bus floats, so the
+130XE configuration should read a random byte too.
+
+- **The rule is in the latch, not in the block.** If `XE` is 1 and the
+  merged `F_EMPTY` is 0, the latch stores 3, "random"
+  (`fault_config.vhd:165-167`). `fault_inject` didn't change for it.
+- **`XE` is "XL/XE with RAM XL at 128K"**: `~menu_mode800 &
+  (status[15:13] == 3'd1)` (`Atari800.sv:645`; ruling PB23). No status
+  bit is free to name the machine, and 128K is how the 130XE
+  configuration is set up. An 800XL set to 128K therefore reads a
+  floating bus too, unless `F_EMPTY` or the menu's "$FF" says otherwise.
+- **A 130XE setup always latches `F_EMPTY` = 3, fault or no fault.** With
+  no fault that changes nothing: `F_EMPTY` is "value only", `any_fault`
+  stays false and the block is a wire (`xe_like_hw`, `xe_no_fault`).
+- **The menu's "$FF" can't override it while a file is loaded.** With a
+  file whose `F_EMPTY` is 0, the merge takes the file's 0 and ignores the
+  menu's line (PB21), and then N13 turns the 0 into 3. PB23's "unless the
+  menu's $FF overrides" holds only with no file, or `none.flt`. To have
+  $FF on a 130XE with a file, set `F_EMPTY` = 2 in the file.
+
+### 16.7 The new faults, N1 to N14
+
+"Block" lines are `fault_inject.vhd`'s; "core" lines are
+`atari800core.vhd`'s. Every read fault acts on the reads the CPU and
+ANTIC make, and on nothing the HPS reads.
+
+| | Fault | Field | What it does | Where |
+|---|---|---|---|---|
+| N1 | Several RAM bits at once (a 16Kx4 or 64Kx4 DRAM) | `F_RAM_STUCK_AT`, `F_RAM_STUCK0`, `F_RAM_STUCK1` | on a base RAM read in a bank of the mask, the bits of `STUCK0` read 0 and the bits of `STUCK1` read 1 | read path; block `:804`, `:849-856`, `:886-887` |
+| N2 | A bit stuck by read source | `F_OS_STUCK0/1`, `F_CART_STUCK0/1`, `F_BUS_STUCK0/1` | the same two masks on every OS ROM read (the self-test ROM included), on every cartridge read, or on every read whatever its source | read path; block `:849-856`, `:889-890` |
+| N3 | A cartridge line open; a cartridge byte that varies | `F_CART_OPEN`; `B_CART_BYTE` with `F_CART_BYTE` | on a cartridge read each bit of the mask takes that bit of the empty value; the byte at the offset reads a new random byte each time | read path; block `:848`, `:883-884`; `:817`, `:828` |
+| N4 | The cartridge not seen | `B_TRIG3_LOW` | on an XL/XE only: TRIG3 ($D013, and every $20 up the page) reads bit 0 = 0 | read path; block `:834`, `:876-878` |
+| N5 | PORTB bit 0 held low: the OS ROM switched out | `B_PB0_LOW` | the MMU sees PB0 = 0. The PIA's own readback is unchanged | block `:938`; core `:759`, `:769` |
+| N6 | GTIA not there | `B_GTIA_OUT` | page $D0's reads are empty reads; GTIA's write enable is held off, so it keeps its reset state; the colour is 0; the speaker is held at rest | block `:814`, `:926`, `:928`, `:930`; core `:781`, `:835`, `:839`, `:760` |
+| N7 | SEROUT dead | `B_SEROUT_DEAD` | POKEY's serial out is held at 1, the line's idle level. POKEY itself works | block `:939`; core `:486`, `:761` |
+| N8 | The sound path dead | `B_AUDIO_MUTE` | `AUDIO_L` and `AUDIO_R` are 0: POKEY, the words and the speaker are all lost from the output | `fault_config.vhd:174`; `Atari800.sv:609-610` |
+| N9 | The video buffer dead | `B_VIDEO_OFF` | the colour is 0; nothing else. The chips work | block `:717`, `:930`; core `:760` |
+| N10 | A RAM fault that starts warm | `F_RAM_FLAKY_AT`, `F_RAM_FLAKY`, `F_RAM_FLAKY_START` | once the seconds counter has reached `START`: on a base RAM read in a bank of the mask, the bits of `F_RAM_FLAKY` are inverted on a random half of the reads | read path; block `:674`, `:840`, `:843` |
+| N11 | Supply noise | `F_NOISE` = n | on any read, with chance 2^-n, one data bit chosen at random is inverted | read path; block `:701-703`, `:841`, `:844` |
+| N12 | RDY held after a WSYNC write | `B_RDY_HELD` | after a write to WSYNC ($D40A, and every $10 up the page), RDY into the CPU is 0 until the next reset: the CPU stops | block `:770-779`, `:934`; core `:431`, `:759` |
+| N13 | The XE's bus floats | (none: `XE`) | 16.6 | `fault_config.vhd:165-167` |
+| N14 | ANTIC not there | `B_ANTIC_OUT` | page $D4's reads are empty reads; ANTIC's write enable is held off, so it keeps its reset state; RDY into the CPU is always 1; the colour is 0 | block `:815`, `:927`, `:934`, `:717`; core `:441`, `:431` |
+
+Notes on single faults:
+
+- **"Not there" is built as "POKEY out" was** (Part B plan, decision 8):
+  the chip's page reads empty and its write enable is held off, so the
+  chip stays in its reset state. The chip files don't change.
+- **GTIA's speaker rests at 0** (ruling PB9). `GTIA_SOUND` is `not
+  CONSOL_OUT(3)`, and GTIA's reset sets its CONSOL outputs to 1
+  (`gtia.vhdl:677`), so the rest level is 0, and "GTIA not there" holds
+  0 (`fault_inject.vhd:928`). The Part B plan's table says 1; the code
+  and its test are right.
+- **"GTIA not there" beats the collisions and TRIG3; "ANTIC not there"
+  beats VCOUNT and RDY held.** An empty read replaces the byte before a
+  register's own fault is looked at (16.8), and `RDY_OUT` is 1 with
+  `B_ANTIC_OUT` whatever `B_RDY_HELD` says (`:934`).
+- **"ANTIC not there" is "no DMA, no NMI", with two exceptions.** With
+  DMACTL and NMIEN at their reset value 0, ANTIC fetches no display data
+  and raises no DLI or VBI, and never holds RDY for WSYNC. But:
+  - its memory refresh cycles go on (`antic.vhdl:1099-1102`), so the CPU
+    still loses those cycles on every line; and
+  - on a 400/800 the Reset key's NMI still comes: `RNMI_N` reaches the
+    NMI output past NMIEN (`antic.vhdl:1124`).
+
+  So the core's cycle count per line differs from a simulator model with
+  no ANTIC at all (Part B Task 5's review).
+- **With VBXE on, "video off" blanks only GTIA's index.** The tap is on
+  GTIA's colour output, an index, before the palette. VBXE takes the
+  same faulted `COLOUR` (`atari800core.vhd:578`) and makes its own
+  picture: its overlay and its palette still show. The setup of 11.1 has
+  VBXE Disabled, and there the picture is black (Part B Task 6's review).
+- **RDY falls one machine cycle sooner than the real ANTIC's** (ruling
+  PB28). The real one lowers RDY a cycle and a half after the WSYNC
+  write (`antic.vhdl:1695`); the block does it from the next clock. RDY
+  then stays low for ever, so the CPU stops at the same `STA WSYNC`
+  either way. RDY never stops a 6502 write cycle (`cpu.vhd:118`), so the
+  CPU stops at its next read; a simulator model of N12 must do the same.
+- **PB0 low changes the MMU's view only.** The tap feeds
+  `PORTB_OPTIONS`, which is 0 on a 400/800 in any case
+  (`atari800core.vhd:763-772`), so N5 does nothing there. `PORTB_OUT <=
+  PORTB_OUT_INT` (`:913`) stays raw: in XL mode it loops back into the
+  PIA's port B input (`atari800core_simple_sdram.vhd:242`), and the CPU
+  must read back what it wrote.
+- **`B_AUDIO_MUTE` is latched like every fault** and acts outside the
+  block. Inside the block it only counts as a fault (ruling PB16).
+
+### 16.8 Several faults on one read; time
+
+**The order** (`fault_inject.vhd:506-519`, `:858-893`):
+
+1. The whole byte. An empty read replaces it: a missing RAM bank, an OS
+   chip out, POKEY, PIA, GTIA or ANTIC out, or the core's own empty read
+   while any fault is on. Otherwise a register's own fault does: RANDOM,
+   a PIA DDR, the collisions, VCOUNT, TRIG3, the cartridge byte.
+2. The inversions: the flaky OS bits, the flaky RAM bits, the noise.
+3. The cartridge's open lines, which take the empty value's bits.
+4. The stuck masks of the read's source: RAM, OS ROM or cartridge.
+5. The bus's stuck masks.
+
+So a stuck line holds even on an empty read (`order_empty_then_stuck`).
+
+- **A bit in both masks of a stuck pair reads 1.** "At 1" wins in all
+  four pairs (`:886-887`, `:889-890`; `stuck_pairs`). The bus's pair is
+  applied last, so the bus's "at 0" beats a source's "at 1". `flt.py`
+  refuses a bit in both masks of one pair (16.2).
+- **Noise and a flaky bit can cancel in one read.** Step 2 is an XOR of
+  the three (`:842-845`). When the noise picks a bit that the flaky group
+  is inverting on that same read, the bit is inverted twice and reads
+  true. With one flaky bit that is one of its inverted reads in 8 x 2^n.
+  It is what
+  two independent flips on one line give, and no check should count on
+  both showing.
+- **The LFSR's bits are kept apart** so the faults stay independent
+  (`lfsr_bits`, `independent_fields`; section 7).
+
+**Time is one seconds counter** (`:733-750`; Part B plan, decision 7).
+
+- It counts `ENABLE_179` pulses, machine cycles, so it runs at machine
+  time whatever the CPU's speed. `CYCLES_PER_SECOND` is 1,789,772: a
+  second on NTSC, 1.009 s on PAL.
+- It has 16 bits and stops at 65535 (18.2 hours). It is 0 while
+  `areset` is high and starts again at each such reset. On a 400/800, F9
+  doesn't restart it.
+- `F_PIA_LATE` (8 bits) and `F_RAM_FLAKY_START` (16 bits) are compared
+  with it: the fault is on once the counter is at or past the value
+  (`:674`, `:723-724`).
+- **A large `F_RAM_FLAKY_START` looks like no fault, and isn't quite.**
+  Until the start no RAM read is touched. But `F_RAM_FLAKY_AT` and
+  `F_RAM_FLAKY` are set, so `any_fault` is true from the reset, and the
+  core's own empty reads are already on `F_EMPTY`'s model (5.4). On a
+  400/800 with "like hardware" they read random bytes from the first
+  cycle, where a machine with no fault reads the last bus byte. A check
+  that compares the time before the start with a no-fault run must allow
+  for that.
+
+### 16.9 What counts as a fault
+
+One rule (ruling PB16): any byte of the vector that is not "value only"
+makes `any_fault` true (`fault_inject.vhd:282-294`, `:490-495`), and
+while it is true the core's own empty reads follow `F_EMPTY`'s model.
+That includes:
+
+- a flag that changes only an output: `B_SEROUT_DEAD`, `B_VIDEO_OFF`,
+  `B_PB0_LOW`, `B_RDY_HELD`;
+- `B_AUDIO_MUTE`, which the block doesn't act on at all;
+- a fault that hasn't started yet (16.8);
+- `B_CART_BYTE` with an offset no cartridge read reaches (16.2);
+- `B_TRIG3_LOW` or `F_OS_OUT` on the machine type they ignore;
+- an encoding that does nothing: `F_PIA_SEL` = $01, $04 or $05, or a
+  mask whose `_AT` byte is 0 (ruling PB24).
+
+One rule beats a list of exceptions, and the cost is the last line: a
+hand-made file can change empty reads without faulting anything else.
+
+### 16.10 What stays raw
+
+The safety rule of section 8 is kept by wiring. Seven lines of
+`atari800core.vhd` stay on the raw signals, and `sim/check_static.py
+wiring` fails if one of them moves (ruling PB12):
+
+| Line | Why |
+|---|---|
+| `PBI_SNOOP_DATA <= MEMORY_DATA;` (`:405`) | everything the HPS reads |
+| `gtia_mirror` `WR_EN => GTIA_WRITE_ENABLE` (`:885`) and `antic_mirror` `WR_EN => ANTIC_WRITE_ENABLE` (`:895`) | the freezer's copies of the registers |
+| `mmu1` `GTIA_WR_ENABLE` (`:705`) and `ANTIC_WR_ENABLE` (`:708`) | the decoder's own outputs |
+| `PORTB_OUT <= PORTB_OUT_INT;` (`:913`) | it loops back into the PIA (16.7) |
+| `rdy_out <= antic_rdy;` (`:923`) | the core's RDY output |
+
+Every tap goes through `fault1` and nowhere else. ANTIC's and GTIA's
+`RESET_N` is the same signal as POKEY's, the PIA's and `fault1`'s, so
+"not there" holds from the reset that latches it (Part B Task 5's
+review).
+
+### 16.11 Checks and tests
+
+- `python sim/run.py`: four testbenches under GHDL, `--std=93c`:
+  `tb_fault_inject`, `tb_address_decoder_tags`, `tb_fault_config`,
+  `tb_fault_file`.
+- `python sim/check_static.py`: six checks.
+  - `tags`, `bits`: as before Part B.
+  - `wiring`: 24 signals, 57 uses, `fault1`'s 36 ports, the seven raw
+    lines. It reads `fault_inject`'s entity, so a port the instance
+    leaves out fails here and not at elaboration.
+  - `confstr`: the Faults page, the `FC1` entry as the only file entry
+    with index 1, and the `I` entry. Task 8a added Main_MiSTer's own
+    rule: CONF_STR split on `;` has exactly one entry whose first
+    character is `I`.
+  - `flt`: `flt.py` against the package and the testbenches (16.2).
+  - `loadpath`: index 1 kept off the DMA; the two instances' ports; each
+    new wire declared and used exactly where expected.
+- `python sim/flt.py --selftest`.
+
+### 16.12 Still to do
+
+- **Task 8b: the full builds,** behind the gate (10.2). Both revisions on
+  Quartus 25.1 in clean copies, the comparison of 10.1 with `fault_file`
+  added, the rows for section 10's Builds table, and timing through
+  `fault1` (5.1). It also makes the test files for Task 9 with `flt.py`.
+- **Task 9: Mike's hardware steps,** in the Part B plan. Ruling PB15
+  changes its step 7 and moves its N13 bullet to Part A's checklist; the
+  plan's text doesn't have that change yet.
+- **Results** go here once Task 9 has run.
