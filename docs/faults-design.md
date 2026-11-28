@@ -743,37 +743,43 @@ After each rebase:
 
 The pick: A with E.
 
-## 14. Open questions for Mike
+## 14. Mike's answers (2026-11-27)
 
-1. **Two at once** (one RAM fault, one chip or ROM fault): enough? Or does
-   he want two chip faults together (POKEY out and PIA out, say)?
-2. **The $F000 chip out**: keep it (it shows only a dark screen, as a real
-   800 would) or drop it?
-3. **RAM faults**: the base 64K only, as designed, or the 130XE's extended
-   banks too (sim.py's `--stuck xN`)?
-4. **The cartridge byte**: which byte (bank and offset; padding the dead
-   test never runs), and what should the suite say about it? Or drop it?
-5. **"Like hardware" on an XL/XE**: $FF comes from Altirra's help, not a
-   measurement. Right for his 800XL?
-6. **A fault that starts later**: a "from 30 s" variant of the PIA A1 fault
-   (sim.py's `--piaaat 30`, which `rid-pia-a1` uses)? It could be a
-   one-bit "starts: at power-on / after 30 s" option for any chip fault,
-   with a timer in the block, if a status bit is found for it.
-7. **GTIA**: all 16 collision registers read 0, as designed, or only
-   P0PF-P3PF, as sim.py?
-8. **VCOUNT**: are stuck at 0, stuck at 200 and tops at 128 the values he
-   wants?
-9. **A saved fault**: if he saves settings with a fault on, it comes back
-   at the next core load, as designed. Or should the core clear the fault
-   fields at load (`hps_io`'s `status_set`)?
-10. **Random**: free-running, so each run differs (as designed), or
-    repeatable from reset?
-11. **POKEY's timer faults** also stop the timer's IRQ, which sim.py
-    doesn't model (it has no IRQs). That's the hardware's behaviour; any
-    reason not to?
+Mike approved the design: "add 4 back. and I approve". The coordinator's
+proposed answers stand, except 4, which Mike put back in.
+
+1. **Two at once** (one RAM fault, one chip or ROM fault): enough.
+2. **The $F000 chip out**: kept, though it shows only a dark screen, as a
+   real 800 would.
+3. **RAM faults**: the base 64K first. The 130XE's extended banks
+   (sim.py's `--stuck xN`) come later.
+4. **The cartridge byte: kept** (Mike: "add 4 back").
+   - The byte sits in padding that test 1's cartridge self-check reads (its
+     CRC32 covers each code bank's $A000-$BEFF) and nothing executes.
+   - The plan finds such a byte in the build's listings, for example the
+     last unused byte before a code bank's tail, and fixes `CART_OFFSET`
+     to it. Each read returns a new random byte.
+   - Expected result: test 1's item 6, "this program's own copy fails its
+     CRC32", every run or nearly.
+5. **"Like hardware" on an XL/XE**: $FF, from Altirra's help. It stays a
+   menu choice, so other readings can be tried.
+6. **A fault that starts later**: all 15 free status bits are in use, so
+   the "from 30 s" variants go into the chip list's spare entries as
+   "PIA A1 pin at 0 from 30 s" and "PIA A1 pin at 1 from 30 s" (sim.py's
+   `--piaaat 30`). A counter in the block starts at the cold reset.
+7. **GTIA**: all 16 collision registers read 0 in their low four bits, as
+   designed. That is wider than sim.py's P0PF-P3PF; the comparison table
+   says so.
+8. **VCOUNT**: stuck at 0, stuck at 200, and tops at 128.
+9. **A saved fault: cleared at core load** (`hps_io`'s `status_set`), so a
+   session never starts in a fault by surprise. Faults are picked fresh
+   each time.
+10. **Random**: free-running, so each run differs, as a real floating bus
+    does.
+11. **POKEY's timer faults** also stop the timer's IRQ: fine, that's the
+    hardware's behaviour.
 12. **The core's own empty reads** (RAM above the configured size, unused
-    I/O pages): leave them as upstream has them (the last bus byte), or
-    make them follow "Empty reads" too?
+    I/O pages) follow "Empty reads" too.
 
 ## 15. Work order
 
