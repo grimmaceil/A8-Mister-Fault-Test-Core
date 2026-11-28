@@ -11,11 +11,14 @@ make  writes a file with the named fields set and every other field 0. A
       0x hex. A field of more than one byte (CART_BYTE, RAM_FLAKY_START)
       takes one number, stored low byte first. make refuses a value with a
       bit outside the field's "may set" mask, and an encoding that is not
-      canonical (see canonical()). Each --raw then sets one byte of the
-      finished file, at a file offset 0-47, to a value 0-255, with no
+      canonical (see why_not_canonical()). Each --raw then sets one byte of
+      the finished file, at a file offset 0-47, to a value 0-255, with no
       check and without changing the sum: it is how a wrong file is made
       on purpose (bad-version.flt is "--raw 4=2"; ruling PB18). A field or
-      a --raw offset given twice is refused.
+      a --raw offset given twice is refused. If --raw makes a file the
+      core takes that is not canonical, make prints the "not canonical:
+      ..." line after the file's own. Its exit code: 0 for a file written;
+      2 for anything refused, and for a path that can't be written.
 show  prints what the core would do with the file (check()) and the fields
       that are not 0. Its exit code: 0 for a canonical file the core
       takes; 1 for a file the core refuses; 2 for a file that can't be
@@ -37,10 +40,10 @@ bytes is not refused: it means "no faults".
 
 The writer is stricter than the core (rulings PB24, PB25, PB26). The core
 takes any file that passes check(), and applies whatever it says. pack()
-writes canonical encodings only: canonical() has the rules. They keep out
-a byte that does nothing but still counts as a fault in the core (where
-any fault switches empty reads to F_EMPTY's model), a stray bit, a value
-with nothing to use it, and a data bit stuck both ways. The diag repo's
+writes canonical encodings only: why_not_canonical() has the rules. They
+keep out a byte that does nothing but still counts as a fault in the core
+(where any fault switches empty reads to F_EMPTY's model), a stray bit, a
+value with nothing to use it, and a data bit stuck both ways. The diag repo's
 mkfaults.py copies these rules.
 """
 
@@ -118,7 +121,7 @@ def body_masks():
     return masks
 
 
-def canonical(fields):
+def why_not_canonical(fields):
     """Why the fields ({name: value}) are not a canonical encoding, or None.
 
     The core doesn't refuse any of these; this writer does, and show marks
@@ -160,8 +163,8 @@ def pack(fields, raw=None):
     """The 48 bytes of a file with these fields ({name: value}; the rest 0).
 
     ValueError for an unknown name, a value outside its field's mask, or
-    an encoding that is not canonical (canonical()). raw ({file offset: byte}) is applied last, with no
-    check and no new sum.
+    an encoding that is not canonical (why_not_canonical()). raw ({file
+    offset: byte}) is applied last, with no check and no new sum.
     """
     body = bytearray(BODY_LEN)
     for name, value in fields.items():
@@ -171,7 +174,7 @@ def pack(fields, raw=None):
         if not isinstance(value, int) or value < 0 or value & ~mask:
             raise ValueError(f"{name} = {value!r}: outside its mask ${mask:0{2 * length}X}")
         body[idx:idx + length] = value.to_bytes(length, "little")
-    why = canonical(fields)
+    why = why_not_canonical(fields)
     if why:
         raise ValueError(f"not canonical: {why}")
     data = bytearray(MAGIC + bytes([VERSION, BODY_LEN]) + (sum(body) & 0xFFFF).to_bytes(2, "little") + body)
@@ -247,9 +250,18 @@ def cmd_make(args):
     except ValueError as e:
         print(f"make: {e}")
         return 2
-    with open(out, "wb") as f:
-        f.write(data)
-    print(f"{out}: {len(data)} bytes, {check(data)[1]}")
+    try:
+        with open(out, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        print(f"make: {out}: {e.strerror or e}")
+        return 2
+    ok, why = check(data)
+    print(f"{out}: {len(data)} bytes, {why}")
+    if ok:   # only --raw can get one past pack()
+        why = why_not_canonical(unpack(data))
+        if why:
+            print(f"    not canonical: {why}")
     return 0
 
 
@@ -270,8 +282,9 @@ def cmd_show(args):
         for name, _, length, _ in FIELDS:
             if name in fields:
                 print(f"    {name} = ${fields[name]:0{2 * length}X}")
-        if canonical(fields):
-            print(f"    not canonical: {canonical(fields)}")
+        why = why_not_canonical(fields)
+        if why:
+            print(f"    not canonical: {why}")
             return 3
     return 0 if ok else 1
 
@@ -355,7 +368,7 @@ def selftest():
     raw.update({6: sum(masks) & 0xFF, 7: sum(masks) >> 8})
     data = pack({}, raw)
     assert sum(masks) > 0xFF and check(data) == (True, "accepted")
-    assert unpack(data) == full and canonical(full)
+    assert unpack(data) == full and why_not_canonical(full)
     data = pack({"OS_STUCK0": 0xFF, "CART_STUCK1": 0xFF})   # and one pack() writes: $01FE
     assert data[6:8] == bytes([0xFE, 0x01]) and check(data) == (True, "accepted")
 
@@ -375,7 +388,7 @@ def selftest():
             refuses({"PIA_SEL": sel}, "not canonical: PIA_SEL")
         else:
             assert check(pack({"PIA_SEL": sel}))[0]
-    assert [s for s in range(16) if canonical({"PIA_SEL": s})] == [1, 4, 5, 6, 7, 9, 13]
+    assert [s for s in range(16) if why_not_canonical({"PIA_SEL": s})] == [1, 4, 5, 6, 7, 9, 13]
     refuses({"OS_FLAKY": 1}, "no place to apply")
     refuses({"OS_FLAKY_AT": 4}, "no bit to apply")
     refuses({"RAM_STUCK0": 8}, "no place to apply")
@@ -404,13 +417,13 @@ def selftest():
     pack({"RAM_STUCK_AT": 1, "RAM_STUCK0": 0x10, "RAM_STUCK1": 0x08, "OS_STUCK0": 0x0F, "OS_STUCK1": 0xF0,
           "CART_STUCK0": 1, "CART_STUCK1": 2, "BUS_STUCK0": 0x40, "BUS_STUCK1": 0x02})
     pack({"OS_STUCK0": 0x01, "CART_STUCK1": 0x01, "BUS_STUCK1": 0x01})   # the same bit in different pairs
-    # the core doesn't refuse any of them: check() takes one made raw, and canonical() names it
+    # the core doesn't refuse any of them: check() takes one made raw, and why_not_canonical() names it
     for offset, value in ((8 + 2, 0x01), (8 + 8, 0x01), (8 + 3, 30), (8 + 14, 5), (8 + 26, 9)):
         data = pack({}, {offset: value, 6: value})
-        assert check(data) == (True, "accepted") and canonical(unpack(data)), offset
+        assert check(data) == (True, "accepted") and why_not_canonical(unpack(data)), offset
     data = pack({}, {8 + 17: 0x42, 8 + 18: 0x42, 6: 0x84})
-    assert check(data) == (True, "accepted") and "BUS_STUCK0" in canonical(unpack(data))
-    assert canonical(unpack(REFERENCE_BYTES)) is None and canonical(unpack(NONE_BYTES)) is None
+    assert check(data) == (True, "accepted") and "BUS_STUCK0" in why_not_canonical(unpack(data))
+    assert why_not_canonical(unpack(REFERENCE_BYTES)) is None and why_not_canonical(unpack(NONE_BYTES)) is None
 
     # the commands' exit codes: show 0, 1, 2, 3; make refuses a field or a --raw offset given twice
     import contextlib
@@ -424,8 +437,21 @@ def selftest():
             assert f.read() == REFERENCE_BYTES
         assert cmd_show([name]) == 0
         assert cmd_make([name, "FLAGS0=0x90", "--raw", "4=2"]) == 0 and cmd_show([name]) == 1
-        assert cmd_make([name, "--raw", "11=30", "--raw", "6=30"]) == 0 and cmd_show([name]) == 3
-        assert "not canonical: PIA_LATE" in out.getvalue()
+        # make --raw says so when the file it was told to write is not canonical; still exit 0
+        assert cmd_make([name, "--raw", "11=30", "--raw", "6=30"]) == 0
+        assert out.getvalue().endswith("accepted\n    not canonical: PIA_LATE set without PIA_SEL & $08: nothing uses it\n")
+        said = len(out.getvalue())
+        assert cmd_show([name]) == 3 and "not canonical: PIA_LATE" in out.getvalue()[said:]
+        said = len(out.getvalue())
+        assert cmd_make([name, "FLAGS0=0x90", "--raw", "8=0x91"]) == 0   # refused by the core: no such line
+        assert "not canonical" not in out.getvalue()[said:] and "refused" in out.getvalue()[said:]
+        said = len(out.getvalue())
+        assert cmd_make([name, "FLAGS0=0x90"]) == 0 and "not canonical" not in out.getvalue()[said:]
+        # a path that can't be written: exit 2 and one line, no traceback
+        said = len(out.getvalue())
+        assert cmd_make([os.path.join(d, "no-such-dir", "t.flt"), "FLAGS0=0x90"]) == 2
+        assert out.getvalue()[said:].startswith("make: ") and out.getvalue()[said:].count("\n") == 1
+        assert cmd_make([d, "FLAGS0=0x90"]) == 2                          # a directory
         assert cmd_show([os.path.join(d, "missing.flt")]) == 2 and "show: " in out.getvalue()
         os.remove(name)
         assert cmd_make([name, "--raw", "4=2", "--raw", "4=3"]) == 2 and "--raw offset 4 is given twice" in out.getvalue()
