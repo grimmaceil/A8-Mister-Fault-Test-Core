@@ -51,6 +51,9 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
       - Part B's Task 6, the taps of Task 5. fault1's port map names every
         port of the entity fault_inject, read from fault_inject.vhd (36):
         a port the instance leaves out fails here, not at elaboration.
+        The entity's whole port list is read and split on ';' (Part B's
+        Task 7), so two ports on one line are two ports, and a piece that
+        can't be read as a port fails.
         Each new _F or _RAW signal is in two places, the block and one
         chip port or assignment: ANTIC_WRITE_ENABLE_F (antic1 WR_EN),
         GTIA_WRITE_ENABLE_F (gtia1 WR_EN), ANTIC_RDY_F (cpu6502 RDY),
@@ -125,6 +128,23 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         CHIP_LABELS has its constant. So the menu and the block agree on
         every code.
 
+      - Part B's Task 7, the faults file's entry and the popups.
+        - Page 6 holds LOAD_ENTRY, "P6FC1,FLT,Load faults;", after the two
+          note lines and their "P6-;", and a "P6-;" after it (P6_PAGE). An
+          FC entry takes no status bit: Main_MiSTer remembers the file's
+          name itself and sends the file again at each core load.
+        - Every file entry (F, FS, FC) of CONF_STR names its index: one
+          with none takes its place in the menu as its index. With the
+          macro, the only one with index 1 is LOAD_ENTRY, from inside the
+          `ifdef; without it, none.
+        - Its line fits the OSD: " " + the label + " *.FLT" (as menu.cpp
+          writes it) is at most OSD_TEXT_COLS columns.
+        - Exactly one string of the whole file starts "I,": INFO_ENTRY, in
+          CONF_STR, inside the `ifdef. It has four texts, each 1 to 28
+          characters with no ',' or ';' inside, in the order of
+          fault_file.vhd's INFO codes: INFO_LOADED = 1, INFO_REFUSED = 2,
+          INFO_NOFAULTS = 3, INFO_ACTIVE = 4 (read from the file).
+
 bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       Atari800.sv (its `else counts as outside), comments aside, nothing
       touches the Faults page's status bits, 107-109 and 116-127:
@@ -158,6 +178,43 @@ flt  (Part B's Task 2; ruling PB7) The faults file's format has three
         tested with, are flt.py's REFERENCE_BYTES and NONE_BYTES, and
         flt.py packs and accepts both.
       The summary is "<field bytes> bytes, <fields> fields".
+
+loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
+      reach fault_file and never the HPS DMA or the SDRAM, and the Atari800
+      revision (no macro) is upstream. In Atari800.sv, comments aside and
+      with spacing free:
+      - "PBI_SNOOP_DATA <= MEMORY_DATA;" is in atari800core.vhd, once: the
+        HPS reads the raw bus.
+      - The instances "fault_file fault_file ( ... );" and "fault_config
+        fault_config ( ... );" are each there once, every line inside the
+        `ifdef, and their connections are exactly FAULT_FILE_MAP and
+        FAULT_CONFIG_MAP. Each names every port of its entity, read from
+        the .vhd file: a port left out fails here, not at elaboration. So
+        DOWNLOAD is "ioctl_download & fault_file_sel" and XE is
+        "~menu_mode800 & (status[15:13] == 3'd1)", the bits mode800 and
+        ram_config latch while areset is high (ruling PB23).
+      - Each wire of LOAD_WIRES is declared once inside an `ifdef and once
+        in its `else, there as a constant 0: fault_file_sel ("ioctl_index
+        == 8'd1" with the macro), ffile_faults, finfo_req, finfo,
+        faudio_mute.
+      - Each is used exactly where LOAD_USES says and nowhere else.
+        ffile_faults: fault_file's and fault_config's FILE_FAULTS only.
+        fault_file_sel: fault_file's DOWNLOAD and the download block's
+        condition. finfo_req and finfo: fault_file and hps_io's info_req
+        and info. faudio_mute: fault_config's AUDIO_MUTE and the two lines
+        that mute AUDIO_L and AUDIO_R.
+      - The download block's condition is DMA_GUARD, once and outside every
+        `ifdef, and no other line holds "(ioctl_download | ioctl_upload)".
+        Every "dma_req <=" is inside that if's begin ... end, exactly one
+        of them "dma_req <= 1;", and the DMA's request is still
+        ".HPS_DMA_REQ(sdram_erased ? dma_req : sdram_erase_req),". So an
+        index 1 download takes the block's else (ioctl_wait <= 0) and asks
+        the DMA for nothing.
+      - No line inside an `ifdef names ioctl_, dma_ or sdram (any case),
+        but for HPS_ALLOWED: the select's declaration and fault_file's
+        DOWNLOAD, WR and DATA.
+      - files800.qip compiles rtl/fault_file.vhd, once, ahead of
+        rtl/fault_config.vhd.
 """
 
 import bisect
@@ -486,20 +543,44 @@ class VhdlFile:
         return found
 
 
-def entity_ports(rel, entity):
-    """The entity's ports, name -> direction, from its declaration (lower case)."""
-    ports, inside = {}, False
-    head = re.compile(r"^\s*entity\s+" + entity + r"\s+is\b", re.I)
-    for l in (code(l) for l in read_lines(rel)):
-        if not inside:
-            inside = bool(head.match(l))
-        elif re.match(r"^\s*end\b", l, re.I):
+def entity_ports(rel, entity, problems):
+    """The entity's ports, name -> direction, from its declaration (lower case).
+
+    The whole port list is read, from "port (" to its matching ")", and split
+    on ';': two ports on one line are two ports. A piece that isn't
+    "<names> : <direction> ..." is a problem, never skipped."""
+    name = Path(rel).name
+    text = "\n".join(code(l) for l in read_lines(rel))
+    head = re.search(r"^[ \t]*entity\s+" + entity + r"\s+is\b", text, re.I | re.M)
+    if head is None:
+        return {}
+    stop = re.compile(r"^[ \t]*end\b", re.I | re.M).search(text, head.end())
+    limit = stop.start() if stop else len(text)
+    pm = re.compile(r"\bport\s*\(", re.I).search(text, head.end(), limit)
+    if pm is None:
+        return {}
+    depth, close = 1, None
+    for i in range(pm.end(), limit):
+        depth += (text[i] == "(") - (text[i] == ")")
+        if depth == 0:
+            close = i
             break
-        else:
-            m = ENTITY_PORT.match(l)
-            if m:
-                for name in m.group(1).split(","):
-                    ports[name.strip().lower()] = m.group(2).lower()
+    if close is None:
+        problems.append(f"{name}: entity {entity}: its port list has no closing ')'")
+        return {}
+    ports = {}
+    for piece in text[pm.end():close].split(";"):
+        if not piece.strip():
+            continue
+        m = ENTITY_PORT.match(piece)
+        if m is None:
+            problems.append(f"{name}: entity {entity}: a port that can't be read: {' '.join(piece.split())!r}")
+            continue
+        for port in m.group(1).split(","):
+            port = port.strip().lower()
+            if port in ports:
+                problems.append(f"{name}: entity {entity}: port {port.upper()} is declared twice")
+            ports[port] = m.group(2).lower()
     return ports
 
 
@@ -559,7 +640,7 @@ def check_wiring():
         for formal in sorted(set(got) - set(want)):
             problems.append(f"{core.name}: fault1: an association not in the brief: {formal} => {got[formal]}")
         # the entity itself: a port the instance leaves out must fail here, not at elaboration
-        ports = entity_ports(FAULT_INJECT, "fault_inject")
+        ports = entity_ports(FAULT_INJECT, "fault_inject", problems)
         if not ports:
             problems.append(f"{Path(FAULT_INJECT).name}: no 'entity fault_inject is' with ports")
         for name in ports:
@@ -681,12 +762,27 @@ P6_PAGE = [
     "P6-,  Test core: picks apply;",
     "P6-,  at F10 (XL/XE: F9 too);",
     "P6-;",
+    "P6FC1,FLT,Load faults;",   # Part B's Task 7: the faults file, ioctl index 1; it takes no status bit
+    "P6-;",
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
     "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
     "hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ]
+
+# Part B's Task 7. The faults file's entry, and the info popups' texts in INFO's order, 1 to 4
+# (fault_file.vhd's INFO_LOADED, INFO_REFUSED, INFO_NOFAULTS, INFO_ACTIVE).
+LOAD_ENTRY = "P6FC1,FLT,Load faults;"
+LOAD_INDEX = 1
+INFO_TEXTS = ["Faults file loaded", "Faults file REFUSED", "Faults file: no faults", "Faults file ACTIVE"]
+INFO_ENTRY = "I," + ",".join(INFO_TEXTS) + ";"
+INFO_CONSTS = ["INFO_LOADED", "INFO_REFUSED", "INFO_NOFAULTS", "INFO_ACTIVE"]
+INFO_CONST = re.compile(r'^\s*constant\s+(INFO_\w+)\s*:\s*std_logic_vector\s*\(\s*7\s+downto\s+0\s*\)\s*:=\s*'
+                        r'x"([0-9A-F]{2})"\s*;', re.I)
+FAULT_FILE = "rtl/fault_file.vhd"
+# a file entry: F, FS or FC, its index, its extensions, its label (Main_MiSTer: no index = the menu's position)
+FILE_ENTRY = re.compile(r"^(?:[dDhH][0-9A-V])*(?:P\d+)?F([SC]?)(\d*),([^,;]*)(?:,([^,;]*))?")
 
 STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 DIRECTIVE = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)")
@@ -890,7 +986,71 @@ def check_confstr():
         problems.append(f"{name}: two CHIP_ constants = {v}")
 
     menu_mask_order(lines, sides, problems)
+    load_and_info(lines, sides, start, end, fv, pv, problems)
     return not problems, f"{len(labels or [])} entries", problems
+
+
+def load_and_info(lines, sides, start, end, fv, pv, problems):
+    """Part B's Task 7: the faults file's entry (FC, index 1) and the info popups' entry."""
+    inside = f"inside `ifdef {MACRO}"
+    # every file entry names its index; index 1 is the faults file's alone
+    ones = []
+    for view, seq in (("with", fv), ("without", pv)):
+        for n, text, side, _ in seq:
+            m = FILE_ENTRY.match(text)
+            if m is None:
+                continue
+            if not m.group(2):
+                problems.append(f"{SV}:{n}: {text!r}: a file entry with no index takes its place in the "
+                                f"menu as its index, which could be {LOAD_INDEX}")
+            elif int(m.group(2)) == LOAD_INDEX and (n, text, side) not in ones:
+                ones.append((n, text, side))
+    if len(ones) != 1 or ones[0][1] != LOAD_ENTRY or ones[0][2] != "faults":
+        got = ", ".join(f"{SV}:{n}: {t!r}" for n, t, _ in ones) or "none"
+        problems.append(f"the file entries with index {LOAD_INDEX}: {got}; expected only {LOAD_ENTRY!r} {inside}")
+    m = FILE_ENTRY.match(LOAD_ENTRY)
+    if m.group(1) != "C" or m.group(4) is None:
+        problems.append(f"check_static.py: LOAD_ENTRY {LOAD_ENTRY!r} isn't an FC entry with a label")
+    else:
+        # menu.cpp: " " + the label, then " *." + the extension, in the OSD's 28 columns
+        shown = " " + m.group(4) + " *." + m.group(3)
+        if len(shown) > OSD_TEXT_COLS:
+            problems.append(f"{LOAD_ENTRY!r}: {shown!r} is {len(shown)} columns, over {OSD_TEXT_COLS}")
+
+    # the info entry: one in the whole file, in CONF_STR, inside the `ifdef, four texts
+    infos = [(n + 1, m.group(1), sides[n]) for n, l in enumerate(lines) for m in STRING.finditer(l)
+             if m.group(1).startswith("I,")]
+    if len(infos) != 1:
+        got = ", ".join(f"{SV}:{n}: {t!r}" for n, t, _ in infos) or "none"
+        problems.append(f"{SV}: {len(infos)} strings starting \"I,\", not 1: {got}")
+    for n, text, side in infos:
+        if side != "faults" or not start < n - 1 <= end:
+            problems.append(f"{SV}:{n}: {text!r} is not in CONF_STR {inside}")
+        if not text.endswith(";") or text.count(";") != 1:
+            problems.append(f"{SV}:{n}: the info entry doesn't end with its one ';': {text!r}")
+            continue
+        texts = text[2:-1].split(",")
+        if len(texts) != len(INFO_TEXTS):
+            problems.append(f"{SV}:{n}: {len(texts)} info texts, not {len(INFO_TEXTS)} "
+                            f"(a ',' inside a text makes two)")
+        for i, t in enumerate(texts):
+            if not t or len(t) > OSD_TEXT_COLS:
+                problems.append(f"{SV}:{n}: info text {i + 1} {t!r} is {len(t)} characters "
+                                f"(1 to {OSD_TEXT_COLS})")
+        if text != INFO_ENTRY:
+            problems.append(f"{SV}:{n}: the info entry is {text!r}, expected {INFO_ENTRY!r}")
+    # the texts' order is INFO's codes, 1 to 4
+    name = Path(FAULT_FILE).name
+    codes = {}
+    for l in read_lines(FAULT_FILE):
+        m = INFO_CONST.match(code(l))
+        if m:
+            codes[m.group(1).upper()] = int(m.group(2), 16)
+    for i, c in enumerate(INFO_CONSTS, 1):
+        if codes.get(c) != i:
+            problems.append(f"{name}: {c} is {codes.get(c)}, not {i}: info text {i} is {INFO_TEXTS[i - 1]!r}")
+    for c in sorted(set(codes) - set(INFO_CONSTS)):
+        problems.append(f"{name}: {c} = {codes[c]} has no info text in check_static's INFO_TEXTS")
 
 
 def menu_mask_order(lines, sides, problems):
@@ -1102,12 +1262,234 @@ def check_flt():
     return not problems, f"{flt.FIELD_BYTES} bytes, {len(flt.FIELDS)} fields", problems
 
 
+QIP = "files800.qip"
+# Atari800.sv's two instances, formal -> actual (compared with spacing free)
+FAULT_FILE_MAP = {
+    "CLK": "clk_sys", "ARESET": "areset", "DOWNLOAD": "ioctl_download & fault_file_sel",
+    "WR": "ioctl_wr", "DATA": "ioctl_dout",
+    "FILE_FAULTS": "ffile_faults", "INFO_REQ": "finfo_req", "INFO": "finfo",
+}
+FAULT_CONFIG_MAP = {
+    "CLK": "clk_sys", "ARESET": "areset", "STATUS": "status", "CONFIG": "fault_cfg",
+    "STATUS_IN": "fstatus_in", "STATUS_SET": "fstatus_set", "MENU_MASK": "fmask",
+    "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (status[15:13] == 3'd1)",
+    "AUDIO_MUTE": "faudio_mute",
+}
+# the new wires: (name, its line inside the `ifdef, its line in the `else), spacing free
+LOAD_WIRES = [
+    ("fault_file_sel", "wire fault_file_sel = ioctl_index == 8'd1;", "wire fault_file_sel = 1'b0;"),
+    ("ffile_faults", "wire [223:0] ffile_faults;", "wire [223:0] ffile_faults = 224'd0;"),
+    ("finfo_req", "wire finfo_req;", "wire finfo_req = 1'b0;"),
+    ("finfo", "wire [7:0] finfo;", "wire [7:0] finfo = 8'd0;"),
+    ("faudio_mute", "wire faudio_mute;", "wire faudio_mute = 1'b0;"),
+]
+# each wire's uses beside its two declarations: (where, the text, spacing free). "fault_file" and
+# "fault_config" are the instances; None is a line outside every `ifdef, so both revisions have it.
+DMA_GUARD = "if(ioctl_index[5:0] != 2 && !fault_file_sel && (ioctl_download | ioctl_upload)) begin"
+AUDIO_LINES = ["assign AUDIO_L = (cpu_halt | areset | reset | faudio_mute) ? 16'b0000000000000000 : laudio;",
+               "assign AUDIO_R = (cpu_halt | areset | reset | faudio_mute) ? 16'b0000000000000000 : raudio;"]
+LOAD_USES = {
+    "fault_file_sel": [("fault_file", ".DOWNLOAD(ioctl_download & fault_file_sel)"), (None, DMA_GUARD)],
+    "ffile_faults": [("fault_file", ".FILE_FAULTS(ffile_faults)"), ("fault_config", ".FILE_FAULTS(ffile_faults)")],
+    "finfo_req": [("fault_file", ".INFO_REQ(finfo_req)"), (None, ".info_req(finfo_req),")],
+    "finfo": [("fault_file", ".INFO(finfo)"), (None, ".info(finfo),")],
+    "faudio_mute": [("fault_config", ".AUDIO_MUTE(faudio_mute)"), (None, AUDIO_LINES[0]), (None, AUDIO_LINES[1])],
+}
+DMA_REQ_PORT = ".HPS_DMA_REQ(sdram_erased ? dma_req : sdram_erase_req),"
+HPS_NAMES = re.compile(r"ioctl_|dma_|sdram", re.I)
+# the only HPS names a faults block may hold: the select and fault_file's three inputs
+HPS_ALLOWED = ["wire fault_file_sel = ioctl_index == 8'd1;",
+               ".DOWNLOAD(ioctl_download & fault_file_sel)", ".WR(ioctl_wr)", ".DATA(ioctl_dout)"]
+
+
+def squeeze(s):
+    """SystemVerilog text compared with spacing free."""
+    return "".join(s.split())
+
+
+def sv_instance(lines, sides, module, problems):
+    """Atari800.sv's instance "<module> <module> ( ... );": (formal -> actual, first line, last line), 0-based."""
+    text = "\n".join(lines)
+    heads = list(re.finditer(r"^[ \t]*" + module + r"\s+" + module + r"\s*\(", text, re.M))
+    if len(heads) != 1:
+        problems.append(f"{SV}: {len(heads)} instances '{module} {module} (', not 1")
+        return None
+    depth, close, assocs = 1, None, {}
+    i = heads[0].end()
+    while i < len(text):
+        c = text[i]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                close = i
+                break
+        elif c == "." and depth == 1:
+            m = re.compile(r"\.(\w+)\s*\(").match(text, i)
+            if m:
+                d, j = 1, m.end()
+                while j < len(text) and d:
+                    d += (text[j] == "(") - (text[j] == ")")
+                    j += 1
+                if m.group(1) in assocs:
+                    problems.append(f"{SV}: {module}: .{m.group(1)} is connected twice")
+                assocs[m.group(1)] = text[m.end():j - 1]
+                i = j
+                continue
+        i += 1
+    if close is None or not text[close + 1:].lstrip().startswith(";"):
+        problems.append(f"{SV}: {module}: its port list has no closing ');'")
+        return None
+    first, last = text.count("\n", 0, heads[0].start()), text.count("\n", 0, close)
+    for n in range(first, last + 1):
+        if sides[n] != "faults":
+            problems.append(f"{SV}:{n + 1}: the {module} instance is not inside `ifdef {MACRO}")
+            break
+    return assocs, first, last
+
+
+def instance_ports(module, rel, want, inst, problems):
+    """The instance's port map is exactly want, and names every port of the entity."""
+    ports = entity_ports(rel, module, problems)
+    if not ports:
+        problems.append(f"{Path(rel).name}: no 'entity {module} is' with ports")
+    if inst is None:
+        return
+    got = {k.lower(): v for k, v in inst[0].items()}
+    exp = {k.lower(): v for k, v in want.items()}
+    for formal in sorted(exp):
+        if formal not in got:
+            problems.append(f"{SV}: {module}: no .{formal.upper()}({exp[formal]})")
+        elif squeeze(got[formal]) != squeeze(exp[formal]):
+            problems.append(f"{SV}: {module}: .{formal.upper()}({' '.join(got[formal].split())}), "
+                            f"expected .{formal.upper()}({exp[formal]})")
+    for formal in sorted(set(got) - set(exp)):
+        problems.append(f"{SV}: {module}: a connection not in the brief: .{formal.upper()}({got[formal]})")
+    for name in ports:
+        if name not in got and name not in exp:
+            problems.append(f"{SV}: {module}: the entity's port {name.upper()} ({ports[name]}) has no connection")
+        if name not in exp:
+            problems.append(f"check_static.py: the {module} map has no {name.upper()}, "
+                            f"a port of the entity ({ports[name]})")
+    for formal in sorted(set(exp) - set(ports)):
+        problems.append(f"check_static.py: the {module} map's {formal.upper()} is not a port of the entity")
+
+
+def check_loadpath():
+    """Returns (ok, summary, problems); line numbers are 1-based."""
+    problems = []
+    lines, sides = read_sv(problems)
+    sq = [squeeze(l) for l in lines]
+
+    # the HPS's view of the bus stays raw
+    core = [norm(code(l)) for l in read_lines(CORE)]
+    if core.count(norm(SNOOP)) != 1:
+        problems.append(f"{Path(CORE).name}: the line '{SNOOP}' appears {core.count(norm(SNOOP))} times, not once")
+
+    # the two instances, whole, inside the `ifdef
+    insts = {}
+    for module, rel, want in (("fault_file", FAULT_FILE, FAULT_FILE_MAP),
+                              ("fault_config", FAULT_CONFIG, FAULT_CONFIG_MAP)):
+        insts[module] = sv_instance(lines, sides, module, problems)
+        instance_ports(module, rel, want, insts[module], problems)
+
+    def where(n):
+        for module, inst in insts.items():
+            if inst is not None and inst[1] <= n <= inst[2]:
+                return module
+        return sides[n]
+
+    # each new wire: its two declarations, and its uses exactly
+    for name, in_faults, in_else in LOAD_WIRES:
+        word = re.compile(r"(?<![\w.$])" + name + r"\b")
+        decl = {"faults": squeeze(in_faults), "plain": squeeze(in_else)}
+        seen = {"faults": 0, "plain": 0}
+        uses = []
+        for n, l in enumerate(lines):
+            if not word.search(l):
+                continue
+            if sides[n] in decl and sq[n] == decl[sides[n]] and where(n) == sides[n]:
+                seen[sides[n]] += 1
+            else:
+                uses.append((n, where(n)))
+        for side, text in (("faults", in_faults), ("plain", in_else)):
+            if seen[side] != 1:
+                problems.append(f"{SV}: the line \"{text}\" appears {seen[side]} times "
+                                f"{'inside' if side == 'faults' else 'in the `else of'} `ifdef {MACRO}, not once")
+        want = [(w, squeeze(t)) for w, t in LOAD_USES[name]]
+        got = []
+        for n, w in uses:
+            hit = next(((ww, t) for ww, t in want if ww == w and
+                        (t in sq[n] if w is not None else t == sq[n])), None)
+            if hit is None:
+                problems.append(f"{SV}:{n + 1}: {name}: a use not in LOAD_USES: {lines[n].strip()}")
+            else:
+                got.append(hit)
+        for (w, t), (_, text) in zip(want, LOAD_USES[name]):
+            if got.count((w, t)) != 1:
+                place = f"in the {w} instance" if w else "outside every `ifdef"
+                problems.append(f"{SV}: {name}: \"{text}\" appears {got.count((w, t))} times {place}, not once")
+
+    # the one way into the HPS DMA: every dma_req assignment is inside the guarded if
+    guard = [n for n, s in enumerate(sq) if s == squeeze(DMA_GUARD)]
+    conds = [n for n, s in enumerate(sq) if squeeze("(ioctl_download | ioctl_upload)") in s]
+    sets = [n for n, l in enumerate(lines) if re.search(r"\bdma_req\s*<=", l)]
+    ones = [n for n in sets if re.search(r"\bdma_req\s*<=\s*1\s*;", lines[n])]
+    if len(guard) != 1 or conds != guard or sides[guard[0]] is not None:
+        problems.append(f"{SV}: the download block's condition must be, once and outside every `ifdef: {DMA_GUARD}")
+    else:
+        depth, last = 0, None
+        for n in range(guard[0], len(lines)):
+            depth += len(re.findall(r"\bbegin\b", lines[n])) - len(re.findall(r"\bend\b", lines[n]))
+            if depth == 0:
+                last = n
+                break
+        if last is None:
+            problems.append(f"{SV}:{guard[0] + 1}: the guarded block has no end")
+        for n in sets:
+            if last is not None and not guard[0] < n < last:
+                problems.append(f"{SV}:{n + 1}: dma_req is set outside the block guarded by !fault_file_sel: "
+                                f"{lines[n].strip()}")
+    if len(ones) != 1:
+        problems.append(f"{SV}: {len(ones)} lines set 'dma_req <= 1;', not 1")
+    if sq.count(squeeze(DMA_REQ_PORT)) != 1:
+        problems.append(f"{SV}: the line \"{DMA_REQ_PORT}\" appears {sq.count(squeeze(DMA_REQ_PORT))} times, "
+                        f"not once: the DMA's request has another source")
+
+    # no other line of the faults blocks touches the HPS's download, the DMA or the SDRAM
+    allowed = [squeeze(t) for t in HPS_ALLOWED]
+    for n, s in enumerate(sq):
+        if sides[n] != "faults":
+            continue
+        rest = s
+        for t in allowed:
+            rest = rest.replace(t, "")
+        if HPS_NAMES.search(STRING.sub("", rest)):
+            problems.append(f"{SV}:{n + 1}: a faults block names ioctl_, dma_ or SDRAM: {lines[n].strip()}")
+
+    # files800.qip: fault_file.vhd is compiled, ahead of fault_config.vhd
+    qip = [" ".join(l.split()) for l in read_lines(QIP)]
+    at = {}
+    for rel in (FAULT_FILE, FAULT_CONFIG):
+        hits = [i for i, l in enumerate(qip) if l == f"set_global_assignment -name VHDL_FILE {rel}"]
+        if len(hits) != 1:
+            problems.append(f"{QIP}: 'set_global_assignment -name VHDL_FILE {rel}' appears {len(hits)} times, not once")
+        else:
+            at[rel] = hits[0]
+    if len(at) == 2 and at[FAULT_FILE] > at[FAULT_CONFIG]:
+        problems.append(f"{QIP}:{at[FAULT_FILE] + 1}: {FAULT_FILE} comes after {FAULT_CONFIG}")
+
+    return not problems, None, problems
+
+
 CHECKS = {
     "tags": check_tags,
     "wiring": check_wiring,
     "confstr": check_confstr,
     "bits": check_bits,
     "flt": check_flt,
+    "loadpath": check_loadpath,
 }
 
 

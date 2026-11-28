@@ -209,11 +209,14 @@ localparam CONF_STR = {
 	"P6-,  Test core: picks apply;",
 	"P6-,  at F10 (XL/XE: F9 too);",
 	"P6-;",
+	"P6FC1,FLT,Load faults;",
+	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 `endif
 	"-;",
 	"R[39],Warm Reset (F9);",
@@ -326,11 +329,19 @@ wire   [2:0] fmask;       // the Faults page's menu masks F, E, D (fault_config)
 wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
 wire         fstatus_set;
 wire [223:0] fault_cfg;   // the latched fault vector, to atari800top
+wire [223:0] ffile_faults; // the loaded faults file's 28 field bytes, or 0 (fault_file)
+wire         finfo_req;   // an info popup: one clock, with its number on finfo (CONF_STR's "I" entry)
+wire   [7:0] finfo;
+wire         faudio_mute; // the latched "audio mute" fault (N8)
 `else
 wire   [2:0] fmask = 3'd0;
 wire [127:0] fstatus_in = 128'd0;
 wire         fstatus_set = 1'b0;
 wire [223:0] fault_cfg = 224'd0;
+wire [223:0] ffile_faults = 224'd0;
+wire         finfo_req = 1'b0;
+wire   [7:0] finfo = 8'd0;
+wire         faudio_mute = 1'b0;
 `endif
 wire [24:0] ps2_mouse;
 wire [10:0] ps2_key;
@@ -346,6 +357,13 @@ wire        ioctl_download;
 wire        ioctl_upload;
 wire  [7:0] ioctl_index;
 reg         ioctl_wait = 1;
+`ifdef ATARI800_FAULTS
+// "Load faults" (FC1): ioctl index 1 is the faults file. Its bytes go to
+// fault_file and nowhere else: the download block below leaves the DMA alone.
+wire fault_file_sel = ioctl_index == 8'd1;
+`else
+wire fault_file_sel = 1'b0;
+`endif
 
 wire [35:0] EXT_BUS;
 wire  [7:0] cart1_select;
@@ -439,7 +457,7 @@ always @(posedge clk_sys) begin
 			started <= 1;
 			ioctl_wait <= 0;
 		end
-		if(ioctl_index[5:0] != 2 && (ioctl_download | ioctl_upload)) begin
+		if(ioctl_index[5:0] != 2 && !fault_file_sel && (ioctl_download | ioctl_upload)) begin
 			if(dma_ready) begin
 				if(ioctl_upload)
 					ioctl_din <= hps_dma_data_in;
@@ -503,6 +521,8 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(8)) hps_io
 	.status(status),
 	.status_in(fstatus_in),
 	.status_set(fstatus_set),
+	.info_req(finfo_req),
+	.info(finfo),
 	.status_menumask({
 		fmask, // F E D
 		menu_ntsc, // C
@@ -587,16 +607,32 @@ assign CLK_VIDEO = clk_vdo;
 wire cpu_halt;
 
 wire [15:0] laudio, raudio;
-assign AUDIO_L = (cpu_halt | areset | reset) ? 16'b0000000000000000 : laudio;
-assign AUDIO_R = (cpu_halt | areset | reset) ? 16'b0000000000000000 : raudio;
+assign AUDIO_L = (cpu_halt | areset | reset | faudio_mute) ? 16'b0000000000000000 : laudio;
+assign AUDIO_R = (cpu_halt | areset | reset | faudio_mute) ? 16'b0000000000000000 : raudio;
 assign AUDIO_S = 1;
 assign AUDIO_MIX = status[4:3];
 
 wire areset;
 
 `ifdef ATARI800_FAULTS
-// The Faults page: the latch at reset, the clear of a saved fault at core
-// load, and the menu masks (rtl/fault_config.vhd; docs/faults-design.md 6).
+// The faults file: the bytes of an index 1 download, checked whole, and the
+// info popups (rtl/fault_file.vhd).
+fault_file fault_file
+(
+	.CLK(clk_sys),
+	.ARESET(areset),
+	.DOWNLOAD(ioctl_download & fault_file_sel),
+	.WR(ioctl_wr),
+	.DATA(ioctl_dout),
+	.FILE_FAULTS(ffile_faults),
+	.INFO_REQ(finfo_req),
+	.INFO(finfo)
+);
+
+// The Faults page: the latch at reset (the file's faults and the menu's
+// picks), the clear of a saved pick at core load, and the menu masks
+// (rtl/fault_config.vhd; docs/faults-design.md 6). XE is the 130XE: an
+// XL/XE with RAM XL at 128K, from the bits mode800 and ram_config latch.
 fault_config fault_config
 (
 	.CLK(clk_sys),
@@ -605,7 +641,10 @@ fault_config fault_config
 	.CONFIG(fault_cfg),
 	.STATUS_IN(fstatus_in),
 	.STATUS_SET(fstatus_set),
-	.MENU_MASK(fmask)
+	.MENU_MASK(fmask),
+	.FILE_FAULTS(ffile_faults),
+	.XE(~menu_mode800 & (status[15:13] == 3'd1)),
+	.AUDIO_MUTE(faudio_mute)
 );
 `endif
 
