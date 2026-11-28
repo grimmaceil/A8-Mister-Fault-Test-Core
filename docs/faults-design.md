@@ -198,8 +198,8 @@ P1 to P9).
 **Part B.** The Faults page took the 15 bits and the three mask bits, so
 none is left: the faults file has no option line and no masked line. Its
 file entry takes no status bit. It takes ioctl index 1, the one free
-single-digit index (0 and 2 to 9 are taken; Main_MiSTer reads one index
-character after `FC`). Ruling PB13 has Main_MiSTer's lines for it. Status
+single-digit index (0 and 2 to 9 are taken or reserved by upstream, 7 for
+the SID data; Main_MiSTer reads one index character after `FC`). Ruling PB13 has Main_MiSTer's lines for it. Status
 bit 1 is still free and still left to upstream.
 
 ## 5. Where each fault goes
@@ -714,7 +714,7 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   the block's `else` and asks the DMA for nothing. The bytes go to
   `fault_file`'s registers and nowhere else. Without the guard they would
   be written into SDRAM at the SID-data address. `sim/check_static.py
-  loadpath` pins the guard, and 16.3 has the two harmless things an
+  loadpath` pins the guard, and 16.3 has the three harmless things an
   index 1 download still does.
 - **A wrong file is refused whole (Part B).** A file with a wrong magic
   number, version, length or sum, or with a bit this core doesn't know,
@@ -754,10 +754,15 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   the HPS reads or writes passes through the block.
 - **The normal core is untouched.** It is a different `.rbf`, and on this
   branch its own revision (`Atari800`) builds with the fault config a
-  constant 0. Everything Part B added to `Atari800.sv` is inside
-  `` `ifdef ATARI800_FAULTS ``, with constant 0 wires in the `else`; the
-  one line outside is the download block's condition, where
-  `fault_file_sel` is then `1'b0`.
+  constant 0. Part B's wires and instances in `Atari800.sv` are inside
+  `` `ifdef ATARI800_FAULTS ``. Five of its lines are outside, and each
+  reduces to upstream's line because its wire is a constant 0 in the
+  `else`:
+  - `:459`, the download block's condition: `!fault_file_sel` is 1.
+  - `:523-524`, `hps_io`'s `.info_req(finfo_req)` and `.info(finfo)`: no
+    request, ever.
+  - `:609-610`, `faudio_mute` in the two lines that mute `AUDIO_L` and
+    `AUDIO_R`: one more term that is 0.
 
 ## 9. The core's name and output
 
@@ -1312,7 +1317,8 @@ proposed answers stand, except 4, which Mike put back in.
 
 Each step a commit on `faults`, never pushed:
 
-1. `fault_inject.vhd` and its testbench: identity with `CONFIG` = 0, then
+1. `fault_inject.vhd` and its testbench: identity with `CONFIG` = 0 (now
+   `FAULTS`), then
    each fault's row in 5.3.
 2. The `READ_SOURCE` tags in `address_decoder.vhdl`.
 3. `atari800core.vhd`: the instance and the re-pointed port maps; the
@@ -1531,8 +1537,12 @@ raises `INFO_REQ` for one clock with the text's number on `INFO`, and
   at the next F10 is the one seen. Mike was told on
   2026-11-30 and may override it: showing it only at the first reset
   after a load would be one flag.
-- **No popup at a reset means no file's faults were latched,** with the
-  one exception of corner 1 below.
+- **No popup at F10 means no file's faults were latched,** with the one
+  exception of corner 1 below. That needs the OSD closed at the reset's
+  end: Main_MiSTer drops a popup that arrives while the OSD is open
+  (fact 3 of 16.3). F10 on the keyboard is such a reset. A reset made
+  from the OSD (its "Cold Reset", a cartridge mount) may end with the OSD
+  open: there a missing popup proves nothing.
 - **"REFUSED" and "no faults" while the Atari runs don't mean nothing is
   in force.** They describe the file. The latched vector changes only
   while `areset` is high (`fault_config.vhd:158`), so the faults of a
@@ -1663,8 +1673,8 @@ Notes on single faults:
 - **GTIA's speaker rests at 0** (ruling PB9). `GTIA_SOUND` is `not
   CONSOL_OUT(3)`, and GTIA's reset sets its CONSOL outputs to 1
   (`gtia.vhdl:677`), so the rest level is 0, and "GTIA not there" holds
-  0 (`fault_inject.vhd:928`). The Part B plan's table says 1; the code
-  and its test are right.
+  0 (`fault_inject.vhd:928`). The Part B plan's first text said 1, and
+  was corrected.
 - **"GTIA not there" beats the collisions and TRIG3; "ANTIC not there"
   beats VCOUNT and RDY held.** An empty read replaces the byte before a
   register's own fault is looked at (16.8), and `RDY_OUT` is 1 with
@@ -1812,6 +1822,5 @@ review).
   added, the rows for section 10's Builds table, and timing through
   `fault1` (5.1). It also makes the test files for Task 9 with `flt.py`.
 - **Task 9: Mike's hardware steps,** in the Part B plan. Ruling PB15
-  changes its step 7 and moves its N13 bullet to Part A's checklist; the
-  plan's text doesn't have that change yet.
+  changed its step 7 and moved its N13 bullet to Part A's checklist.
 - **Results** go here once Task 9 has run.

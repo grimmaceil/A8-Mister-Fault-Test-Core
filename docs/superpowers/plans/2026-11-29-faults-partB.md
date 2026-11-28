@@ -372,7 +372,7 @@ identity_values_only: faults(F_EMPTY = 3, F_PIA_LATE = 9, F_CART_BYTE = $012345,
 | Flag | Behaviour (the fault-suite design's "Core" column) |
 |---|---|
 | `B_PB0_LOW` (N5) | `PORTB_OUT(0)` = '0': the MMU sees PB0 = 0 |
-| `B_GTIA_OUT` (N6) | reads with `ADDR(15:8)` = $D0 give the empty value; `GTIA_WR_OUT` = '0'; `COLOUR_OUT` = x"00"; `SPEAKER_OUT` = '1', its rest level |
+| `B_GTIA_OUT` (N6) | reads with `ADDR(15:8)` = $D0 give the empty value; `GTIA_WR_OUT` = '0'; `COLOUR_OUT` = x"00"; `SPEAKER_OUT` = '0', its rest level (ruling PB9) |
 | `B_SEROUT_DEAD` (N7) | `SEROUT_OUT` = '1', the line's idle level |
 | `B_VIDEO_OFF` (N9) | `COLOUR_OUT` = x"00"; nothing else |
 | `B_RDY_HELD` (N12) | after a clock with `ANTIC_WR_IN` = '1' and `ADDR(3:0)` = $A (a WSYNC write), `RDY_OUT` = '0' until `RESET_N` = '0' |
@@ -387,7 +387,7 @@ identity_values_only: faults(F_EMPTY = 3, F_PIA_LATE = 9, F_CART_BYTE = $012345,
 n5_pb0:        faults(F_FLAGS1 = $08): PORTB_IN $FF gives PORTB_OUT $FE; $01 gives $00; $B2 gives $B2
 n6_gtia_out:   faults(F_FLAGS0 = $80): rd($D000, OTHER, $0F) = $FF; rd($D01F, OTHER, $0F) = $FF; rd($D0FF, OTHER, $0F) = $FF;
                rd($D100, OTHER, $55) = $55; rd($D20A, OTHER, $55) = $55; GTIA_WR_IN '1' gives GTIA_WR_OUT '0';
-               COLOUR_IN $94 gives COLOUR_OUT $00; SPEAKER_IN '0' gives SPEAKER_OUT '1'; ANTIC_WR_OUT = ANTIC_WR_IN;
+               COLOUR_IN $94 gives COLOUR_OUT $00; SPEAKER_IN '1' gives SPEAKER_OUT '0' (ruling PB9); ANTIC_WR_OUT = ANTIC_WR_IN;
                RDY_OUT = RDY_IN; POKEY_WR_OUT = POKEY_WR_IN
                with F_EMPTY = 3: 256 x rd($D010, OTHER, $0F): each bit both 0 and 1
 n6_beats_collisions: faults(F_FLAGS0 = $C0): rd($D000, OTHER, $0F) = $FF
@@ -430,7 +430,7 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 - [ ] **Step 1: Confirm three facts in upstream's files** and write each, with its file and line, into the task report. If one is false, stop and report: its fault needs a different tap.
   - `cpu.vhd`: the CPU runs while `RDY` = '1' and waits while it is '0'.
   - `antic.vhdl`: with `RESET_N` low, DMACTL and NMIEN are 0, and with no register write ANTIC makes no DMA request, raises no NMI and keeps `ANTIC_READY` at '1'.
-  - `gtia.vhdl`: `CONSOL_OUT(3)` is '0' after reset, so `GTIA_SOUND`'s rest level is '1'. If it is '1', change `SPEAKER_OUT`'s held level to '0' in `fault_inject.vhd` and its test, in this task.
+  - `gtia.vhdl`: `CONSOL_OUT(3)` is '1' after reset (`consol_output_reg`, :677), so `GTIA_SOUND`'s rest level is '0', the level `SPEAKER_OUT` holds (ruling PB9, done in Task 5). If it is '0', change `SPEAKER_OUT`'s held level to '1' in `fault_inject.vhd` and its test, in this task.
 - [ ] **Step 2: Extend the `wiring` check:**
   - Each new `_F` or `_RAW` signal is associated exactly with the two places Interfaces names (the chip's port, or the one assignment, and `fault1`).
   - `COLOUR` has one driver, `fault1`'s `COLOUR_OUT`; `SIO_TXD` one, `fault1`'s `SEROUT_OUT`; `GTIA_SOUND` one, `fault1`'s `SPEAKER_OUT`.
@@ -477,8 +477,12 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 
 ### Task 8: The gate, the builds, the design doc
 
+**Ruling PB29 split this task in two.**
+- **8a, done (commits 4435742, 929febb and its fix round):** step 8 but for the build rows: the design's section 16 and the "Part B" paragraphs in its sections 2, 4.4 and 5 to 14, with 13.F marked as built. Also two small code changes: `check_static`'s rule that CONF_STR has one entry starting with `I`, and `ffile_faults` declared inside the `ifdef` only.
+- **8b, after Mike's basic check:** steps 1 to 7, then in the design: the two rows of section 10's Builds table; 10.2, rewritten from "analysis and elaboration only" to the builds' results; the "Part B" timing paragraph at the end of 5.1, with the measured paths; and 16.12, with the builds struck from "Still to do". Then step 9.
+
 **Files:**
-- Modify: `docs/faults-design.md` (a new section 16, "Part B: the faults file and the new faults"; section 10's Builds table)
+- Modify: `docs/faults-design.md` (section 16, "Part B: the faults file and the new faults", is 8a's; section 10's Builds table, 10.2, 5.1 and 16.12 are 8b's)
 
 **Interfaces:**
 - Consumes: Tasks 1 to 7; the design's 10.1.
@@ -493,10 +497,12 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
   - RAM blocks 553 / 553 and block memory bits 4,810,754 in both, and the DSP counts equal: no RAM or ROM was inferred.
   - No negative slack on any clock in either build (rulings FR15, FR16).
   - `Atari800_Faults.map.rpt` has the instances `|fault_file:`, `|fault_config:` and `|fault_inject:`. `Atari800.map.rpt` has no `fault_file` and no `fault_config`.
-  - The macro-off build's registers are 27,516 and its ALMs within 0.5 % of 22,354 (the 2026-11-28 macro-off build): the new logic folds away.
+  - `Atari800.map.rpt` has no warning 10036 for `ffile_faults` (8a took the wire out of the `else`; PB10's run had the warning).
+  - The macro-off build's registers are within 0.5 % of 27,516 and its ALMs within 0.5 % of 22,354 (the 2026-11-28 macro-off build; ruling PB18): the new logic folds away.
   - Record the faults build's ALMs, registers and `clk_sys` setup and hold slack. There is no ALM limit; the fitter has room (54 % used).
+  - **Whatever the slack,** run `report_timing -setup -through` on `fault1`'s cells in the faults build and record the worst paths' slack (Task 4's carry: its read faults add about two LUT levels from `ADDR`, `READ_SOURCE` and `CART_OFFSET`). The 10 worst paths of the clock alone would not show them.
   - **If a slack is negative:** list the 10 worst setup paths of that clock (`quartus_sta -t` with `report_timing -setup -npaths 10`, as the old plan's Task 7 step 2).
-    - If they go through `fault1`: register more of its decode. The `DATA_IN` to `DATA_OUT` path itself stays combinational. Then rebuild.
+    - If they go through `fault1`: never register `READ_SOURCE`, `ADDR` or a select made from them, since a chip's read completes in the address's clock. Fold steps 3 to 5 of the read order into per-source registers (the keep mask, the forced value, the open mask with the bus's pair merged in), which leaves one 4:1 select and an AND/OR; and register the noise's 8-bit inversion vector from `lfsr_next(lfsr)`. The `DATA_IN` to `DATA_OUT` path itself stays combinational. Then rebuild.
     - If not: add `set_global_assignment -name SEED 2` to the copy's `Atari800_Faults.qsf`, on a line of its own, and rebuild once.
 - [ ] **Step 5: Make the dated copy** and its hash: `Copy-Item output_files\Atari800_Faults.rbf ("output_files\Atari800_Faults_" + (Get-Date -Format yyyyMMdd) + ".rbf")`, then `Get-FileHash -Algorithm SHA256` on it.
 - [ ] **Step 6: Check the repo is untouched.** `git status --short` in the repo shows nothing from the builds.
@@ -512,11 +518,11 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 | `trig3.flt` | `FLAGS1=0x04` |
 | `pb0.flt` | `FLAGS1=0x08` |
 | `rdy.flt` | `FLAGS1=0x02` |
-| `bad-version.flt` | `overvolt.flt` with byte 4 changed to `02` |
+| `bad-version.flt` | `overvolt.flt`'s fields with `--raw 4=2`: byte 4, the version, written as `02` (ruling PB18) |
 
-  `python sim/flt.py show` accepts the first eight and refuses the last.
-- [ ] **Step 8: Write section 16 of the design doc:** the `.flt` table and the reference file (from Task 1's Interfaces); how it loads, how to end it, the four popups and when each shows; the merge rule; the 130XE rule; each of N1 to N14 with its mechanism and its tap; the order of the read faults; what stays raw. Add the two build rows to section 10's table. Mark the design's 13.F as built, with `FC1` in place of `FC10`.
-- [ ] **Step 9: Commit.** `git add docs/faults-design.md; git commit -m "docs: faults: Part B as built: the faults file, N1-N14, the builds"`
+  `python sim/flt.py show` exits 0 for each of the first eight (canonical, accepted) and 1 for the last (the core refuses it; ruling PB26).
+- [ ] **Step 8 (8a did all of it but the build rows): Write section 16 of the design doc:** the `.flt` table and the reference file (from Task 1's Interfaces); how it loads, how to end it, the four popups and when each shows; the merge rule; the 130XE rule; each of N1 to N14 with its mechanism and its tap; the order of the read faults; what stays raw. Add the two build rows to section 10's table. Mark the design's 13.F as built, with `FC1` in place of `FC10`.
+- [ ] **Step 9 (8b): Commit.** `git add docs/faults-design.md; git commit -m "docs: faults: Part B's builds: the Builds rows, 10.2, timing through fault1"`
 
 ### Task 9: Hardware checks (Mike's)
 
@@ -529,18 +535,18 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 The coordinator sends Mike these one block at a time and relays his results. Every check is on the screen, the words or the speaker. To end a fault: load `none.flt`, then F10.
 
 - [ ] **Step 1:** Copy the new `.rbf` to `/media/fat/_Computer/` and the nine `.flt` files to `games/ATARI800/`. Load the core, with the settings of the design's 11.1, 400/800, and the diag cartridge. Expected: `DEAD TEST -- PASS`, and no popup.
-- [ ] **Step 2 (a file loads):** Faults page, "Load faults", `gtia-out.flt`. Expected: the dead test still runs untouched. Press F10. Expected: a popup, "Faults file ACTIVE"; then a black picture and no speaker tick; the words are still spoken.
+- [ ] **Step 2 (a file loads):** Faults page, "Load faults", `gtia-out.flt`. Expected: the dead test still runs untouched. A "Faults file loaded" popup may or may not show: Main_MiSTer usually drops it because the OSD is open (ruling PB22), so its absence is not a failure. Press F10. Expected: a popup, "Faults file ACTIVE"; then a black picture and no speaker tick; the words are still spoken.
 - [ ] **Step 3 (visible at every reset):** Press F10 again. Expected: the popup again.
 - [ ] **Step 4 (remembered, no interaction):** Load the core again from the MiSTer's menu and press nothing. Expected: the popup, and the black picture, from the first boot. The Faults page reads None for both slots.
-- [ ] **Step 5 (a wrong file):** "Load faults", `bad-version.flt`, F10. Expected: "Faults file REFUSED", and the dead test passes with a normal picture.
+- [ ] **Step 5 (a wrong file):** "Load faults", `bad-version.flt`. Expected before F10: the picture stays black, because the earlier `gtia-out.flt`'s faults act until the next reset. Then F10. Expected: "Faults file REFUSED", and the dead test passes with a normal picture.
 - [ ] **Step 6 (ending it):** "Load faults", `none.flt`, F10. Expected: no popup at the reset; `DEAD TEST -- PASS`. Then "Load faults", press Backspace in the file list, and load the core again. Expected: no popup.
-- [ ] **Step 7 (the file and the menu together):** `overvolt.flt`, and on the Faults page Chip "VCOUNT stuck at 0"; switch to XL/XE, RAM XL 64K; F10. Expected: the popup; then write down what the screen, the words and the speaker give. Then Chip None, `none.flt`, F10.
+- [ ] **Step 7 (the file and the menu together; ruling PB15):** on a 400/800: `pia-out.flt`, and on the Faults page Chip "VCOUNT stuck at 0"; F10. Expected: the popup; then the dead test's chip row shows both faults, `ANTIC BAD` (the menu's) and `PIA BAD` (the file's), with `DEAD TEST -- FAULT`. One of the two `BAD`s missing is a failure. Then Chip None, `none.flt`, F10.
 - [ ] **Step 8 (each new tap, one file at a time, F10 after each; write down the three outputs):**
   - `antic-out.flt`, 400/800: a black picture; the round goes on (the words or tones still come).
   - `rdy.flt`, 400/800: the machine stops at its first WSYNC write. F10 with `none.flt` brings it back.
-  - `pia-out.flt`, XL/XE: this settles the foreword's PIA row. Does the OS start, and does it go on to the cartridge?
+  - `pia-out.flt`, XL/XE: the OS starts and goes on to the cartridge, and the dead test shows `PIA BAD` and `DEAD TEST -- FAULT`; its bank rows may be wrong. Why: a PIA held in reset leaves PORTB at $FF, so the OS ROM stays in and BASIC out (the design's 5.3; the fault suite's branch 4a). A dark screen with no dead test is a failure, and it would change the foreword's PIA row.
   - `trig3.flt`, XL/XE: the cartridge isn't started; the OS's own screen comes up.
-  - `pb0.flt`, XL/XE: silent.
-  - `none.flt`, XL/XE with RAM XL 128K (the 130XE configuration), and Chip "PIA out" with Empty reads "Like hardware": the PIA's reads vary (compare with RAM XL 64K, where they read $FF).
+  - `pb0.flt`, XL/XE: silent on all three outputs: no dead-test picture, no words, no speaker. Why: with PB0 low the MMU switches the OS ROM out, so the reset vector reads RAM and the OS never reaches the cartridge (the fault suite's branch 0b, N5). Any dead-test screen or sound is a failure. First look for the colour only: the research note says an XL/XE's screen stays reddish-brown when the OS never ran; record the colour seen, since nothing in the core's design fixes it.
+  - (The N13 bullet, the 130XE's floating bus, moved to Part A's checklist: ruling PB15.)
 - [ ] **Step 9 (the HPS paths with a file active):** with `overvolt.flt` loaded: boot an .atr, "Load XEX", and load a cartridge. Expected: each loads as far as the faulted machine can run it, the MiSTer's menu stays usable, and after `none.flt` and F10 all three work as on the official core.
 - [ ] **Step 10 (coordinator):** record each step in section 16's "Results": as expected, or what Mike saw. A difference from the simulator is a question for the manuals (the design's 11.4). Commit: `git add docs/faults-design.md; git commit -m "docs: faults: Part B hardware results"`
