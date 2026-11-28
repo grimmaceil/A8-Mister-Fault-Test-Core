@@ -17,6 +17,9 @@
 --   wr(a, d)           one clock with CPU_READY '1', CPU_WRITE_N '0',
 --                      ADDR a, WRITE_DATA d
 --   cfg(...)           FAULTS <= menu_to_wide(make_config(...)), then 3 clocks
+--   set_faults(v)      FAULTS <= v, then 3 clocks. v is f1(F_A, a) to
+--                      f4(F_A, a, .., F_D, d): all zero but those bytes and
+--                      F_EMPTY = 2 ($FF), unless F_EMPTY is one of them
 --   reset              RESET_N '0' for 2 clocks
 -- Inputs change just after a rising edge; outputs are checked at the
 -- falling edge. The first failed check stops the run (GHDL
@@ -115,10 +118,14 @@ architecture sim of tb_fault_inject is
 	-- pia_ddr_ff: PIA_RD_OUT = PIA_RD_IN and PIA_WR_OUT = PIA_WR_IN on every clock
 	signal pia_pass_chk : boolean := false;
 
+	-- lfsr_bits: the block's LFSR, clock for clock (it starts as LFSR_SEED,
+	-- steps once a clock and is never reset)
+	signal lfsr_model : std_logic_vector(31 downto 0) := LFSR_SEED;
+
 begin
 
 	dut : entity work.fault_inject
-	generic map (LATE_CYCLES => 100)
+	generic map (CYCLES_PER_SECOND => 4)
 	port map (
 		CLK            => clk,
 		RESET_N        => RESET_N,
@@ -153,6 +160,13 @@ begin
 			wait for PERIOD / 2;
 		end loop;
 		wait;
+	end process;
+
+	lfsr_mod : process(clk)
+	begin
+		if rising_edge(clk) then
+			lfsr_model <= lfsr_next(lfsr_model);
+		end if;
 	end process;
 
 	pia_pass_mon : process
@@ -536,6 +550,100 @@ begin
 			       menu_to_wide(make_config(chip, RAM_NONE, 0, 0, 0)),
 			       with_byte(with_byte(Z, i1, v1), i2, v2));
 		end chip_kat;
+
+		-- the vector of set_faults(): all zero but F_EMPTY = 2 ($FF) and the bytes given
+		constant E : fault_vec := with_byte(Z, F_EMPTY, EMPTY_FF);
+
+		function f1(i1, v1 : natural) return fault_vec is
+		begin
+			return with_byte(E, i1, v1);
+		end f1;
+
+		function f2(i1, v1, i2, v2 : natural) return fault_vec is
+		begin
+			return with_byte(f1(i1, v1), i2, v2);
+		end f2;
+
+		function f3(i1, v1, i2, v2, i3, v3 : natural) return fault_vec is
+		begin
+			return with_byte(f2(i1, v1, i2, v2), i3, v3);
+		end f3;
+
+		function f4(i1, v1, i2, v2, i3, v3, i4, v4 : natural) return fault_vec is
+		begin
+			return with_byte(f3(i1, v1, i2, v2, i3, v3), i4, v4);
+		end f4;
+
+		procedure set_faults(v : fault_vec) is
+		begin
+			FAULTS <= v;
+			clocks(3);
+		end set_faults;
+
+		-- n ENABLE_179 pulses on n clocks in a row
+		procedure fast_pulses(n : natural) is
+		begin
+			ENABLE_179 <= '1';
+			clocks(n);
+			ENABLE_179 <= '0';
+		end fast_pulses;
+
+		-- how many bits of v are '1'
+		function ones_in(v : std_logic_vector) return natural is
+			variable n : natural := 0;
+		begin
+			for i in v'range loop
+				if v(i) = '1' then
+					n := n + 1;
+				end if;
+			end loop;
+			return n;
+		end ones_in;
+
+		variable acc1, acc0 : std_logic_vector(7 downto 0);
+
+		-- one read clock, checked against the LFSR's own bits (lfsr_model):
+		-- kind 0: d with bit LFSR(11:9) inverted when LFSR(15 + n downto 16) is all 0 (the noise, F_NOISE = n)
+		-- kind 1: d xor m when LFSR(8) = '1' (a flaky group with mask m)
+		-- kind 2: LFSR(7:0) (a random byte)
+		-- hits counts the reads the LFSR changed
+		procedure rd_lfsr(a : std_logic_vector(15 downto 0); src : std_logic_vector(2 downto 0);
+		                  d : std_logic_vector(7 downto 0); kind : natural; n : natural;
+		                  m : std_logic_vector(7 downto 0); hits : inout natural) is
+			variable want : std_logic_vector(7 downto 0);
+			variable draw : std_logic_vector(14 downto 0);
+		begin
+			CPU_READY <= '1';
+			ANTIC_READY <= '0';
+			CPU_WRITE_N <= '1';
+			ADDR <= a;
+			READ_SOURCE <= src;
+			DATA_IN <= d;
+			wait until falling_edge(clk);
+			want := d;
+			if kind = 0 then
+				draw := (others => '0');
+				draw(n - 1 downto 0) := lfsr_model(15 + n downto 16);
+				if draw = "000000000000000" then
+					want(to_integer(unsigned(lfsr_model(11 downto 9)))) := not d(to_integer(unsigned(lfsr_model(11 downto 9))));
+					hits := hits + 1;
+				end if;
+			elsif kind = 1 then
+				if lfsr_model(8) = '1' then
+					want := d xor m;
+					hits := hits + 1;
+				end if;
+			else
+				want := lfsr_model(7 downto 0);
+				hits := hits + 1;
+			end if;
+			assert DATA_OUT = want
+				report cname.all & ": rd(" & hex(a) & ", " & bin(src) & ", " & hex(d) & ") with the LFSR at "
+				       & hex(lfsr_model) & ": expected " & hex(want) & ", saw " & hex(DATA_OUT)
+				severity error;
+			wait until rising_edge(clk);
+			bus_idle;
+		end rd_lfsr;
 
 	begin
 		wait until rising_edge(clk);
@@ -1187,12 +1295,13 @@ begin
 		pia_addr(x"D303", "11");
 
 		---------------------------------------------------------------
-		-- LATE_CYCLES = 100 here
+		-- "from 30 s" is F_PIA_LATE = 30 on the seconds counter;
+		-- CYCLES_PER_SECOND = 4 here, so the 120th pulse
 		start_case("pia_a1_late");
 		cfg(CHIP_PIA_A1_0_LATE, RAM_NONE, 0, 0, EMPTY_FF);
 		reset;
 		ADDR <= x"D302";
-		pulses(99, true, "10");
+		pulses(119, true, "10");
 		pia_addr(x"D302", "10");
 		pulses(1, false, "10");
 		pia_addr(x"D302", "00");
@@ -1203,10 +1312,18 @@ begin
 		cfg(CHIP_PIA_A1_1_LATE, RAM_NONE, 0, 0, EMPTY_FF);
 		reset;
 		ADDR <= x"D300";
-		pulses(99, true, "00");
+		pulses(119, true, "00");
 		pia_addr(x"D300", "00");
 		pulses(1, false, "00");
 		pia_addr(x"D300", "10");
+		-- beyond the brief: the field's own value counts, not only "not 0";
+		-- and A0 is held at once while A1 waits
+		set_faults(f2(F_PIA_SEL, 16#0E#, F_PIA_LATE, 1));     -- A1 at 1 from 1 s, A0 at 0
+		reset;
+		ADDR <= x"D301";
+		pulses(3, true, "00");
+		pulses(1, false, "00");
+		pia_addr(x"D301", "10");
 
 		---------------------------------------------------------------
 		start_case("pia_a1_late_counts_enable_only");
@@ -1341,6 +1458,413 @@ begin
 		pia_addr(x"D301", "10");
 		pia_addr(x"D302", "10");
 		pia_addr(x"D303", "10");
+
+		---------------------------------------------------------------
+		-- Part B Task 4: the new read faults. ATARI800MODE '1' and
+		-- F_EMPTY = 2 ($FF) unless a case says otherwise.
+		start_case("n1_ram_masks");
+		set_faults(f2(F_RAM_STUCK_AT, 16#06#, F_RAM_STUCK0, 16#0F#));
+		rd(x"4000", SRC_RAM, x"FF", x"F0");
+		rd(x"8000", SRC_RAM, x"FF", x"F0");
+		rd(x"0000", SRC_RAM, x"FF", x"FF");
+		rd(x"C000", SRC_RAM, x"FF", x"FF");
+		rd_antic(x"4000", SRC_RAM, x"FF", x"F0");
+		set_faults(f3(F_RAM_STUCK_AT, 16#06#, F_RAM_STUCK0, 16#0F#, F_RAM_STUCK1, 16#C0#));
+		rd(x"4000", SRC_RAM, x"00", x"C0");
+
+		---------------------------------------------------------------
+		start_case("n1_hole_and_stuck");
+		set_faults(f3(F_RAM_MISSING, 16#01#, F_RAM_STUCK_AT, 16#02#, F_RAM_STUCK0, 16#10#));
+		rd(x"0100", SRC_RAM, x"12", x"FF");
+		rd(x"4000", SRC_RAM, x"FF", x"EF");
+		rd(x"8000", SRC_RAM, x"FF", x"FF");
+
+		---------------------------------------------------------------
+		start_case("order_empty_then_stuck");
+		set_faults(f3(F_RAM_MISSING, 16#01#, F_RAM_STUCK_AT, 16#01#, F_RAM_STUCK0, 16#01#));
+		rd(x"0000", SRC_RAM, x"12", x"FE");
+
+		---------------------------------------------------------------
+		start_case("n2_cart_stuck");
+		set_faults(f2(F_CART_STUCK0, 16#01#, F_CART_STUCK1, 16#80#));
+		rd(x"A000", SRC_CART, x"55", x"D4");
+		rd(x"A000", SRC_RAM, x"55", x"55");
+		rd(x"E000", SRC_OSROM, x"55", x"55");
+
+		---------------------------------------------------------------
+		start_case("n2_os_stuck");
+		set_faults(f1(F_OS_STUCK0, 16#02#));
+		rd(x"E000", SRC_OSROM, x"FF", x"FD");
+		rd(x"5000", SRC_OSROM, x"FF", x"FD");   -- the self-test's window: every OS ROM read
+		rd(x"A000", SRC_CART, x"FF", x"FF");
+		rd(x"E000", SRC_RAM, x"FF", x"FF");
+		-- beyond the brief: the "at 1" mask
+		set_faults(f1(F_OS_STUCK1, 16#40#));
+		rd(x"E000", SRC_OSROM, x"00", x"40");
+		rd(x"E000", SRC_OTHER, x"00", x"00");
+
+		---------------------------------------------------------------
+		start_case("n2_bus_stuck");
+		set_faults(f1(F_BUS_STUCK1, 16#04#));
+		rd(x"1000", SRC_RAM, x"00", x"04");
+		rd(x"E000", SRC_OSROM, x"00", x"04");
+		rd(x"A000", SRC_CART, x"00", x"04");
+		rd(x"D20A", SRC_OTHER, x"00", x"04");
+		rd_antic(x"1000", SRC_RAM, x"00", x"04");
+		set_faults(f1(F_BUS_STUCK0, 16#04#));
+		rd(x"C000", SRC_EMPTY, x"C0", x"FB");   -- an empty read, then the stuck line
+		rd(x"1000", SRC_RAM, x"FF", x"FB");
+
+		---------------------------------------------------------------
+		-- beyond the brief: a bit in both masks of a pair reads 1, in every
+		-- pair, as vector_direct pins for the RAM's (flt.py says so of all
+		-- four); and the bus pair, applied last, beats a source's pair
+		start_case("stuck_pairs");
+		set_faults(f2(F_OS_STUCK0, 16#0C#, F_OS_STUCK1, 16#18#));       -- D3 in both
+		rd(x"E000", SRC_OSROM, x"FF", x"FB");
+		rd(x"E000", SRC_OSROM, x"00", x"18");
+		set_faults(f2(F_CART_STUCK0, 16#0C#, F_CART_STUCK1, 16#18#));
+		rd(x"A000", SRC_CART, x"FF", x"FB");
+		rd(x"A000", SRC_CART, x"00", x"18");
+		set_faults(f2(F_BUS_STUCK0, 16#0C#, F_BUS_STUCK1, 16#18#));
+		rd(x"1000", SRC_RAM, x"FF", x"FB");
+		rd(x"D20A", SRC_OTHER, x"00", x"18");
+		set_faults(f2(F_CART_STUCK1, 16#01#, F_BUS_STUCK0, 16#01#));
+		rd(x"A000", SRC_CART, x"FF", x"FE");
+		set_faults(f2(F_CART_STUCK0, 16#01#, F_BUS_STUCK1, 16#01#));
+		rd(x"A000", SRC_CART, x"00", x"01");
+		set_faults(f4(F_RAM_STUCK_AT, 16#01#, F_RAM_STUCK1, 16#01#, F_BUS_STUCK0, 16#01#, F_OS_STUCK1, 16#02#));
+		rd(x"0000", SRC_RAM, x"FF", x"FE");     -- the bus's "at 0" over the RAM's "at 1"; the OS mask not on RAM
+		rd(x"E000", SRC_OSROM, x"00", x"02");
+
+		---------------------------------------------------------------
+		start_case("n3_cart_open");
+		set_faults(f1(F_CART_OPEN, 16#81#));
+		rd(x"A000", SRC_CART, x"00", x"81");
+		rd(x"A000", SRC_RAM, x"00", x"00");
+		set_faults(f2(F_CART_OPEN, 16#81#, F_EMPTY, EMPTY_RANDOM));
+		acc1 := x"00";
+		acc0 := x"00";
+		for i in 1 to 256 loop
+			rd_sample(x"A000", SRC_CART, x"00", false, r8);
+			acc1 := acc1 or r8;
+			acc0 := acc0 or not r8;
+			clocks(2);
+		end loop;
+		assert acc1 = x"81" and acc0 = x"FF"
+			report cname.all & ": 256 x rd($A000, CART, $00): bits seen 1: " & hex(acc1) & " (expected $81), bits seen 0: "
+			       & hex(acc0) & " (expected $FF)"
+			severity error;
+		-- beyond the brief: an open line, then a stuck one
+		set_faults(f2(F_CART_OPEN, 16#81#, F_CART_STUCK0, 16#01#));
+		rd(x"A000", SRC_CART, x"00", x"80");
+
+		---------------------------------------------------------------
+		start_case("n3_cart_byte_field");
+		set_faults(f4(F_FLAGS1, 16#40#, F_CART_BYTE, 16#45#, F_CART_BYTE + 1, 16#23#, F_CART_BYTE + 2, 16#01#));
+		CART_OFFSET <= std_logic_vector(to_unsigned(16#012345#, 23));
+		varies(x"A345", SRC_CART, x"FF", 256);
+		rd(x"A345", SRC_RAM, x"FF", x"FF");
+		CART_OFFSET <= std_logic_vector(to_unsigned(CART_BYTE, 23));
+		rd(x"BEFF", SRC_CART, x"FF", x"FF");
+		-- beyond the brief: every bit of the offset counts
+		for b in 0 to 22 loop
+			r23 := std_logic_vector(to_unsigned(16#012345#, 23));
+			r23(b) := not r23(b);
+			CART_OFFSET <= r23;
+			rd(x"A345", SRC_CART, x"FF", x"FF");
+		end loop;
+		CART_OFFSET <= (others => '0');
+
+		---------------------------------------------------------------
+		start_case("n4_trig3");
+		ATARI800MODE <= '0';
+		set_faults(f1(F_FLAGS1, 16#04#));
+		rd(x"D013", SRC_OTHER, x"FF", x"FE");
+		rd(x"D033", SRC_OTHER, x"FF", x"FE");
+		rd(x"D012", SRC_OTHER, x"FF", x"FF");
+		rd(x"D003", SRC_OTHER, x"FF", x"FF");   -- beyond the brief: ADDR(4) counts
+		rd(x"D113", SRC_OTHER, x"FF", x"FF");   -- and the page
+		rd(x"D013", SRC_OTHER, x"00", x"00");
+		ATARI800MODE <= '1';
+		clocks(1);
+		rd(x"D013", SRC_OTHER, x"FF", x"FF");
+		-- (ruling PB16) any flag puts the core's own empty reads on F_EMPTY's model
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+
+		---------------------------------------------------------------
+		start_case("n10_ram_flaky_late");
+		set_faults(f4(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#, F_RAM_FLAKY_START, 2, F_RAM_FLAKY_START + 1, 0));
+		reset;
+		pulses(7, false, "00");
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_RAM, x"00", x"00");
+		end loop;
+		pulses(1, false, "00");
+		flaky_reads(x"1000", SRC_RAM, x"00", 256, x"20", nflip);
+		assert nflip >= 77 and nflip <= 179
+			report cname.all & ": 256 x rd($1000, RAM, $00): $20 came " & integer'image(nflip) & " times, not 77 to 179"
+			severity error;
+		for i in 1 to 64 loop
+			rd(x"4000", SRC_RAM, x"00", x"00");
+		end loop;
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_OTHER, x"00", x"00");   -- beyond the brief: base RAM reads only
+		end loop;
+		reset;
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_RAM, x"00", x"00");
+		end loop;
+		-- START = 0: flaky with no pulse at all
+		set_faults(f2(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#));
+		reset;
+		flaky_reads(x"1000", SRC_RAM, x"00", 256, x"20", nflip);
+		assert nflip >= 77 and nflip <= 179
+			report cname.all & ": START 0: 256 x rd($1000, RAM, $00): $20 came " & integer'image(nflip)
+			       & " times, not 77 to 179"
+			severity error;
+		-- beyond the brief: the inversion acts on the read's result, here a
+		-- missing bank's $FF (DATA_IN $FF stands in for it in flaky_reads)
+		set_faults(f3(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#, F_RAM_MISSING, 16#01#));
+		flaky_reads(x"1000", SRC_RAM, x"FF", 256, x"20", nflip);
+		assert nflip >= 77 and nflip <= 179
+			report cname.all & ": a missing bank: $DF came " & integer'image(nflip) & " times, not 77 to 179"
+			severity error;
+		for i in 1 to 64 loop
+			rd_sample(x"1000", SRC_RAM, x"12", false, r8);
+			assert r8 = x"FF" or r8 = x"DF"
+				report cname.all & ": rd($1000, RAM, $12) in a missing, flaky bank: expected $FF or $DF, saw " & hex(r8)
+				severity error;
+			clocks(2);
+		end loop;
+
+		---------------------------------------------------------------
+		start_case("n10_counts_enable_only");
+		set_faults(f4(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#, F_RAM_FLAKY_START, 2, F_RAM_FLAKY_START + 1, 0));
+		reset;
+		ENABLE_179 <= '0';
+		clocks(1000);
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_RAM, x"00", x"00");
+		end loop;
+
+		---------------------------------------------------------------
+		-- beyond the brief: the start is 16 bits (256 s = 1024 pulses, where
+		-- an 8-bit compare would start at once), and the seconds counter
+		-- stops at 65535 (262140 pulses) instead of wrapping to 0
+		start_case("n10_seconds_16_bits");
+		set_faults(f4(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#, F_RAM_FLAKY_START, 0, F_RAM_FLAKY_START + 1, 1));
+		reset;
+		fast_pulses(1023);
+		clocks(2);
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_RAM, x"00", x"00");
+		end loop;
+		fast_pulses(1);
+		clocks(2);
+		flaky_reads(x"1000", SRC_RAM, x"00", 64, x"20", nflip);
+		assert nflip >= 1
+			report cname.all & ": START 256: never flaky after 1024 pulses" severity error;
+		set_faults(f4(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#20#, F_RAM_FLAKY_START, 16#FF#, F_RAM_FLAKY_START + 1, 16#FF#));
+		reset;
+		fast_pulses(262139);
+		clocks(2);
+		for i in 1 to 64 loop
+			rd(x"1000", SRC_RAM, x"00", x"00");
+		end loop;
+		fast_pulses(1);
+		clocks(2);
+		flaky_reads(x"1000", SRC_RAM, x"00", 64, x"20", nflip);
+		assert nflip >= 1
+			report cname.all & ": START 65535: never flaky after 262140 pulses" severity error;
+		fast_pulses(1000);                       -- 250 s more: still 65535
+		clocks(2);
+		flaky_reads(x"1000", SRC_RAM, x"00", 64, x"20", nflip);
+		assert nflip >= 1
+			report cname.all & ": START 65535: not flaky 1000 pulses after 65535 s (the counter wrapped)" severity error;
+
+		---------------------------------------------------------------
+		start_case("n11_noise");
+		set_faults(f1(F_NOISE, 2));
+		acc1 := x"00";
+		nflip := 0;
+		for i in 1 to 4096 loop
+			rd_sample(x"E000", SRC_OSROM, x"00", false, r8);
+			assert ones_in(r8) <= 1
+				report cname.all & ": read " & integer'image(i) & ", rd($E000, OSROM, $00) saw " & hex(r8)
+				       & ": more than one bit flipped"
+				severity error;
+			if r8 /= x"00" then
+				nflip := nflip + 1;
+			end if;
+			acc1 := acc1 or r8;
+			clocks(2);
+		end loop;
+		assert nflip >= 700 and nflip <= 1350
+			report cname.all & ": F_NOISE 2: " & integer'image(nflip) & " of 4096 reads flipped, not 700 to 1350"
+			severity error;
+		assert acc1 = x"FF"
+			report cname.all & ": F_NOISE 2: bits never flipped: " & hex(not acc1) severity error;
+		set_faults(f2(F_NOISE, 1, F_BUS_STUCK0, 16#FF#));
+		for i in 1 to 256 loop
+			rd(x"E000", SRC_OSROM, x"FF", x"00");
+			clocks(2);
+		end loop;
+		-- beyond the brief: on any read, whatever its source; and the rate
+		-- halves with each step of n (n = 4: 1 in 16; n = 15: 1 in 32768)
+		set_faults(f1(F_NOISE, 1));
+		for src in 0 to 4 loop
+			nflip := 0;
+			for i in 1 to 64 loop
+				rd_sample(x"1000", std_logic_vector(to_unsigned(src, 3)), x"FF", false, r8);
+				if r8 /= x"FF" then
+					nflip := nflip + 1;
+				end if;
+				clocks(2);
+			end loop;
+			assert nflip >= 1
+				report cname.all & ": F_NOISE 1: READ_SOURCE " & integer'image(src) & " never flipped in 64 reads"
+				severity error;
+		end loop;
+		set_faults(f1(F_NOISE, 4));
+		nflip := 0;
+		for i in 1 to 4096 loop
+			rd_sample(x"E000", SRC_OSROM, x"00", false, r8);
+			if r8 /= x"00" then
+				nflip := nflip + 1;
+			end if;
+			clocks(2);
+		end loop;
+		assert nflip >= 160 and nflip <= 360
+			report cname.all & ": F_NOISE 4: " & integer'image(nflip) & " of 4096 reads flipped, not 160 to 360"
+			severity error;
+		set_faults(f1(F_NOISE, 15));
+		nflip := 0;
+		for i in 1 to 4096 loop
+			rd_sample(x"E000", SRC_OSROM, x"00", false, r8);
+			if r8 /= x"00" then
+				nflip := nflip + 1;
+			end if;
+			clocks(2);
+		end loop;
+		assert nflip <= 4
+			report cname.all & ": F_NOISE 15: " & integer'image(nflip) & " of 4096 reads flipped, more than 4"
+			severity error;
+
+		---------------------------------------------------------------
+		-- beyond the brief: a file can set what the menu's one chip slot
+		-- never set together. Each register's fault keeps its own value.
+		start_case("independent_fields");
+		-- RANDOM $FF, the PIA's DDRs $FF, the cartridge byte, VCOUNT at 200
+		set_faults(f3(F_FLAGS0, 16#22#, F_FLAGS1, 16#40#, F_VCOUNT, 2));
+		reset;
+		rd(x"D20A", SRC_OTHER, x"5A", x"FF");
+		rd(x"D300", SRC_OTHER, x"12", x"FF");
+		rd(x"D40B", SRC_OTHER, x"37", x"C8");
+		for i in 1 to 16 loop
+			rd(x"D40B", SRC_OTHER, x"37", x"C8");
+			rd(x"D20A", SRC_OTHER, x"5A", x"FF");
+			clocks(2);
+		end loop;
+		-- VCOUNT at 0 beside them
+		set_faults(f3(F_FLAGS0, 16#22#, F_FLAGS1, 16#40#, F_VCOUNT, 1));
+		rd(x"D40B", SRC_OTHER, x"37", x"00");
+		rd(x"D20A", SRC_OTHER, x"5A", x"FF");
+		rd(x"D301", SRC_OTHER, x"12", x"FF");
+		-- and the collisions, TRIG3 and VCOUNT's top beside a stuck bus line
+		ATARI800MODE <= '0';
+		set_faults(f4(F_FLAGS0, 16#40#, F_FLAGS1, 16#04#, F_VCOUNT, 3, F_BUS_STUCK1, 16#80#));
+		rd(x"D000", SRC_OTHER, x"7F", x"F0");
+		rd(x"D013", SRC_OTHER, x"7F", x"FE");
+		rd(x"D40B", SRC_OTHER, x"37", x"B7");
+		rd(x"D40B", SRC_OTHER, x"9B", x"80");
+		ATARI800MODE <= '1';
+
+		---------------------------------------------------------------
+		-- beyond the brief: which LFSR bits each fault uses (fixed, so the
+		-- faults stay independent): a random byte is 7:0, a flaky bit
+		-- inverts when bit 8 is 1, the noise's bit number is 11:9 and its
+		-- draw is 30:16. Every read is checked against lfsr_model.
+		start_case("lfsr_bits");
+		set_faults(f1(F_NOISE, 3));
+		nflip := 0;
+		for i in 1 to 2048 loop
+			rd_lfsr(x"1000", SRC_RAM, x"00", 0, 3, x"00", nflip);
+			rd_lfsr(x"E000", SRC_OSROM, x"FF", 0, 3, x"00", nflip);
+		end loop;
+		assert nflip >= 384 and nflip <= 640
+			report cname.all & ": F_NOISE 3: the model flipped " & integer'image(nflip) & " of 4096 reads, not 384 to 640"
+			severity error;
+		set_faults(f1(F_NOISE, 9));
+		nflip := 0;
+		for i in 1 to 16384 loop
+			rd_lfsr(x"1000", SRC_RAM, x"00", 0, 9, x"00", nflip);
+		end loop;
+		assert nflip >= 12 and nflip <= 60
+			report cname.all & ": F_NOISE 9: the model flipped " & integer'image(nflip) & " of 16384 reads, not 12 to 60"
+			severity error;
+		set_faults(f1(F_NOISE, 15));
+		nflip := 0;
+		for i in 1 to 16384 loop
+			rd_lfsr(x"1000", SRC_RAM, x"00", 0, 15, x"00", nflip);
+		end loop;
+		-- the RAM flaky group (START 0) and the OS flaky group: bit 8
+		set_faults(f4(F_RAM_FLAKY_AT, 16#02#, F_RAM_FLAKY, 16#81#, F_OS_FLAKY_AT, 16#08#, F_OS_FLAKY, 16#18#));
+		reset;
+		clocks(2);
+		nflip := 0;
+		for i in 1 to 512 loop
+			rd_lfsr(x"4000", SRC_RAM, x"3C", 1, 0, x"81", nflip);
+			rd_lfsr(x"F000", SRC_OSROM, x"3C", 1, 0, x"18", nflip);
+		end loop;
+		assert nflip >= 384 and nflip <= 640
+			report cname.all & ": the flaky groups: the model flipped " & integer'image(nflip) & " of 1024 reads"
+			severity error;
+		-- the cartridge byte and a random empty read: bits 7:0
+		set_faults(f4(F_FLAGS1, 16#40#, F_CART_BYTE, 16#45#, F_RAM_MISSING, 16#01#, F_EMPTY, EMPTY_RANDOM));
+		CART_OFFSET <= std_logic_vector(to_unsigned(16#000045#, 23));
+		for i in 1 to 256 loop
+			rd_lfsr(x"A045", SRC_CART, x"3C", 2, 0, x"00", nflip);
+			rd_lfsr(x"1000", SRC_RAM, x"3C", 2, 0, x"00", nflip);
+			rd_lfsr(x"C000", SRC_EMPTY, x"3C", 2, 0, x"00", nflip);
+		end loop;
+		CART_OFFSET <= (others => '0');
+
+		---------------------------------------------------------------
+		-- beyond the brief: the inversions come before the open lines and
+		-- before a source's stuck mask, not only before the bus's
+		start_case("order_inversions_first");
+		set_faults(f2(F_NOISE, 1, F_OS_STUCK0, 16#FF#));
+		for i in 1 to 256 loop
+			rd(x"E000", SRC_OSROM, x"FF", x"00");
+		end loop;
+		set_faults(f2(F_NOISE, 1, F_CART_OPEN, 16#FF#));
+		for i in 1 to 256 loop
+			rd(x"A000", SRC_CART, x"00", x"FF");
+		end loop;
+		set_faults(f4(F_RAM_FLAKY_AT, 16#01#, F_RAM_FLAKY, 16#FF#, F_RAM_STUCK_AT, 16#01#, F_RAM_STUCK1, 16#F0#));
+		reset;
+		clocks(2);
+		flaky_reads(x"1000", SRC_RAM, x"F0", 256, x"0F", nflip);    -- D7-D4 stuck at 1 ($F0 or $FF); D3-D0 still flaky
+		assert nflip >= 77 and nflip <= 179
+			report cname.all & ": flaky under a stuck mask: $FF came " & integer'image(nflip) & " times, not 77 to 179"
+			severity error;
+
+		---------------------------------------------------------------
+		-- the "value only" bytes alone are no fault
+		start_case("identity_values_only");
+		wv := with_byte(Z, F_EMPTY, 3);
+		wv := with_byte(wv, F_PIA_LATE, 9);
+		wv := with_byte(wv, F_CART_BYTE, 16#45#);
+		wv := with_byte(wv, F_CART_BYTE + 1, 16#23#);
+		wv := with_byte(wv, F_CART_BYTE + 2, 16#01#);
+		wv := with_byte(wv, F_RAM_FLAKY_START, 5);
+		set_faults(wv);
+		identity_check(1024);
+		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
+		CART_OFFSET <= std_logic_vector(to_unsigned(16#012345#, 23));
+		rd(x"A345", SRC_CART, x"5A", x"5A");
+		CART_OFFSET <= (others => '0');
 
 		---------------------------------------------------------------
 		report "tb_fault_inject: PASS";

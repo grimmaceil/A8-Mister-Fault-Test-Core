@@ -137,7 +137,10 @@ def why_not_canonical(fields):
       held (PIA_SEL bit 3), CART_BYTE without B_CART_BYTE (FLAGS1 bit 6),
       RAM_FLAKY_START without RAM_FLAKY_AT. EMPTY is legal alone.
     - a data bit in both the STUCK0 and the STUCK1 mask of the RAM, the OS
-      ROM, the cartridge or the bus (the core makes it "at 1").
+      ROM, the cartridge or the bus. (The core makes it "at 1" within each
+      of the four pairs: tb_fault_inject's vector_direct and stuck_pairs.
+      Across pairs the bus's is applied last, so the bus's "at 0" beats a
+      source's "at 1"; that is no conflict and is legal.)
     """
     sel = fields.get("PIA_SEL", 0)
     if sel & 0x03 == 0x01 or sel & 0x0C == 0x04:
