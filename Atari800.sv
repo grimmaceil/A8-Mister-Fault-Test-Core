@@ -79,6 +79,9 @@ wire [5:0] CPU_SPEEDS[8] ='{6'd1,6'd2,6'd4,6'd8,6'd16,6'd0,6'd0,6'd0};
 `include "build_id.v" 
 localparam CONF_STR = {
 	"ATARI800;;",
+`ifdef ATARI800_FAULTS
+	"v,90;",
+`endif
 	"-;",
 	"S6,ATRXEXXDFATX,Boot D1;",
 	"S5,XEXCOMEXE,Load XEX;",
@@ -200,12 +203,28 @@ localparam CONF_STR = {
 	"P5-;",
 	"P5O[56],Mouse X,Normal,Inverted;",
 	"P5O[6],Mouse Y,Normal,Inverted;",
+`ifdef ATARI800_FAULTS
+	"P6,Faults;",
+	"P6-;",
+	"P6-,  Test core: picks apply;",
+	"P6-,  at F10 (XL/XE: F9 too);",
+	"P6-;",
+	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
+	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
+	"P6O[127:123],Chip fault,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 pin at 0 from 30 s,PIA A1 pin at 1 from 30 s;",
+	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
+	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+`endif
 	"-;",
 	"R[39],Warm Reset (F9);",
 	"R[40],Cold Reset (F10);",
 	"R[0],Reset (Detach All);",
 	"J,Fire 1,Fire 2,Fire 3,Paddle LT,Paddle RT,Start,Select,Option,Reset(F9),Reset(F10);",
+`ifdef ATARI800_FAULTS
+	"V,faults ",`BUILD_DATE
+`else
 	"V,v",`BUILD_DATE
+`endif
 };
 
 //////////////////// (Video) CLOCKS ///////////////////
@@ -302,6 +321,17 @@ wire [15:0] joya_2;
 wire [15:0] joya_3;
 wire  [1:0] buttons;
 wire [127:0] status;
+`ifdef ATARI800_FAULTS
+wire   [2:0] fmask;       // the Faults page's menu masks F, E, D (fault_config)
+wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
+wire         fstatus_set;
+wire  [15:0] fault_cfg;   // the latched fault choice, to atari800top
+`else
+wire   [2:0] fmask = 3'd0;
+wire [127:0] fstatus_in = 128'd0;
+wire         fstatus_set = 1'b0;
+wire  [15:0] fault_cfg = 16'd0;
+`endif
 wire [24:0] ps2_mouse;
 wire [10:0] ps2_key;
 wire        forced_scandoubler;
@@ -471,7 +501,10 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(8)) hps_io
 
 	.buttons(buttons),
 	.status(status),
+	.status_in(fstatus_in),
+	.status_set(fstatus_set),
 	.status_menumask({
+		fmask, // F E D
 		menu_ntsc, // C
 		menu_vbxe, // B
 		pokeymax_enable & (pokeymax_covox_restrict | pokeymax_sid_restrict), // A
@@ -561,6 +594,21 @@ assign AUDIO_MIX = status[4:3];
 
 wire areset;
 
+`ifdef ATARI800_FAULTS
+// The Faults page: the latch at reset, the clear of a saved fault at core
+// load, and the menu masks (rtl/fault_config.vhd; docs/faults-design.md 6).
+fault_config fault_config
+(
+	.CLK(clk_sys),
+	.ARESET(areset),
+	.STATUS(status),
+	.CONFIG(fault_cfg),
+	.STATUS_IN(fstatus_in),
+	.STATUS_SET(fstatus_set),
+	.MENU_MASK(fmask)
+);
+`endif
+
 wire SIO_MODE = status[16];
 wire SIO_IN,SIO_OUT, SIO_CLKOUT, SIO_CLKIN, SIO_CMD, SIO_PROC, SIO_MOTOR, SIO_IRQ;
 
@@ -572,6 +620,7 @@ atari800top atari800top
 	.CLK_SDRAM(clk_mem),
 	.RESET_N(~reset),
 	.ARESET(areset),
+	.FAULT_CONFIG(fault_cfg),
 
 	.SDRAM_BA(SDRAM_BA),
 	.SDRAM_nRAS(SDRAM_nRAS),

@@ -53,6 +53,44 @@ wiring  (Task 5; spec 5.1, 8; the plan's review focus 4) In atari800core.vhd
         atari800top, and each wrapper passes it straight down
         (FAULT_CONFIG => FAULT_CONFIG). The default would otherwise hide a
         missing link: the faults would silently stay off.
+
+confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
+      `ifdef ATARI800_FAULTS blocks: with the macro (the Atari800_Faults
+      revision) and without it (Atari800). Comments don't count. Its string
+      literals, in order:
+      - Both builds: the first is "ATARI800;;" (the name Main_MiSTer
+        recognises the core by stays ATARI800).
+      - With the macro, "v,90;" comes next, from inside the `ifdef (the
+        Faults core's own ATARI800_v90.CFG). Without it, there is no "v,"
+        entry at all.
+      - With the macro, the last is "V,faults " followed by `BUILD_DATE, from
+        inside the `ifdef; without it, "V,v" followed by `BUILD_DATE, from
+        its `else. Each build has one "V," entry.
+      - With the macro, the Faults page P6_PAGE (spec 6's lines as fixed
+        copy) follows "P5O[6],Mouse Y,Normal,Inverted;" directly, each line
+        from inside the `ifdef; no other entry is on page 6. Without it, no
+        entry is on page 6. Each "P6-," text line, with the space menu.cpp
+        puts before it, is at most OSD_TEXT_COLS characters: a text line
+        doesn't scroll, so wider text is cut.
+      - The labels after "Chip fault," in the P6O[127:123] line are
+        CHIP_ORDER: None, spec 6's 21 faults, then the two "from 30 s"
+        entries (answer 6).
+      - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
+        names, through CHIP_LABELS, the label at index n, and every name in
+        CHIP_LABELS has its constant. So the menu and the block agree on
+        every code.
+
+bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
+      Atari800.sv (its `else counts as outside), comments aside, nothing
+      touches the Faults page's status bits, 107-109 and 116-127:
+      - no O[..], R[..] or T[..], or their lowercase forms, in a string
+        literal (the CONF_STR options; ranges expanded; the old letter
+        notation reaches only bits 0-63);
+      - no status[..] (ranges expanded; an index that isn't a number fails,
+        as it can't be checked);
+      - no use of the whole status but its declaration and hps_io's
+        .status(status).
+      An upstream change that takes one of these bits fails the check.
 """
 
 import bisect
@@ -361,9 +399,300 @@ def check_wiring():
     return not problems, f"{len(USES)} signals, {total} uses, fault1 {len(FAULT1_MAP)} ports", problems
 
 
+SV = "Atari800.sv"
+FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
+MACRO = "ATARI800_FAULTS"
+RESERVED = set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6)
+OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
+
+P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
+CHIP_HEAD = "P6O[127:123],Chip fault,"
+
+# The Chip fault labels, in code order (spec 6; answer 6 for 22 and 23).
+CHIP_ORDER = [
+    "None",
+    "OS $D800 chip out", "OS $E000 chip out", "OS $F000 chip out",
+    "OS $C000 bit flaky", "OS $D800 bit flaky", "OS $E000 bit flaky", "OS $F000 bit flaky",
+    "POKEY out", "POKEY RANDOM+T1 dead", "POKEY timer 4 dead",
+    "PIA DDRs read FF", "PIA out", "PIA A0 pin at 0", "PIA A0 pin at 1",
+    "PIA A1 pin at 0", "PIA A1 pin at 1",
+    "GTIA collisions dead", "VCOUNT stuck at 0", "VCOUNT stuck at 200", "VCOUNT tops at 128",
+    "Cart byte varies",
+    "PIA A1 pin at 0 from 30 s", "PIA A1 pin at 1 from 30 s",
+]
+
+# fault_inject.vhd's CHIP_<NAME> -> the label its code must have.
+CHIP_LABELS = {
+    "CHIP_NONE": "None",
+    "CHIP_OS_D800_OUT": "OS $D800 chip out",
+    "CHIP_OS_E000_OUT": "OS $E000 chip out",
+    "CHIP_OS_F000_OUT": "OS $F000 chip out",
+    "CHIP_OS_C000_FLAKY": "OS $C000 bit flaky",
+    "CHIP_OS_D800_FLAKY": "OS $D800 bit flaky",
+    "CHIP_OS_E000_FLAKY": "OS $E000 bit flaky",
+    "CHIP_OS_F000_FLAKY": "OS $F000 bit flaky",
+    "CHIP_POKEY_OUT": "POKEY out",
+    "CHIP_POKEY_RANDOM_T1": "POKEY RANDOM+T1 dead",
+    "CHIP_POKEY_T4": "POKEY timer 4 dead",
+    "CHIP_PIA_DDR_FF": "PIA DDRs read FF",
+    "CHIP_PIA_OUT": "PIA out",
+    "CHIP_PIA_A0_0": "PIA A0 pin at 0",
+    "CHIP_PIA_A0_1": "PIA A0 pin at 1",
+    "CHIP_PIA_A1_0": "PIA A1 pin at 0",
+    "CHIP_PIA_A1_1": "PIA A1 pin at 1",
+    "CHIP_GTIA_COLL": "GTIA collisions dead",
+    "CHIP_VCOUNT_0": "VCOUNT stuck at 0",
+    "CHIP_VCOUNT_200": "VCOUNT stuck at 200",
+    "CHIP_VCOUNT_TOP128": "VCOUNT tops at 128",
+    "CHIP_CART_BYTE": "Cart byte varies",
+    "CHIP_PIA_A1_0_LATE": "PIA A1 pin at 0 from 30 s",
+    "CHIP_PIA_A1_1_LATE": "PIA A1 pin at 1 from 30 s",
+}
+
+# The Faults page, spec 6's lines as fixed copy (CONF_STR entries, in order).
+P6_PAGE = [
+    "P6,Faults;",
+    "P6-;",
+    "P6-,  Test core: picks apply;",
+    "P6-,  at F10 (XL/XE: F9 too);",
+    "P6-;",
+    "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
+    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
+    CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
+    "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
+    "hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+]
+
+STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+DIRECTIVE = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)")
+CONF_STR_START = re.compile(r"\blocalparam\s+CONF_STR\s*=\s*\{")
+PAGE6 = re.compile(r"^(?:[dDhH][0-9A-Fa-f])*P6")
+BUILD_DATE = re.compile(r"^,\s*`BUILD_DATE\b")
+CHIP_CONST = re.compile(r"^\s*constant\s+(CHIP_\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
+OPTION = re.compile(r"[ORTort]\[(\d+)(?::(\d+))?\]")
+STATUS_INDEX = re.compile(r"(?<![\w.$])status\s*\[([^\]]*)\]")
+STATUS_WHOLE = re.compile(r"(?<![\w.$])status\b(?!\s*\[)")
+STATUS_WHOLE_OK = [re.compile(r"^\s*wire\s*\[\s*127\s*:\s*0\s*\]\s*status\s*;\s*$"),
+                   re.compile(r"\.status\s*\(\s*status\s*\)")]
+
+
+def sv_code(text):
+    """SystemVerilog text with its comments blanked; strings and newlines kept, so line numbers hold."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text[i] == '"':
+            j = i + 1
+            while j < n and text[j] not in '"\n':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(c if c == "\n" else " " for c in text[i:j]))
+            i = j
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def sv_sides(lines, problems):
+    """Each line's side of `ifdef ATARI800_FAULTS: "faults" (built only with the macro), "plain"
+    (only without it), "dead" (never), None (both), or "directive"."""
+    stack, sides = [], []
+    for n, l in enumerate(lines, 1):
+        m = DIRECTIVE.match(l)
+        if m is None:
+            on = {side for macro, side in stack if macro == MACRO}
+            sides.append(None if not on else "faults" if on == {True} else "plain" if on == {False} else "dead")
+            continue
+        kind, macro = m.groups()
+        if kind in ("ifdef", "ifndef"):
+            stack.append([macro, kind == "ifdef"])
+        elif not stack:
+            problems.append(f"{SV}:{n}: `{kind} with no `ifdef")
+        elif kind == "else":
+            stack[-1][1] = not stack[-1][1]
+        elif kind == "elsif":
+            if MACRO in (macro, stack[-1][0]):
+                problems.append(f"{SV}:{n}: `elsif with {MACRO}: not handled; use `ifdef/`else")
+            stack[-1] = [macro, True]
+        else:
+            stack.pop()
+        sides.append("directive")
+    if stack:
+        problems.append(f"{SV}: {len(stack)} `ifdef with no `endif")
+    return sides
+
+
+def read_sv(problems):
+    text = (ROOT / SV).read_text(encoding="latin-1")
+    lines = sv_code(text).splitlines()
+    return lines, sv_sides(lines, problems)
+
+
+def check_confstr():
+    """Returns (ok, summary, problems); line numbers are 1-based."""
+    problems = []
+    lines, sides = read_sv(problems)
+    start = next((i for i, l in enumerate(lines) if CONF_STR_START.search(l)), None)
+    end = None if start is None else next(
+        (i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("}")), None)
+    if start is None or end is None:
+        return False, None, problems + [f"{SV}: no 'localparam CONF_STR = {{ ... }};'"]
+
+    # (line, literal, side, the code after it on its line)
+    lits = [(n + 1, m.group(1), sides[n], lines[n][m.end():].strip())
+            for n in range(start, end + 1) for m in STRING.finditer(lines[n])]
+    views = {"with": [x for x in lits if x[2] in (None, "faults")],
+             "without": [x for x in lits if x[2] in (None, "plain")]}
+    fv, pv = views["with"], views["without"]
+    inside = f"inside `ifdef {MACRO}"
+
+    for view, seq in views.items():
+        if not seq or seq[0][1] != "ATARI800;;":
+            got = repr(seq[0][1]) if seq else "nothing"
+            problems.append(f"{SV}: {view} {MACRO}, CONF_STR starts {got}, not \"ATARI800;;\"")
+        vs = [x for x in seq if x[1].startswith("V,")]
+        if len(vs) != 1:
+            problems.append(f"{SV}: {view} {MACRO}, {len(vs)} \"V,\" entries, not 1")
+
+    if len(fv) < 2 or fv[1][1] != "v,90;" or fv[1][2] != "faults":
+        got = f"{SV}:{fv[1][0]}: {fv[1][1]!r}" if len(fv) > 1 else "nothing"
+        problems.append(f"with {MACRO}, the entry after \"ATARI800;;\" is {got}, "
+                        f"not \"v,90;\" {inside}")
+    for n, text, _, _ in fv[2:]:
+        if text.startswith("v,"):
+            problems.append(f"{SV}:{n}: another \"v,\" entry: {text!r}")
+    for n, text, _, _ in pv:
+        if text.startswith("v,"):
+            problems.append(f"{SV}:{n}: without {MACRO}, a \"v,\" entry: {text!r} "
+                            f"(the normal core keeps ATARI800.CFG)")
+
+    for view, seq, want, side, where in (("with", fv, "V,faults ", "faults", inside),
+                                         ("without", pv, "V,v", "plain", "in its `else")):
+        last = seq[-1] if seq else None
+        if last is None or last[1] != want or last[2] != side or not BUILD_DATE.match(last[3]):
+            got = f"{SV}:{last[0]}: {last[1]!r} {last[3]}" if last else "nothing"
+            problems.append(f"{view} {MACRO}, CONF_STR ends {got}, "
+                            f"not \"{want}\",`BUILD_DATE {where}")
+
+    after = [i for i, x in enumerate(fv) if x[1] == P5_LAST]
+    if len(after) != 1:
+        problems.append(f"{SV}: {len(after)} entries {P5_LAST!r}, not 1")
+        block = []
+    else:
+        block = fv[after[0] + 1:after[0] + 1 + len(P6_PAGE)]
+        for i, want in enumerate(P6_PAGE):
+            got = block[i] if i < len(block) else None
+            if got is None or got[1] != want:
+                g = f"{SV}:{got[0]}: {got[1]!r}" if got else "nothing"
+                problems.append(f"page 6, entry {i + 1} after {P5_LAST!r}: {g}, expected {want!r}")
+            elif got[2] != "faults":
+                problems.append(f"{SV}:{got[0]}: {want!r} is not {inside}")
+    for x in fv:
+        if PAGE6.match(x[1]) and x not in block:
+            problems.append(f"{SV}:{x[0]}: a page 6 entry outside the Faults page's block: {x[1]!r}")
+        if x[1].startswith("P6-,") and 1 + len(x[1][4:].rstrip(";")) > OSD_TEXT_COLS:
+            problems.append(f"{SV}:{x[0]}: text wider than {OSD_TEXT_COLS} columns "
+                            f"with the menu's leading space: {x[1]!r}")
+    for x in pv:
+        if PAGE6.match(x[1]):
+            problems.append(f"{SV}:{x[0]}: without {MACRO}, a page 6 entry: {x[1]!r}")
+
+    chip = [x for x in fv if x[1].startswith(CHIP_HEAD)]
+    labels = None
+    if len(chip) != 1:
+        problems.append(f"{SV}: with {MACRO}, {len(chip)} lines starting {CHIP_HEAD!r}, not 1")
+    elif not chip[0][1].endswith(";"):
+        problems.append(f"{SV}:{chip[0][0]}: the Chip fault line doesn't end with ';'")
+    else:
+        n = chip[0][0]
+        labels = chip[0][1][len(CHIP_HEAD):-1].split(",")
+        if len(labels) != len(CHIP_ORDER):
+            problems.append(f"{SV}:{n}: {len(labels)} Chip fault labels, expected {len(CHIP_ORDER)}")
+        for i in range(max(len(labels), len(CHIP_ORDER))):
+            got = labels[i] if i < len(labels) else None
+            want = CHIP_ORDER[i] if i < len(CHIP_ORDER) else None
+            if got != want:
+                problems.append(f"{SV}:{n}: Chip fault label {i}: {got!r}, expected {want!r}")
+
+    name = Path(FAULT_INJECT).name
+    consts = []
+    for n, l in enumerate(read_lines(FAULT_INJECT), 1):
+        m = CHIP_CONST.match(code(l))
+        if m:
+            consts.append((n, m.group(1).upper(), int(m.group(2))))
+    for c in sorted(set(CHIP_LABELS) - {c for _, c, _ in consts}):
+        problems.append(f"{name}: no 'constant {c} : natural := <n>;'")
+    seen = {}
+    for n, c, v in consts:
+        if c in seen:
+            problems.append(f"{name}:{n}: {c} declared again (first at line {seen[c]})")
+            continue
+        seen[c] = n
+        if c not in CHIP_LABELS:
+            problems.append(f"{name}:{n}: {c} = {v}: not in check_static's CHIP_LABELS")
+        elif labels is not None and (v >= len(labels) or labels[v] != CHIP_LABELS[c]):
+            got = repr(labels[v]) if v < len(labels) else "no label"
+            problems.append(f"{name}:{n}: {c} = {v}: the menu's label {v} is {got}, "
+                            f"expected {CHIP_LABELS[c]!r}")
+    values = [v for _, _, v in consts]
+    for v in sorted({v for v in values if values.count(v) > 1}):
+        problems.append(f"{name}: two CHIP_ constants = {v}")
+
+    return not problems, f"{len(labels or [])} entries", problems
+
+
+def bit_range(lo, hi):
+    lo, hi = int(lo), int(hi if hi is not None else lo)
+    return set(range(min(lo, hi), max(lo, hi) + 1))
+
+
+def check_bits():
+    """Returns (ok, summary, problems); line numbers are 1-based."""
+    problems = []
+    lines, sides = read_sv(problems)
+    options = indexes = 0
+    for n, (l, side) in enumerate(zip(lines, sides), 1):
+        if side in ("faults", "dead", "directive"):
+            continue
+        for s in STRING.finditer(l):
+            for m in OPTION.finditer(s.group(1)):
+                options += 1
+                hit = bit_range(*m.groups()) & RESERVED
+                if hit:
+                    problems.append(f"{SV}:{n}: {m.group(0)} in {s.group(0)} takes bit(s) "
+                                    f"{sorted(hit)} outside `ifdef {MACRO}")
+        bare = STRING.sub(lambda m: " " * len(m.group(0)), l)
+        for m in STATUS_INDEX.finditer(bare):
+            indexes += 1
+            r = re.fullmatch(r"\s*(\d+)\s*(?::\s*(\d+)\s*)?", m.group(1))
+            if r is None:
+                problems.append(f"{SV}:{n}: {m.group(0)}: not a constant index, can't be checked")
+                continue
+            hit = bit_range(*r.groups()) & RESERVED
+            if hit:
+                problems.append(f"{SV}:{n}: {m.group(0)} takes bit(s) {sorted(hit)} outside `ifdef {MACRO}")
+        if STATUS_WHOLE.search(bare) and not any(p.search(bare) for p in STATUS_WHOLE_OK):
+            problems.append(f"{SV}:{n}: the whole status used outside `ifdef {MACRO}: {l.strip()}")
+    if options == 0 or indexes == 0:
+        problems.append(f"{SV}: {options} options and {indexes} status[..] seen outside `ifdef {MACRO}: "
+                        f"the file wasn't read as expected")
+    return not problems, None, problems
+
+
 CHECKS = {
     "tags": check_tags,
     "wiring": check_wiring,
+    "confstr": check_confstr,
+    "bits": check_bits,
 }
 
 
@@ -377,7 +706,7 @@ def main(argv):
     for n in names:
         ok, summary, problems = CHECKS[n]()
         if ok:
-            print(f"{n}: OK ({summary})")
+            print(f"{n}: OK ({summary})" if summary else f"{n}: OK")
         else:
             all_ok = False
             print(f"{n}: FAIL")

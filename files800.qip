@@ -82,5 +82,6 @@ set_global_assignment -name VHDL_FILE rtl/common/sioemu/fifo_tape.vhd
 set_global_assignment -name VHDL_FILE rtl/bram.vhd
 set_global_assignment -name VERILOG_FILE rtl/hps_ext.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/articolor.sv
+set_global_assignment -name VHDL_FILE rtl/fault_config.vhd
 set_global_assignment -name VHDL_FILE rtl/atari800top.vhd
 set_global_assignment -name SYSTEMVERILOG_FILE Atari800.sv

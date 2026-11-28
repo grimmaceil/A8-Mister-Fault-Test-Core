@@ -1,0 +1,3 @@
+# Atari800_Faults: the Atari800 revision with the fault-injection build on (docs/faults-design.md section 9)
+source Atari800.qsf
+set_global_assignment -name VERILOG_MACRO "ATARI800_FAULTS=1"
