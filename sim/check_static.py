@@ -30,7 +30,7 @@ tags  (Task 3; spec 5.2; the plan's review focus 3) In address_decoder.vhdl,
       anywhere but alone at the start of the line directly under a byte-0
       assignment.
 
-wiring  (Task 5; spec 5.1, 8; the plan's review focus 4) In atari800core.vhd
+wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari800core.vhd
       an instance runs from "<label> : entity work.<name>" through its
       "port map (" to the closing ");" (parentheses matched). Every use of
       a signal is an association's actual (formal and actual compared with
@@ -48,6 +48,26 @@ wiring  (Task 5; spec 5.1, 8; the plan's review focus 4) In atari800core.vhd
         new reader of MEMORY_DATA (an upstream change) fails the check
         until someone decides which side of the block it belongs on.
       - PBI_SNOOP_DATA has no other driver.
+      - Part B's Task 6, the taps of Task 5. fault1's port map names every
+        port of the entity fault_inject, read from fault_inject.vhd (36):
+        a port the instance leaves out fails here, not at elaboration.
+        Each new _F or _RAW signal is in two places, the block and one
+        chip port or assignment: ANTIC_WRITE_ENABLE_F (antic1 WR_EN),
+        GTIA_WRITE_ENABLE_F (gtia1 WR_EN), ANTIC_RDY_F (cpu6502 RDY),
+        COLOUR_RAW (gtia1 COLOUR_out), SIO_TXD_RAW (pokeym SIO_OUT1),
+        GTIA_SOUND_RAW ("GTIA_SOUND_RAW <= not(CONSOL_OUT(3));").
+        PORTB_OUT_F is in three (ruling PB12): the block, "PORTB_OPTIONS
+        <= PORTB_OUT_F;" and that process's sensitivity list. COLOUR,
+        GTIA_SOUND and SIO_TXD have one driver each, the block.
+      - Seven lines stay raw (STAY_RAW; ruling PB12): antic_mirror's and
+        gtia_mirror's WR_EN (the freezer's copies), mmu1's GTIA_WR_ENABLE
+        and ANTIC_WR_ENABLE, "rdy_out <= antic_rdy;", "PORTB_OUT <=
+        PORTB_OUT_INT;" and "PBI_SNOOP_DATA <= MEMORY_DATA;". PORTB_OUT is
+        never tapped: atari800core_simple_sdram loops it back into the
+        PIA's PORTB_IN on an XL/XE, so the CPU's readback of PORTB would
+        change.
+      - In Atari800.sv, ".CONFIG(fault_cfg)" and ".FAULT_CONFIG(fault_cfg)"
+        are each there exactly once, and ".FAULT_CONFIG(" nowhere else.
       - FAULT_CONFIG : in std_logic_vector(223 downto 0) := (others => '0')
         is a port of atari800core, atari800core_simple_sdram and
         atari800top, and each wrapper passes it straight down
@@ -249,6 +269,7 @@ VECTOR_WIDTHS = [
     ("Atari800.sv", "wire [223:0] fault_cfg = 224'd0;",
      re.compile(r"^\s*wire\s*\[\s*223\s*:\s*0\s*\]\s*fault_cfg\s*=\s*224'd0\s*;\s*$")),
 ]
+ENTITY_PORT = re.compile(r"^\s*(\w+(?:\s*,\s*\w+)*)\s*:\s*(in|out|inout|buffer)\b", re.I)
 SV_COMMENT = re.compile(r"//.*$")
 SNOOP = "PBI_SNOOP_DATA <= MEMORY_DATA;"
 
@@ -263,7 +284,32 @@ FAULT1_MAP = {
     "POKEY_DATA_OUT": "POKEY_DATA_IN_F",
     "PIA_RD_IN": "PIA_READ_ENABLE", "PIA_WR_IN": "PIA_WRITE_ENABLE",
     "PIA_RD_OUT": "PIA_READ_ENABLE_F", "PIA_WR_OUT": "PIA_WRITE_ENABLE_F", "PIA_ADDR_OUT": "PIA_ADDR_F",
+    # Part B's Task 6: the taps of Task 5
+    "ANTIC_WR_IN": "ANTIC_WRITE_ENABLE", "ANTIC_WR_OUT": "ANTIC_WRITE_ENABLE_F",
+    "GTIA_WR_IN": "GTIA_WRITE_ENABLE", "GTIA_WR_OUT": "GTIA_WRITE_ENABLE_F",
+    "RDY_IN": "ANTIC_RDY", "RDY_OUT": "ANTIC_RDY_F",
+    "PORTB_IN": "PORTB_OUT_INT", "PORTB_OUT": "PORTB_OUT_F",
+    "COLOUR_IN": "COLOUR_RAW", "COLOUR_OUT": "COLOUR",
+    "SPEAKER_IN": "GTIA_SOUND_RAW", "SPEAKER_OUT": "GTIA_SOUND",
+    "SEROUT_IN": "SIO_TXD_RAW", "SEROUT_OUT": "SIO_TXD",
 }
+FAULT1_PORTS = 36  # the brief's count: 22 before Part B's Task 6, and its 14
+
+# The lines that stay raw (ruling PB12: seven). Each is also one of its signal's uses in USES.
+RDY_RAW = "rdy_out <= antic_rdy;"
+PORTB_RAW = "PORTB_OUT <= PORTB_OUT_INT;"
+STAY_RAW = [
+    ("antic_mirror", "WR_EN", "ANTIC_WRITE_ENABLE"),   # the freezer's copies see every write
+    ("gtia_mirror", "WR_EN", "GTIA_WRITE_ENABLE"),
+    ("mmu1", "ANTIC_WR_ENABLE", "ANTIC_WRITE_ENABLE"),  # the decoder drives the raw enables
+    ("mmu1", "GTIA_WR_ENABLE", "GTIA_WRITE_ENABLE"),
+    (None, None, RDY_RAW),    # the core's rdy_out port
+    (None, None, PORTB_RAW),  # the core's PORTB_OUT port: simple_sdram loops it back into the PIA's PORTB_IN
+    (None, None, SNOOP),      # the HPS's view of the bus
+]
+# the one process that reads the faulted port B (the MMU's PORTB_OPTIONS), and its assignment
+PORTB_PROCESS = "process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_F,CART_TRIG3_OUT)"
+PORTB_ASSIGN = "PORTB_OPTIONS <= PORTB_OUT_F;"
 
 # signal -> its only uses: (instance, formal, actual) for an association,
 # (None, None, statement) for a statement.
@@ -295,7 +341,52 @@ USES = {
                        (None, None, "SDRAM_ADDR <= SDRAM_ADDR_INT;")],
     "READ_SOURCE": [("mmu1", "READ_SOURCE", "READ_SOURCE"),
                     ("fault1", "READ_SOURCE", "READ_SOURCE")],
+    # Part B's Task 6. A raw signal: its driver, the block's input, and the lines that stay raw.
+    # A faulted or _RAW one: the block and the one chip port or assignment.
+    "ANTIC_WRITE_ENABLE": [("mmu1", "ANTIC_WR_ENABLE", "ANTIC_WRITE_ENABLE"),
+                           ("fault1", "ANTIC_WR_IN", "ANTIC_WRITE_ENABLE"),
+                           ("antic_mirror", "WR_EN", "ANTIC_WRITE_ENABLE")],
+    "ANTIC_WRITE_ENABLE_F": [("fault1", "ANTIC_WR_OUT", "ANTIC_WRITE_ENABLE_F"),
+                             ("antic1", "WR_EN", "ANTIC_WRITE_ENABLE_F")],
+    "GTIA_WRITE_ENABLE": [("mmu1", "GTIA_WR_ENABLE", "GTIA_WRITE_ENABLE"),
+                          ("fault1", "GTIA_WR_IN", "GTIA_WRITE_ENABLE"),
+                          ("gtia_mirror", "WR_EN", "GTIA_WRITE_ENABLE")],
+    "GTIA_WRITE_ENABLE_F": [("fault1", "GTIA_WR_OUT", "GTIA_WRITE_ENABLE_F"),
+                            ("gtia1", "WR_EN", "GTIA_WRITE_ENABLE_F")],
+    "ANTIC_RDY": [("antic1", "ANTIC_READY", "ANTIC_RDY"),
+                  ("fault1", "RDY_IN", "ANTIC_RDY"),
+                  (None, None, RDY_RAW)],
+    "ANTIC_RDY_F": [("fault1", "RDY_OUT", "ANTIC_RDY_F"),
+                    ("cpu6502", "RDY", "ANTIC_RDY_F")],
+    # port B: the PIA's own output goes raw to the core's port (and back into the PIA); only the MMU's
+    # copy is faulted. PORTB_OUT_F is in three places: the block, the assignment, the sensitivity list.
+    "PORTB_OUT_INT": [("pia1", "PORTB_OUT", "PORTB_OUT_INT"),
+                      ("fault1", "PORTB_IN", "PORTB_OUT_INT"),
+                      (None, None, PORTB_RAW)],
+    "PORTB_OUT_F": [("fault1", "PORTB_OUT", "PORTB_OUT_F"),
+                    (None, None, PORTB_ASSIGN),
+                    (None, None, PORTB_PROCESS)],
+    # the outputs: one driver each, the block (COLOUR_OUT, SPEAKER_OUT, SEROUT_OUT)
+    "COLOUR_RAW": [("gtia1", "COLOUR_out", "COLOUR_RAW"),
+                   ("fault1", "COLOUR_IN", "COLOUR_RAW")],
+    "COLOUR": [("fault1", "COLOUR_OUT", "COLOUR"),
+               ("vbxe_board", "PALETTE_GET_COLOR", "COLOUR"),
+               ("palette4", "ATARI_COLOUR", "COLOUR"),
+               (None, None, "VIDEO_B_GTIA <= COLOUR;")],
+    "GTIA_SOUND_RAW": [(None, None, "GTIA_SOUND_RAW <= not(CONSOL_OUT(3));"),
+                       ("fault1", "SPEAKER_IN", "GTIA_SOUND_RAW")],
+    "GTIA_SOUND": [("fault1", "SPEAKER_OUT", "GTIA_SOUND"),
+                   ("pokeym", "GTIA_SOUND", "GTIA_SOUND")],
+    "SIO_TXD_RAW": [("pokeym", "SIO_OUT1", "SIO_TXD_RAW"),
+                    ("fault1", "SEROUT_IN", "SIO_TXD_RAW")],
+    "SIO_TXD": [("fault1", "SEROUT_OUT", "SIO_TXD")],
 }
+# Atari800.sv: the vector's two ends, each on exactly one line (the pattern), and the formal nowhere else
+SV_ONCE = [
+    (".CONFIG(fault_cfg)", re.compile(r"\.CONFIG\s*\(\s*fault_cfg\s*\)"), None),
+    (".FAULT_CONFIG(fault_cfg)", re.compile(r"\.FAULT_CONFIG\s*\(\s*fault_cfg\s*\)"),
+     re.compile(r"\.FAULT_CONFIG\s*\(")),
+]
 
 
 def norm(s):
@@ -395,6 +486,23 @@ class VhdlFile:
         return found
 
 
+def entity_ports(rel, entity):
+    """The entity's ports, name -> direction, from its declaration (lower case)."""
+    ports, inside = {}, False
+    head = re.compile(r"^\s*entity\s+" + entity + r"\s+is\b", re.I)
+    for l in (code(l) for l in read_lines(rel)):
+        if not inside:
+            inside = bool(head.match(l))
+        elif re.match(r"^\s*end\b", l, re.I):
+            break
+        else:
+            m = ENTITY_PORT.match(l)
+            if m:
+                for name in m.group(1).split(","):
+                    ports[name.strip().lower()] = m.group(2).lower()
+    return ports
+
+
 def fault_config_port(f, problems):
     if not any(FAULT_CONFIG_PORT.match(code(l)) for l in f.lines):
         problems.append(f"{f.name}: no port \"FAULT_CONFIG : in std_logic_vector(223 downto 0) "
@@ -410,6 +518,18 @@ def vector_widths(problems):
         hits = sum(1 for l in lines if pattern.match(l))
         if hits != 1:
             problems.append(f"{Path(rel).name}: the line \"{what}\" appears {hits} times, not once")
+
+
+def sv_once(problems):
+    lines = [SV_COMMENT.sub("", l) for l in read_lines("Atari800.sv")]
+    for what, pattern, formal in SV_ONCE:
+        hits = sum(len(pattern.findall(l)) for l in lines)
+        if hits != 1:
+            problems.append(f"Atari800.sv: \"{what}\" appears {hits} times, not once")
+        if formal is not None:
+            n = sum(len(formal.findall(l)) for l in lines)
+            if n != 1:
+                problems.append(f"Atari800.sv: \"{what.split('(')[0]}(\" appears {n} times, not once")
 
 
 def check_wiring():
@@ -438,6 +558,21 @@ def check_wiring():
                                 f"expected {FAULT1_MAP[formal.upper()]}")
         for formal in sorted(set(got) - set(want)):
             problems.append(f"{core.name}: fault1: an association not in the brief: {formal} => {got[formal]}")
+        # the entity itself: a port the instance leaves out must fail here, not at elaboration
+        ports = entity_ports(FAULT_INJECT, "fault_inject")
+        if not ports:
+            problems.append(f"{Path(FAULT_INJECT).name}: no 'entity fault_inject is' with ports")
+        for name in ports:
+            if name not in got and name in want:
+                continue  # said above, as "no X => Y"
+            if name not in got:
+                problems.append(f"{core.name}: fault1: fault_inject's port {name.upper()} ({ports[name]}) "
+                                f"has no association")
+            if name not in want:
+                problems.append(f"check_static.py: FAULT1_MAP has no {name.upper()}, "
+                                f"a port of fault_inject ({ports[name]})")
+        for formal in sorted(set(want) - set(ports)):
+            problems.append(f"check_static.py: FAULT1_MAP's {formal.upper()} is not a port of fault_inject")
 
     total = 0
     for word, expected in USES.items():
@@ -469,9 +604,20 @@ def check_wiring():
             problems.append(f"{f.name}:{insts[0]['line']}: the {child} instance: "
                             f"FAULT_CONFIG => {actual or '(none)'}, expected FAULT_CONFIG => FAULT_CONFIG")
 
-    vector_widths(problems)
+    for u in STAY_RAW:
+        want = (u[0], norm(u[1]) if u[1] else None, norm(u[2]))
+        word = re.match(r"\w+", u[2] if u[0] else u[2].split("<=")[1].strip()).group(0)
+        if want not in {v for v, _ in core.uses(word)}:
+            where = f"{u[0]} {u[1]} => {u[2]}" if u[0] else f"the statement '{u[2]}'"
+            problems.append(f"{core.name}: a line that must stay raw is not there: {where}")
+    if len(FAULT1_MAP) != FAULT1_PORTS:
+        problems.append(f"check_static.py: FAULT1_MAP has {len(FAULT1_MAP)} ports, not {FAULT1_PORTS}")
 
-    return not problems, f"{len(USES)} signals, {total} uses, fault1 {len(FAULT1_MAP)} ports", problems
+    vector_widths(problems)
+    sv_once(problems)
+
+    return (not problems, f"{len(USES)} signals, {total} uses, fault1 {len(FAULT1_MAP)} ports, "
+            f"{len(STAY_RAW)} raw lines", problems)
 
 
 SV = "Atari800.sv"

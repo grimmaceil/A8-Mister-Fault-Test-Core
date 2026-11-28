@@ -386,6 +386,13 @@ signal POKEY_WRITE_ENABLE_F : std_logic;
 signal PIA_READ_ENABLE_F : std_logic;
 signal PIA_WRITE_ENABLE_F : std_logic;
 signal PIA_ADDR_F : std_logic_vector(1 downto 0);
+signal ANTIC_WRITE_ENABLE_F : std_logic;
+signal GTIA_WRITE_ENABLE_F : std_logic;
+signal ANTIC_RDY_F : std_logic;
+signal GTIA_SOUND_RAW : std_logic;
+signal SIO_TXD_RAW : std_logic;
+signal PORTB_OUT_F : std_logic_vector(7 downto 0);
+signal COLOUR_RAW : std_logic_vector(7 downto 0);
 signal READ_SOURCE : std_logic_vector(2 downto 0);
 signal SDRAM_ADDR_INT : std_logic_vector(24 downto 0);
 
@@ -421,7 +428,7 @@ PORT MAP(CLK => CLK,
 		 NMI_n => NMI_n,
 		 MEMORY_READY => MEMORY_READY_CPU,
 		 THROTTLE => CPU_SHARED_ENABLE,
-		 RDY => ANTIC_RDY,
+		 RDY => ANTIC_RDY_F,
 		 DI => MEMORY_DATA_F,
 		 R_W_n => R_W_N,
 		 CPU_FETCH => CPU_FETCH,
@@ -431,7 +438,7 @@ PORT MAP(CLK => CLK,
 antic1 : entity work.antic
 GENERIC MAP(cycle_length => cycle_length)
 PORT MAP(CLK => CLK,
-		 WR_EN => ANTIC_WRITE_ENABLE,
+		 WR_EN => ANTIC_WRITE_ENABLE_F,
 		 RESET_N => RESET_N,
 		 RNMI_N => ANTIC_RNMI_N,
 		 MEMORY_READY_ANTIC => MEMORY_READY_ANTIC,
@@ -476,7 +483,7 @@ PORT MAP(CLK => CLK,
 	POT_RESET => POT_RESET,
 	IRQ_N_OUT => POKEY_IRQ,
 	SIO_IN1 => SIO_RXD,
-	SIO_OUT1 => SIO_TXD,
+	SIO_OUT1 => SIO_TXD_RAW,
 	SIO_CLOCKIN_IN => SIO_CLOCKIN_IN,
 	SIO_CLOCKIN_OUT => SIO_CLOCKIN_OUT,
 	SIO_CLOCKIN_OE => SIO_CLOCKIN_OE,
@@ -734,7 +741,10 @@ PORT MAP(CLK => CLK,
 		 state_reg_out => state_reg_out);
 
 -- faults: reads faulted only on the way to the CPU, ANTIC and GTIA (PBI_SNOOP_DATA, the HPS's view, stays raw);
--- writes only on the way into pokeym and pia1. With FAULT_CONFIG = 0 every output equals its input.
+-- writes on the way into pokeym, pia1, antic1 and gtia1 (the mirrors and mmu1 keep the raw enables); RDY into
+-- the CPU (rdy_out stays raw); the PIA's port B into the MMU only (PORTB_OUT, which loops back into the PIA,
+-- stays raw); and three outputs: the colour, the speaker, serial out. With FAULT_CONFIG = 0 every output
+-- equals its input.
 fault1 : entity work.fault_inject
 PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
   ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
@@ -743,15 +753,20 @@ PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE =>
   CPU_WRITE_N => R_W_N, WRITE_DATA => WRITE_DATA(7 downto 0),
   POKEY_WR_IN => POKEY_WRITE_ENABLE, POKEY_WR_OUT => POKEY_WRITE_ENABLE_F, POKEY_DATA_OUT => POKEY_DATA_IN_F,
   PIA_RD_IN => PIA_READ_ENABLE, PIA_WR_IN => PIA_WRITE_ENABLE,
-  PIA_RD_OUT => PIA_READ_ENABLE_F, PIA_WR_OUT => PIA_WRITE_ENABLE_F, PIA_ADDR_OUT => PIA_ADDR_F);
+  PIA_RD_OUT => PIA_READ_ENABLE_F, PIA_WR_OUT => PIA_WRITE_ENABLE_F, PIA_ADDR_OUT => PIA_ADDR_F,
+  ANTIC_WR_IN => ANTIC_WRITE_ENABLE, ANTIC_WR_OUT => ANTIC_WRITE_ENABLE_F,
+  GTIA_WR_IN => GTIA_WRITE_ENABLE, GTIA_WR_OUT => GTIA_WRITE_ENABLE_F,
+  RDY_IN => ANTIC_RDY, RDY_OUT => ANTIC_RDY_F, PORTB_IN => PORTB_OUT_INT, PORTB_OUT => PORTB_OUT_F,
+  COLOUR_IN => COLOUR_RAW, COLOUR_OUT => COLOUR, SPEAKER_IN => GTIA_SOUND_RAW, SPEAKER_OUT => GTIA_SOUND,
+  SEROUT_IN => SIO_TXD_RAW, SEROUT_OUT => SIO_TXD);
 
-	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_INT,CART_TRIG3_OUT)
+	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_F,CART_TRIG3_OUT)
 	begin
 		PORTB_OPTIONS <= (others=>'0');
 		GTIA_TRIG_MERGED <= (others=>'0');
 
 		if (ATARI800MODE='0') then
-			PORTB_OPTIONS <= PORTB_OUT_INT;
+			PORTB_OPTIONS <= PORTB_OUT_F;
 			GTIA_TRIG_MERGED <= (cart_trig3_out and GTIA_TRIG(3)) & GTIA_TRIG(2 downto 0); -- NOTE, inputs ignored, careful when adding 4 joystick support
 		else
 			PORTB_OPTIONS <= (others=>'0');
@@ -763,7 +778,7 @@ CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;
 		 	 
 gtia1 : entity work.gtia
 PORT MAP(CLK => CLK,
-		 WR_EN => GTIA_WRITE_ENABLE,
+		 WR_EN => GTIA_WRITE_ENABLE_F,
 		 ANTIC_FETCH => ANTIC_FETCH, -- for first pmg fetch
 		 CPU_ENABLE_ORIGINAL => ENABLE_179_MEMWAIT, -- for subsequent pmg fetches
 		 RESET_N => RESET_N,
@@ -817,11 +832,11 @@ PORT MAP(CLK => CLK,
 		 BURST => VIDEO_BURST,
 		 START_OF_FIELD => VIDEO_START_OF_FIELD,
 		 ODD_LINE => VIDEO_ODD_LINE,
-		 COLOUR_out => COLOUR,
+		 COLOUR_out => COLOUR_RAW,
 		 DATA_OUT => GTIA_DO);
 
 -- Both negated and non-negated works, but technically it should be negated (or?)
-GTIA_SOUND <= not(CONSOL_OUT(3));
+GTIA_SOUND_RAW <= not(CONSOL_OUT(3));
 
 interlace <= gtia_interlace;
 interlace_field <= gtia_interlace_field;
