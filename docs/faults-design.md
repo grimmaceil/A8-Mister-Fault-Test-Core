@@ -199,8 +199,9 @@ P1 to P9).
 none is left: the faults file has no option line and no masked line. Its
 file entry takes no status bit. It takes ioctl index 1, the one free
 single-digit index (0 and 2 to 9 are taken or reserved by upstream, 7 for
-the SID data; Main_MiSTer reads one index character after `FC`). Ruling PB13 has Main_MiSTer's lines for it. Status
-bit 1 is still free and still left to upstream.
+the SID data; Main_MiSTer reads one index character after `FC`). Ruling
+PB13 has Main_MiSTer's lines for it. Status bit 1 is still free and still
+left to upstream.
 
 ## 5. Where each fault goes
 
@@ -533,7 +534,7 @@ characters ("POKEY RANDOM+T1 dead", "GTIA collisions dead" and the two
 every page 6 line.
 
 Also inside the `ifdef`, at CONF_STR's end, after upstream's `J` entry
-(`Atari800.sv:222-232`): `"v,90;",` (section 9), the `I` entry, and the
+(`Atari800.sv:222-231`): `"v,90;",` (section 9), the `I` entry, and the
 last entry `"V,faults ",`BUILD_DATE` in place of `"V,v",`BUILD_DATE`.
 
 **No non-drawn line before a drawn row** (rulings PB31, PB32). Main_MiSTer
@@ -781,11 +782,14 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   branch its own revision (`Atari800`) builds with the fault config a
   constant 0. Part B's wires and instances in `Atari800.sv` are inside
   `` `ifdef ATARI800_FAULTS ``. Five of its lines are outside, and each
-  reduces to upstream's line because its wire is a constant 0 in the
+  reduces to upstream's behaviour because its wire is a constant 0 in the
   `else`:
-  - `:460`, the download block's condition: `!fault_file_sel` is 1.
+  - `:460`, the download block's condition: `!fault_file_sel` is 1, so
+    the line is upstream's.
   - `:524-525`, `hps_io`'s `.info_req(finfo_req)` and `.info(finfo)`: no
-    request, ever.
+    request, ever. Upstream has no such lines: it leaves both ports
+    unconnected, and Quartus ties an unconnected input to 0, which is the
+    same constant.
   - `:610-611`, `faudio_mute` in the two lines that mute `AUDIO_L` and
     `AUDIO_R`: one more term that is 0.
 

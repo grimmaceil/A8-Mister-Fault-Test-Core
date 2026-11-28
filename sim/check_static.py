@@ -184,12 +184,22 @@ menumap  (the menu fix; rulings PB31, PB32) Main_MiSTer draws the core's menu
       - So an entry that is counted and not drawn moves every pick below it
         by one: the rule is "no non-drawn line before a drawn row". Such
         entries (v, I, J, V) go at the end of CONF_STR.
-      Each page 0-9 is walked with every mask bit clear and every bit set,
-      with and without DIP switches and a manual. Both builds are checked:
+      Each page 0-9 is walked with every mask bit clear, with every bit
+      set, and with nothing hidden at all, each with and without DIP
+      switches and a manual. "Nothing hidden" stands for every mix of mask
+      bits at once: a mix only hides entries, so a counted, undrawn entry
+      ahead of a drawn row in some mix is ahead of it with nothing hidden
+      too, whatever h or H prefixes the two carry (MENUMAP_MIXED has a
+      string that only this walk catches). Both builds are checked:
       with the macro and without it (upstream's own string). The model is
       first run on MENUMAP_SELFTEST's strings, whose answers are known.
       The summary is "<rows> rows that can be picked, <pages> pages", with
       the macro and every mask bit clear.
+      Not modelled: flat mode (menu.cpp's "flat" flag, which draws every
+      page's entries in one list), a running MGL, a pending MRA
+      (mra_pending_target), and scrolling. The Atari800 core uses none of
+      the first three; scrolling changes which rows show, not which entry
+      a row picks.
 
 bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       Atari800.sv (its `else counts as outside), comments aside, nothing
@@ -1562,6 +1572,12 @@ MENUMAP_SELFTEST = [
     ("X;;F1,BIN;f1,TXT,Extra;S0,IMG;-,text;h0O[3],A,B,C;T[4],Go", None, None),  # f and '-' count in neither
     ("X;;O[1],A,B,C;h0I,x;H0J,x;R[0],Reset", 1, None),                   # hidden or not, by the mask
 ]
+# Wrong only with a mix of mask bits (here bit 0 set and bit 1 clear): the walks with every
+# bit clear and every bit set find nothing, and the walk with nothing hidden must.
+MENUMAP_MIXED = [
+    "X;;O[1],A,B,C;h0I,x;H1R[0],Reset",
+    "X;;P1,Page;H0P1v,0;h1P1O[2],C,D,E;R[0],Reset",
+]
 
 
 def menu_entries(seq):
@@ -1584,13 +1600,15 @@ def menu_entries(seq):
 
 
 def menu_prefix(p, page, flg, strip):
-    """Both loops' start: the mask prefixes, then the page prefix. Returns (p, hidden, in the page)."""
+    """Both loops' start: the mask prefixes, then the page prefix. Returns (p, hidden, in the page).
+
+    flg is every mask bit's state; None hides nothing (it stands for every mix of bits)."""
     h, inpage = False, not page
     if strip:
         while p[0] in "HDhd" and len(p) > 2:  # menu.cpp:2251-2259, 2657-2665
-            if p[0] == "H":
+            if p[0] == "H" and flg is not None:
                 h = h or flg
-            if p[0] == "h":
+            if p[0] == "h" and flg is not None:
                 h = h or not flg
             p = p[2:]
     if p[:1] == "P" and p[2:3] != ",":  # 2261-2268, 2668-2677 (flat off, no MGL running)
@@ -1651,12 +1669,12 @@ def menu_faults(entries):
     """What is wrong with one CONF_STR: {(line, message)}, and the rows and pages seen with every bit clear."""
     found, rows0, pages = {}, 0, set()
     for page in range(10):
-        for flg in (False, True):
+        for flg in (False, True, None):
             for dips in (False, True):
                 for manual in (False, True):
                     drawn = menu_drawn(entries, page, flg, dips, manual)
                     counted = menu_counted(entries, page, flg, dips, manual)
-                    if drawn and not flg and not dips and not manual:
+                    if drawn and flg is False and not dips and not manual:
                         pages.add(page)
                         rows0 += len(drawn)
                     name = "the main page" if not page else f"page {page}"
@@ -1693,6 +1711,16 @@ def check_menumap():
                                 f"is {got}, expected {want}")
         if bool(menu_faults(entries)[0]) != (want0 is not None or want1 is not None):
             problems.append(f"check_static.py: the model on {text!r}: menu_faults disagrees")
+    for text in MENUMAP_MIXED:
+        entries = menu_entries([(0, text, None, "")])
+        for page in range(10):
+            for flg in (False, True):
+                if menu_first_wrong(menu_drawn(entries, page, flg, False, False),
+                                    menu_counted(entries, page, flg, False, False)) is not None:
+                    problems.append(f"check_static.py: the model on {text!r}, page {page}: wrong with every "
+                                    f"bit {'set' if flg else 'clear'}, so it doesn't test the mixed walk")
+        if not menu_faults(entries)[0]:
+            problems.append(f"check_static.py: the model on {text!r}: the walk with nothing hidden finds nothing")
 
     lines, sides = read_sv(problems)
     start = next((i for i, l in enumerate(lines) if CONF_STR_START.search(l)), None)
