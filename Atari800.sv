@@ -329,7 +329,7 @@ wire   [2:0] fmask;       // the Faults page's menu masks F, E, D (fault_config)
 wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
 wire         fstatus_set;
 wire [223:0] fault_cfg;   // the latched fault vector, to atari800top
-wire [223:0] ffile_faults; // the loaded faults file's 28 field bytes, or 0 (fault_file)
+wire [223:0] ffile_faults; // the loaded faults file's 28 field bytes, or 0 (fault_file); only here: nothing outside the ifdef reads it
 wire         finfo_req;   // an info popup: one clock, with its number on finfo (CONF_STR's "I" entry)
 wire   [7:0] finfo;
 wire         faudio_mute; // the latched "audio mute" fault (N8)
@@ -338,7 +338,6 @@ wire   [2:0] fmask = 3'd0;
 wire [127:0] fstatus_in = 128'd0;
 wire         fstatus_set = 1'b0;
 wire [223:0] fault_cfg = 224'd0;
-wire [223:0] ffile_faults = 224'd0;
 wire         finfo_req = 1'b0;
 wire   [7:0] finfo = 8'd0;
 wire         faudio_mute = 1'b0;

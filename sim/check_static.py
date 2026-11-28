@@ -144,6 +144,12 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
           characters with no ',' or ';' inside, in the order of
           fault_file.vhd's INFO codes: INFO_LOADED = 1, INFO_REFUSED = 2,
           INFO_NOFAULTS = 3, INFO_ACTIVE = 4 (read from the file).
+        - Main_MiSTer's own rule (Part B's Task 8a): it splits CONF_STR on
+          ';' and takes a popup's text from the first entry whose first
+          character is 'I', whatever follows the 'I'. So CONF_STR's
+          strings, joined and split on ';', hold exactly one such entry
+          with the macro, INFO_ENTRY, and none without it. An "Ixyz" entry
+          ahead of ours would give its texts to our popups.
 
 bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       Atari800.sv (its `else counts as outside), comments aside, nothing
@@ -195,8 +201,11 @@ loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
         ram_config latch while areset is high (ruling PB23).
       - Each wire of LOAD_WIRES is declared once inside an `ifdef and once
         in its `else, there as a constant 0: fault_file_sel ("ioctl_index
-        == 8'd1" with the macro), ffile_faults, finfo_req, finfo,
-        faudio_mute.
+        == 8'd1" with the macro), finfo_req, finfo, faudio_mute.
+        ffile_faults is declared inside the `ifdef only, and named nowhere
+        outside one (Part B's Task 8a): both its users are instances of
+        the faults blocks, so a constant in the `else would be a wire
+        nothing reads (Quartus's warning 10036 in the Atari800 revision).
       - Each is used exactly where LOAD_USES says and nowhere else.
         ffile_faults: fault_file's and fault_config's FILE_FAULTS only.
         fault_file_sel: fault_file's DOWNLOAD and the download block's
@@ -1023,6 +1032,15 @@ def load_and_info(lines, sides, start, end, fv, pv, problems):
     if len(infos) != 1:
         got = ", ".join(f"{SV}:{n}: {t!r}" for n, t, _ in infos) or "none"
         problems.append(f"{SV}: {len(infos)} strings starting \"I,\", not 1: {got}")
+    # Main_MiSTer's rule: CONF_STR split on ';'; the popups' texts are the first entry whose first
+    # character is 'I'. So one such entry with the macro, ours, and none without.
+    for view, seq, want in (("with", fv, [INFO_ENTRY[:-1]]), ("without", pv, [])):
+        entries = [e for e in "".join(x[1] for x in seq).split(";") if e[:1] == "I"]
+        if entries != want:
+            got = ", ".join(repr(e) for e in entries) or "none"
+            problems.append(f"{SV}: {view} {MACRO}, CONF_STR's entries (split on ';') that start with 'I': "
+                            f"{got}; expected {', '.join(repr(e) for e in want) or 'none'} "
+                            f"(Main_MiSTer takes a popup's text from the first one)")
     for n, text, side in infos:
         if side != "faults" or not start < n - 1 <= end:
             problems.append(f"{SV}:{n}: {text!r} is not in CONF_STR {inside}")
@@ -1275,10 +1293,11 @@ FAULT_CONFIG_MAP = {
     "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (status[15:13] == 3'd1)",
     "AUDIO_MUTE": "faudio_mute",
 }
-# the new wires: (name, its line inside the `ifdef, its line in the `else), spacing free
+# the new wires: (name, its line inside the `ifdef, its line in the `else), spacing free. None for the
+# `else: the wire is declared inside the `ifdef only, and any line of an `else that names it fails
 LOAD_WIRES = [
     ("fault_file_sel", "wire fault_file_sel = ioctl_index == 8'd1;", "wire fault_file_sel = 1'b0;"),
-    ("ffile_faults", "wire [223:0] ffile_faults;", "wire [223:0] ffile_faults = 224'd0;"),
+    ("ffile_faults", "wire [223:0] ffile_faults;", None),
     ("finfo_req", "wire finfo_req;", "wire finfo_req = 1'b0;"),
     ("finfo", "wire [7:0] finfo;", "wire [7:0] finfo = 8'd0;"),
     ("faudio_mute", "wire faudio_mute;", "wire faudio_mute = 1'b0;"),
@@ -1403,7 +1422,9 @@ def check_loadpath():
     # each new wire: its two declarations, and its uses exactly
     for name, in_faults, in_else in LOAD_WIRES:
         word = re.compile(r"(?<![\w.$])" + name + r"\b")
-        decl = {"faults": squeeze(in_faults), "plain": squeeze(in_else)}
+        decl = {"faults": squeeze(in_faults)}
+        if in_else is not None:
+            decl["plain"] = squeeze(in_else)
         seen = {"faults": 0, "plain": 0}
         uses = []
         for n, l in enumerate(lines):
@@ -1414,6 +1435,8 @@ def check_loadpath():
             else:
                 uses.append((n, where(n)))
         for side, text in (("faults", in_faults), ("plain", in_else)):
+            if text is None:
+                continue  # no declaration there; a line that names the wire is a use, and fails below
             if seen[side] != 1:
                 problems.append(f"{SV}: the line \"{text}\" appears {seen[side]} times "
                                 f"{'inside' if side == 'faults' else 'in the `else of'} `ifdef {MACRO}, not once")
