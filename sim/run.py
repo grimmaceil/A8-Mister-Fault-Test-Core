@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Run the Atari800_Faults GHDL testbenches.
+
+    python sim/run.py [tb ...]
+
+With no argument it runs every testbench in TESTBENCHES. For each one it
+analyzes the testbench's files in order (ghdl -a), then elaborates and runs
+it (ghdl --elab-run ... --assert-level=error), and prints:
+
+    <tb>: PASS   GHDL exited 0 and its output contains "<tb>: PASS"
+    <tb>: FAIL   otherwise, followed by the last 20 lines of GHDL's output
+    <tb>: SKIP   the testbench's own .vhd file doesn't exist yet
+
+The exit code is 1 if any testbench fails, else 0.
+
+GHDL is the GHDL environment variable if set, else GHDL_DEFAULT (ruling
+FR2). The work library is sim/ghdl_sim, which .gitignore's *_sim ignores.
+
+Ruling FR1: GHDL rejects four upstream lines (cart_logic.vhd:587,
+address_decoder.vhdl:632, :1688, :1690). Those files are analyzed from
+sim-only copies in sim/ghdl_sim/patched; the files under rtl/ are never
+changed. Each patch replaces whole lines one for one, so a copy keeps the
+upstream line numbers and GHDL's messages point at the upstream lines. A
+patch is found by its source lines' text (leading and trailing white space
+ignored), not by line number, so edits elsewhere in the file (Task 3's
+tags) don't move it. If a patch's source lines don't appear exactly once,
+the run stops that testbench with "PATCH FAILED": update PATCHES to match
+the new upstream text.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GHDL_DEFAULT = r"C:\Users\you\tools\ghdl\bin\ghdl.exe"
+GHDL = os.environ.get("GHDL") or GHDL_DEFAULT
+WORKDIR = "sim/ghdl_sim"
+PATCHDIR = WORKDIR + "/patched"
+FLAGS = ["--std=93c", "-fsynopsys", "-frelaxed", "--workdir=" + WORKDIR]
+TAIL_LINES = 20
+TIMEOUT_S = 600  # per GHDL call: a testbench that never stops its clock
+
+FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
+DECODER_CHAIN = [  # Task 0 step 7's five files
+    "rtl/common/components/generic_ram_infer.vhdl",
+    "rtl/common/a8core/freezer_logic.vhd",
+    "rtl/common/a8core/pbi_rom.vhdl",
+    "rtl/common/a8core/cart_logic.vhd",
+    "rtl/common/a8core/address_decoder.vhdl",
+]
+
+# Each testbench's files, in analysis order; the last is the testbench itself.
+TESTBENCHES = {
+    "tb_fault_inject": [FAULT_INJECT, "sim/tb_fault_inject.vhd"],
+    "tb_address_decoder_tags": DECODER_CHAIN + ["sim/tb_address_decoder_tags.vhd"],
+    "tb_fault_config": [FAULT_INJECT, "rtl/fault_config.vhd", "sim/tb_fault_config.vhd"],
+}
+
+# FR1's sim-only patches: file -> [(why, old lines, new lines)]. Old lines
+# are compared with the file's lines stripped of white space; they must
+# match at exactly one place. Each new line keeps the indentation of the
+# old line it replaces, and there are as many new lines as old ones.
+PATCHES = {
+    "rtl/common/a8core/cart_logic.vhd": [
+        ("cart_logic.vhd:587: a case on std_logic_vector with no 'when others' (missing choices)",
+         ['when "11" =>',
+          '-- bank 2',
+          'oss_bank <= "010";',
+          'end case;'],
+         ['when "11" =>',
+          '-- bank 2',
+          'oss_bank <= "010";',
+          'when others => null; end case;']),
+    ],
+    "rtl/common/a8core/address_decoder.vhdl": [
+        ("address_decoder.vhdl:632: a port actual that isn't globally static (93): its signal",
+         ["ARCHITECTURE vhdl OF address_decoder IS"],
+         ["ARCHITECTURE vhdl OF address_decoder IS signal fsim_freezer_rw : std_logic;"]),
+        ("address_decoder.vhdl:632: a port actual that isn't globally static (93): the signal's driver",
+         ["freezer: entity work.FreezerLogic"],
+         ["fsim_freezer_rw <= not write_enable_freezer_next; freezer: entity work.FreezerLogic"]),
+        ("address_decoder.vhdl:632: a port actual that isn't globally static (93): the actual",
+         ["rw => not write_enable_freezer_next,"],
+         ["rw => fsim_freezer_rw,"]),
+        ("address_decoder.vhdl:1688: a type conversion sliced",
+         ["SDRAM_ADDR(19 downto 16) <= std_logic_vector(unsigned('0' & bank1next & bank0next)+1)(4 downto 1);"],
+         ["SDRAM_ADDR(19 downto 16) <= std_logic_vector(resize(shift_right(unsigned('0' & bank1next & bank0next)+1, 1), 4));"]),
+        ("address_decoder.vhdl:1690: a type conversion sliced",
+         ["RAM_ADDR(18 downto 16) <= std_logic_vector(unsigned('0' & bank1next & bank0next)+1)(3 downto 1);"],
+         ["RAM_ADDR(18 downto 16) <= std_logic_vector(resize(shift_right(unsigned('0' & bank1next & bank0next)+1, 1), 3));"]),
+    ],
+}
+
+
+class PatchError(Exception):
+    pass
+
+
+def apply_patches(text, hunks, name):
+    """Return text with each hunk applied; PatchError if one doesn't match exactly once."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    for why, old, new in hunks:
+        if len(old) != len(new):
+            raise PatchError(f"{name}: {why}: {len(old)} old lines but {len(new)} new ones")
+        hits = [i for i in range(len(lines) - len(old) + 1)
+                if all(lines[i + j].strip() == old[j] for j in range(len(old)))]
+        if len(hits) != 1:
+            raise PatchError(f"{name}: {why}: its source lines appear {len(hits)} times, not once:\n"
+                             + "\n".join("    " + line for line in old))
+        at = hits[0]
+        for j, content in enumerate(new):
+            line = lines[at + j]
+            lines[at + j] = line[:len(line) - len(line.lstrip())] + content
+    return "\n".join(lines)
+
+
+def source_for(rel):
+    """The path GHDL analyzes for rel: rel itself, or its patched sim-only copy."""
+    if rel not in PATCHES:
+        return rel
+    text = (ROOT / rel).read_text(encoding="latin-1")
+    patched = apply_patches(text, PATCHES[rel], rel)
+    out = ROOT / PATCHDIR / Path(rel).name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(patched, encoding="latin-1", newline="\n")
+    return PATCHDIR + "/" + Path(rel).name
+
+
+def ghdl(args):
+    try:
+        p = subprocess.run([GHDL] + args, cwd=ROOT, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=TIMEOUT_S)
+    except FileNotFoundError:
+        return 127, f"GHDL not found at {GHDL} (set the GHDL environment variable)"
+    except subprocess.TimeoutExpired as e:
+        out = (e.output or b"").decode("utf-8", "replace")
+        return 124, out + f"\n(GHDL stopped after {TIMEOUT_S} s)"
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def fail(tb, out):
+    print(f"{tb}: FAIL")
+    for line in out.splitlines()[-TAIL_LINES:]:
+        print("    " + line)
+    return False
+
+
+def run_tb(tb):
+    files = TESTBENCHES[tb]
+    if not (ROOT / files[-1]).exists():
+        print(f"{tb}: SKIP")
+        return True
+    try:
+        sources = [source_for(f) for f in files]
+    except PatchError as e:
+        return fail(tb, f"PATCH FAILED: {e}")
+    (ROOT / WORKDIR).mkdir(parents=True, exist_ok=True)
+    rc, out = ghdl(["-a"] + FLAGS + sources)
+    if rc != 0:
+        return fail(tb, out + f"\n(ghdl -a exited {rc})")
+    rc, out = ghdl(["--elab-run"] + FLAGS + [tb, "--assert-level=error"])
+    if rc == 0 and f"{tb}: PASS" in out:
+        print(f"{tb}: PASS")
+        return True
+    return fail(tb, out + f"\n(ghdl --elab-run exited {rc})")
+
+
+def main(argv):
+    names = argv or list(TESTBENCHES)
+    unknown = [n for n in names if n not in TESTBENCHES]
+    if unknown:
+        print("unknown testbench: " + ", ".join(unknown) + "; known: " + ", ".join(TESTBENCHES))
+        return 1
+    results = [run_tb(n) for n in names]
+    return 0 if all(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
