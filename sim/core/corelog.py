@@ -295,7 +295,8 @@ def load_simpy(diag):
     return mod
 
 
-def _screen_text(secs, colbk, rows):
+def screen_text(secs, colbk, rows):
+    """One of screens()'s screens as text lines, as sim.py prints a screen."""
     t = f"{secs:.1f}" if abs(secs * 10 - round(secs * 10)) < 1e-3 else f"{secs:.3f}"   # sim.py's .1f when exact
     head = f"--- screen at {t} s  COLBK ${colbk:02X}"
     if isinstance(rows, str):
@@ -310,7 +311,7 @@ def write_reports(log, out, simpy=None, t0=None):
     ev = simpy_events(log, t)
     (out / "events-simpy.txt").write_text("".join(f"{ln} {r:04X} {v:02X}\n" for ln, r, v in ev))
     scr = screens(log, t)
-    (out / "screens.txt").write_text("".join(l + "\n" for s in scr for l in _screen_text(*s)))
+    (out / "screens.txt").write_text("".join(l + "\n" for s in scr for l in screen_text(*s)))
     pin, ser = serial_pin(log), serial_serout(log)
     pin_bytes = serial_bytes_pin(log)
     sl = [f"pin: {len(pin_bytes)} bytes"] + [f"pin: {l}" for l in pin]

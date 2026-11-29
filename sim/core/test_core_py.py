@@ -440,6 +440,109 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(set(verdicts.values()), {"SAME"}, "\n".join(lines))
 
 
+class TestQuestions(unittest.TestCase):
+    def test_question_cases(self):
+        """The ten cases of ruling B13's question runs, as the task gives them."""
+        import questions
+        q3_snaps = tuple(0.5 + 0.25 * i for i in range(9))
+        want = [("q1-xl64-c13", "xl", 64, 13, 3.2, (1.0, 2.0, 2.6, 2.9, 3.2), None),
+                ("q1-xl64-c14", "xl", 64, 14, 3.2, (1.0, 2.0, 2.6, 2.9, 3.2), None),
+                ("q1-xl64-c15", "xl", 64, 15, 3.2, (1.0, 2.0, 2.6, 2.9, 3.2), None),
+                ("q1-xl64-c16", "xl", 64, 16, 3.2, (1.0, 2.0, 2.6, 2.9, 3.2), None),
+                ("q2-800-16k-c9", "400800", 16, 9, 3.0, (1.5, 2.0, 2.5, 3.0), None),
+                ("q2-800-48k-c9", "400800", 48, 9, 3.0, (1.5, 2.0, 2.5, 3.0), None),
+                ("q2-xl64-c9", "xl", 64, 9, 3.0, (1.5, 2.0, 2.5, 3.0), None),
+                ("q2-800-48k-c10", "400800", 48, 10, 3.0, (1.5, 2.0, 2.5, 3.0), None),
+                ("q3-800-16k-c11", "400800", 16, 11, 2.5, q3_snaps, "hw"),
+                ("q3-800-16k-c12", "400800", 16, 12, 2.5, q3_snaps, "hw")]
+        got = [(c.name, c.machine, c.ram, c.code, c.seconds, c.snaps, c.empty) for c in questions.CASES]
+        self.assertEqual(got, want)
+        self.assertEqual(q3_snaps[-1], 2.5)
+
+    def test_question_args(self):
+        """Each case on the lean build from the cartridge's entry, no key; a snap logs a frame, so a run
+        goes one frame past its last snap; --smoke: 0.01 s."""
+        import questions
+        c = questions.CASES[0]
+        a = c.args()
+        self.assertEqual(a[0], "--lean")
+        self.assertNotIn("--keys", a)
+        for flag, value in (("--machine", "xl"), ("--ram", "64"), ("--fault", "13"), ("--t0", "cart"),
+                            ("--snap", "1.0,2.0,2.6,2.9,3.2"), ("--seconds", "3.217")):
+            self.assertEqual(a[a.index(flag) + 1], value, flag)
+        self.assertNotIn("--empty", a)
+        q3 = questions.CASES[-1].args()
+        self.assertEqual(q3[q3.index("--empty") + 1], "hw")
+        self.assertEqual(q3[q3.index("--seconds") + 1], "2.517")
+        smoke = c.args(smoke=True)
+        self.assertEqual(smoke[smoke.index("--seconds") + 1], "0.01")
+        self.assertTrue(all(cc.run_seconds >= max(cc.snaps) + 262 * 114 / 1789772.5 for cc in questions.CASES))
+
+    def test_launch_limit(self):
+        """At most `limit` at once; every job started once and waited for."""
+        import questions
+        running, peak, started = set(), [0], []
+
+        class Fake:
+            def __init__(self, name):
+                self.name, self.left = name, 3
+                running.add(name)
+                started.append(name)
+                peak[0] = max(peak[0], len(running))
+
+            def poll(self):
+                self.left -= 1
+                if self.left > 0:
+                    return None
+                running.discard(self.name)
+                return 0 if self.name != "j7" else 1
+        jobs = [f"j{i}" for i in range(23)]
+        rcs = questions.launch(jobs, 10, Fake, poll=0, say=lambda s: None)
+        self.assertEqual(peak[0], 10)
+        self.assertEqual(sorted(started), sorted(jobs))
+        self.assertEqual(rcs, {j: (1 if j == "j7" else 0) for j in jobs})
+        self.assertRaises(ValueError, questions.launch, jobs, 11, Fake)
+
+    def summary_folder(self, tmp, handover):
+        import corecase
+        out = Path(tmp) / "run"
+        out.mkdir()
+        e = 1000
+        dl = [0x70, 0x70, 0x70, 0x42, 0x00, 0x40, 0x02, 0x41, 0x00, 0x30]
+        scr = [0x80, 0xA4, 0xA5, 0xA1, 0xA4] + [0] * 35 + [0x2F, 0x2B] + [0] * 38
+        w = [(e + 1, 0xD400, 0x22), (e + 2, 0xD402, 0x00), (e + 3, 0xD403, 0x30), (e + 4, 0xD01A, 0x00),
+             (e + 5, 0xD20F, 0x03), (e + 10, 0xD01A, 0xCC), (e + 11, 0xD01A, 0xCC), (e + 12, 0xD200, 60),
+             (e + 13, 0xD201, 0xAF), (e + 20, 0xD20D, ord("O")), (e + 21, 0xD20D, ord("K")), (e + 22, 0xD20D, 13),
+             (e + 23, 0xD20D, 10), (e + 1789773, 0xD201, 0xA0), (e + 1789800, 0xD01A, 0xC8)]
+        if handover:
+            w.append((e + 2 * 1789773, 0xD500, 0))
+        log = ["R 1057857", "F " + " ".join(["0"] * 28), f"E {e} 49128"] + [f"W {c} {a} {d} 1" for c, a, d in w]
+        log += [f"N 0 {e + 3000}"] + [f"A 0 {e + 3010 + i} {0x3000 + i} {b}" for i, b in enumerate(dl)]
+        log += [f"A 0 {e + 3100 + i} {0x4000 + i} {b}" for i, b in enumerate(scr)]
+        log += [f"X {e + 3 * 1789773} {0xA0F3}"]
+        (out / "core.log").write_text("\n".join(log) + "\n")
+        (out / "inputs.txt").write_text("os 29F133F7\ncar 8EA282E9\nbuild lean\n")
+        corecase.write_case(out / "case.txt", corecase.Case(status=corecase.machine_status("xl", 64), cart=0x10))
+        return out
+
+    def test_summary(self):
+        """A run's summary: the screen at each snap, COLBK's changes, voice 1's notes, the serial lines,
+        the last PC, the hand-over."""
+        import questions
+        with tempfile.TemporaryDirectory() as tmp:
+            text = questions.summary(self.summary_folder(tmp, True), questions.CASES[0])
+        for want in ("q1-xl64-c13", "build lean", "--- screen at 0.002 s  COLBK $CC", " 0|#dead", " 1|OK",
+                     "COLBK: 0.000 s $00, 0.000 s $CC, 1.000 s $C8", "AUDF1 60", "1000 ms",
+                     "serout: OK", "last PC $A0F3", "hand-over: yes, at 2.000 s"):
+            self.assertIn(want, text, text)
+
+    def test_summary_no_handover(self):
+        import questions
+        with tempfile.TemporaryDirectory() as tmp:
+            text = questions.summary(self.summary_folder(tmp, False), questions.CASES[0])
+        self.assertIn("hand-over: no", text, text)
+
+
 class TestTaps(unittest.TestCase):
     def test_taps_read_only(self):
         """Each tap line is its old line plus only the probe package's use clause or assignments

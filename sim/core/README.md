@@ -258,6 +258,7 @@ The lean build's speed on the development PC (GHDL 6.0.0 mcode):
 |---|---|---|---|
 | one, no other run of the bench's | 0.04 s, 400/800 48K | 147 s | 5,120 |
 | five (the identity tests, two scratch runs), other work on the PC | 0.04 s, both machines | 324-334 s | 14,970-15,300; the full build beside it 449-597 s, 21,370-21,830 |
+| ten (the question runs' smoke run) | its first 0.01 s | 279-314 s | 12,100-13,500 |
 
 ## First validation
 
@@ -279,6 +280,38 @@ python sim/core/compare_sim.py --core RUN --out RUN/simpy --diag DIAG
 
 with `A8_OS_800`, `A8_OS_XL` and `A8_CAR` set, `--machine xl` for the XL, and
 `DIAG` a checkout of the diag repo at 2130172.
+
+## The question runs
+
+```
+python sim/core/questions.py --out DIR [--smoke] [--plan] [--only NAME,...] [--jobs N]
+```
+
+`questions.py` runs the MiSTer findings' open cases (ruling B13: the first
+screens and the first notes, about 3 Atari seconds each) on the lean build,
+each into its own folder `DIR/<case>`, at most `--jobs` (10, the most) at
+once, and waits for all; then it writes `summary.txt` in each folder and all of
+them in `DIR/summary.txt`: the screen at each snap, COLBK's changes, POKEY
+voice 1's notes, the serial lines (the pin and SEROUT), the last PC, and
+whether the dead test handed over (its write to $D500, the cartridge's bank 0).
+The inputs come from the environment as for `run_core.py` (`A8_CAR`,
+`A8_OS_800`, `A8_OS_XL`, `QUARTUS_SIMLIB`). No key is pressed; times are from
+the cartridge's entry; a snap logs one frame from its time, so each run goes
+one frame past its last snap.
+
+| Cases | Machine | OS | Faults page | Length, snaps (s) |
+|---|---|---|---|---|
+| Q1: `q1-xl64-c13` to `c16` | XL 64K | rev 3 | codes 13-16 (PIA A0 at 0, A0 at 1, A1 at 0, A1 at 1) | 3.2; 1.0, 2.0, 2.6, 2.9, 3.2 |
+| Q2: `q2-800-16k-c9`, `q2-800-48k-c9`, `q2-xl64-c9` | 400/800 16K, 48K; XL 64K | rev B; rev 3 | code 9 (POKEY RANDOM+T1 dead) | 3.0; 1.5, 2.0, 2.5, 3.0 |
+| Q2: `q2-800-48k-c10` | 400/800 48K | rev B | code 10 (timer 4 dead) | the same |
+| Q3: `q3-800-16k-c11`, `c12` | 400/800 16K | rev B | codes 11 (PIA DDRs read FF), 12 (PIA out); Empty reads: Like hardware | 2.5; every 0.25 from 0.5 |
+
+`--plan` prints each case's `run_core.py` command, the command for the whole
+set and an estimate of its wall time; `--smoke` runs every case for 0.01 s
+(the launcher's proof). The smoke run started all ten at once and all ten
+finished (exit 0) in 7.5 minutes. The whole set, ten at once at the smoke
+run's speed (above), is about 12 hours of wall time: a preamble of about 5
+minutes, then 3.2 Atari seconds at about 13,000 s each (`--plan`; not run).
 
 ## Tests
 
