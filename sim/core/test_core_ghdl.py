@@ -5,7 +5,8 @@
 Needs: GHDL (as sim/run.py finds it), QUARTUS_SIMLIB, A8_CAR (the diag v0.16 8 Mbit
 cartridge), A8_OS_800 (400/800 OS rev B), A8_OS_XL (XL/XE OS rev 3), A8_TEST_OUT (a
 folder for the runs' outputs, kept for inspection). Each run takes minutes: the
-preamble alone is fault_config's 2^20 clocks.
+preamble alone is fault_config's 2^20 clocks. The lean build's tests (TestLean) run
+each case on the lean build, then on the full one, and compare the two.
 """
 
 import os
@@ -36,7 +37,8 @@ NONE_FLT = bytes([0x41, 0x38, 0x46, 0x4C, 0x01, 0x28, 0x00, 0x00]) + bytes(40)
 
 
 def run_case(name, args):
-    """run_core.py run into a new folder under A8_TEST_OUT: (the folder, the raw log's lines split)."""
+    """run_core.py run into a new folder under A8_TEST_OUT (args may hold --lean): (the folder, the raw
+    log's lines split)."""
     base = Path(os.environ["A8_TEST_OUT"])
     base.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=name + "-", dir=base))
@@ -51,6 +53,80 @@ def run_case(name, args):
 
 def kinds(log, k):
     return [l for l in log if l[0] == k]
+
+
+POKEY_OUT_CASE = ["--machine", "400800", "--ram", "48", "--fault", "pokey-out", "--t0", "cart", "--seconds", "0.012"]
+
+
+def check_pokey_out(test, log):
+    """pokey-out (menu code 8): the fault vector's B_POKEY_OUT, every POKEY write refused, every GTIA one taken."""
+    f = kinds(log, "F")[0]
+    test.assertEqual(int(f[1]) & 1, 1, "F_FLAGS0 bit B_POKEY_OUT")
+    w = kinds(log, "W")
+    pokey = [l for l in w if int(l[2]) >> 8 == 0xD2]
+    gtia = [l for l in w if int(l[2]) >> 8 == 0xD0]
+    test.assertTrue(pokey and gtia)
+    test.assertTrue(all(l[4] == "0" for l in pokey), "a POKEY write taken")
+    test.assertTrue(all(l[4] == "1" for l in gtia), "a GTIA write not taken")
+
+
+# The identity case: 0.04 s from the cartridge's entry with a snap at 0.02 s (the first
+# validation's 0.04-s check), a heartbeat every 0.01 s for the speed.
+IDENTITY_CASE = ["--t0", "cart", "--seconds", "0.04", "--snap", "0.02", "--heartbeat", "0.01"]
+REPORTS = ("events-simpy.txt", "screens.txt", "serial.txt")
+
+
+def run_lean_then_full(name, args):
+    """The case on the lean build, then (if that ran) on the full one: [(folder, the raw log's text)], lean first."""
+    out = []
+    for build in ("lean", "full"):
+        folder, _ = run_case(f"{name}-{build}", (["--lean"] if build == "lean" else []) + args)
+        out.append((folder, (folder / "core.log").read_text()))
+    return out
+
+
+def speed(folder):
+    """(the preamble's wall s, wall s per Atari s between the first and the last heartbeat) from timing.txt."""
+    marks = [l.split() for l in (folder / "timing.txt").read_text().splitlines()]
+    rel = [float(m[0]) for m in marks if m[1] == "released"]
+    hs = [(float(m[0]), int(m[2])) for m in marks if m[1] == "H"]
+    rate = (hs[-1][0] - hs[0][0]) / ((hs[-1][1] - hs[0][1]) / 1789772.5) if len(hs) >= 2 else float("nan")
+    return (rel[0] if rel else float("nan")), rate
+
+
+@unittest.skipIf(MISSING, SKIP)
+class TestLean(unittest.TestCase):
+    """The lean build (run_core.py --lean) against the full one, the reference: identical traces."""
+
+    def check_identity(self, name, machine, ram):
+        (lean, lean_log), (full, full_log) = run_lean_then_full(name, ["--machine", machine, "--ram", str(ram)]
+                                                                + IDENTITY_CASE)
+        self.assertIn("build lean", (lean / "inputs.txt").read_text())
+        self.assertIn("build full", (full / "inputs.txt").read_text())
+        log = [l.split() for l in full_log.splitlines()]
+        self.assertEqual(int(kinds(log, "E")[0][2]), 0xBFE8)
+        self.assertGreater(len(kinds(log, "W")), 40)
+        self.assertGreater(len(kinds(log, "A")), 500, "a frame of ANTIC's fetches at the snap")
+        self.assertEqual(len(kinds(log, "X")), 1)
+        self.assertIn("TESTING THE RAM", (full / "screens.txt").read_text())
+        # event for event and byte for byte: the writes, ANTIC's fetches (the screen), the serial pin, all of it
+        self.assertEqual(lean_log, full_log, f"the lean trace differs: compare {lean} with {full}")
+        for r in REPORTS:
+            self.assertEqual((lean / r).read_text(), (full / r).read_text(), r)
+        for build, folder in (("lean", lean), ("full", full)):
+            pre, rate = speed(folder)
+            print(f"\n{name} {build}: preamble {pre:.0f} s wall, {rate:.0f} s wall per Atari s", file=sys.stderr)
+
+    def test_lean_identity_800(self):
+        self.check_identity("lean-id-800", "400800", 48)
+
+    def test_lean_identity_xl(self):
+        self.check_identity("lean-id-xl", "xl", 64)
+
+    def test_lean_fault_pokey_out(self):
+        (lean, lean_log), (full, full_log) = run_lean_then_full("lean-pokey-out", POKEY_OUT_CASE)
+        check_pokey_out(self, [l.split() for l in lean_log.splitlines()])
+        self.assertEqual(lean_log, full_log, f"the lean trace differs: compare {lean} with {full}")
 
 
 @unittest.skipIf(MISSING, SKIP)
@@ -84,16 +160,8 @@ class TestCoreRuns(unittest.TestCase):
         self.check_entry("xl", 64)
 
     def test_pokey_out(self):
-        out, log = run_case("pokey-out", ["--machine", "400800", "--ram", "48", "--fault", "pokey-out", "--t0", "cart",
-                                          "--seconds", "0.012"])
-        f = kinds(log, "F")[0]
-        self.assertEqual(int(f[1]) & 1, 1, "F_FLAGS0 bit B_POKEY_OUT")
-        w = kinds(log, "W")
-        pokey = [l for l in w if int(l[2]) >> 8 == 0xD2]
-        gtia = [l for l in w if int(l[2]) >> 8 == 0xD0]
-        self.assertTrue(pokey and gtia)
-        self.assertTrue(all(l[4] == "0" for l in pokey), "a POKEY write taken")
-        self.assertTrue(all(l[4] == "1" for l in gtia), "a GTIA write not taken")
+        out, log = run_case("pokey-out", POKEY_OUT_CASE)
+        check_pokey_out(self, log)
 
     def test_flt_none(self):
         base = Path(os.environ["A8_TEST_OUT"])

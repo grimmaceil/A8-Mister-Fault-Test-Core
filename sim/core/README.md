@@ -237,6 +237,12 @@ Why it is valid:
 - The serial console is not cut: `SIO_OUT` is `atari800core`'s `SIO_TXD`
   after `fault_inject` (`atari800top.vhd:491`), which `sio_handler` only
   listens to; SEROUT's writes are on the CPU's bus.
+- The identity tests (`TestLean` in `test_core_ghdl.py`): the 0.04-s case
+  from the cartridge's entry with a snap at 0.02 s, on the 400/800 48K (OS rev
+  B) and the XL 64K (OS rev 3), and the `pokey-out` case: the lean and the full
+  build's raw traces are the same byte for byte (every write, ANTIC's fetches
+  for the screen, the serial pin), and so are their events, screens and serial
+  lines.
 
 Checked once more outside the bench (a scratch build, not committed): the ten
 instances, each real block and its stand-in side by side on the same inputs,
@@ -245,6 +251,13 @@ every output compared at each edge of the clock, over the preamble and the
 (VBXE's `data_out`, `r_out`, `g_out`, `b_out`; `sample_top`'s `DO`; the SIDs'
 `POT_RESET` and `DEBUG_AM1`); every other output was equal at every edge, and
 no stand-in's check fired.
+
+The lean build's speed on the development PC (GHDL 6.0.0 mcode):
+
+| Runs at once | Case | Preamble (wall) | Running: wall s per Atari s |
+|---|---|---|---|
+| one, no other run of the bench's | 0.04 s, 400/800 48K | 147 s | 5,120 |
+| five (the identity tests, two scratch runs), other work on the PC | 0.04 s, both machines | 324-334 s | 14,970-15,300; the full build beside it 449-597 s, 21,370-21,830 |
 
 ## First validation
 
@@ -279,4 +292,7 @@ python sim/core/run_core.py unit tb_sdram_model tb_mister_glue
 `A8_OS_XL` and `A8_TEST_OUT` (a folder for the runs) are set; its
 `test_validation_v1` (the first validation's 5-s 400/800 run against sim.py)
 also needs `A8_RUN_LONG` and `A8_DIAG_REPO`. Its other tests take 8 to 13
-minutes each (most of it the preamble) and can run at once.
+minutes each (most of it the preamble) and can run at once; the lean build's
+three (`TestLean`: `test_lean_identity_800`, `test_lean_identity_xl`,
+`test_lean_fault_pokey_out`) run the lean build, then the full one, 23 to 42
+minutes each.
