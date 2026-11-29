@@ -622,8 +622,8 @@ fault_config fault_config(.CLK(clk_sys), .ARESET(areset), .STATUS(status), .CONF
 
 `ffile_faults` has no `else` line: both its users are inside the `ifdef`,
 and a constant nothing reads gave the `Atari800` revision an extra warning
-10036 at Part B's analysis and elaboration. Task 8b's build is the first
-to show the warning gone.
+10036 at Part B's analysis and elaboration. Task 8b's full build has no
+such warning (10.2).
 
 What `fault_config` does:
 
@@ -896,7 +896,7 @@ only (the qsf has multicorner analysis off).
 |---|---|---|---|---|---|---|---|---|---|
 | upstream Atari800 (RTL 87b8f40) | 2026-11-28 | 17.0.2 Build 602 Lite | 25:45 | 22,520 / 41,910 (54 %) | 27,615 | 4,810,754 / 5,662,720 (85 %) | 77 / 112 | 4.784 ns | 0.241 ns |
 | Atari800, macro off (36c3948) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,354 | 27,516 | 4,810,754 | 72 | 4.791 ns | not recorded |
-| Atari800_Faults (36c3948), seed 1: the test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
+| Atari800_Faults (36c3948), seed 1: the first test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
 | Atari800_Faults (36c3948), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
 | Atari800, macro off, Part B (5f07708) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
 | Atari800_Faults, Part B (5f07708): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
@@ -1002,7 +1002,8 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   (`C:\Users\you\q25build\faults\output_files\Atari800_Faults_20261128_seed2.rbf`).
   The cost if this is wrong: a marginal SDRAM hand-off on a hot MiSTer,
   which the macro-off core shares in kind.
-- **The test build:** `Atari800_Faults_20261128.rbf`, sha256
+- **The first test build** (10.2 has the one that replaced it):
+  `Atari800_Faults_20261128.rbf`, sha256
   `55981492b6561b1d2b1a10523aab1d54ec8b55c6eb7a46b34d938318c8338904`. It is
   staged for Mike at `\\nas\share\games\ATARI800\_faultcore\`, with
   `boot0.rom` and `boot2.rom`: the genuine XL/XE rev 2 and 400/800 rev B
