@@ -13,7 +13,10 @@ analysis and elaboration per revision. Its full Quartus builds and its
 hardware checks are still to come (16.12).
 Branch `faults` of a clone of
 <https://github.com/MiSTer-devel/Atari800_MiSTer> at 87b8f40 ("Altirra OS
-roms as default (#94)"). The branch is local and is not pushed.
+roms as default (#94)"). Published on 2026-11-28 as branch `main` of
+<https://github.com/grimmaceil/A8-Mister-Fault-Test-Core>, with the
+release `.rbf`, the sample faults files (`faults/`) and the hardware test
+script (`docs/TEST-SCRIPT.txt`).
 
 File references (`file:line`) are to 87b8f40. Those in section 16, and in
 a paragraph marked "Part B", are to this branch at 4435742: the fork's own

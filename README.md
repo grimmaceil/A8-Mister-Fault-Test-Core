@@ -1,3 +1,240 @@
+# A8 MiSTer Fault Test Core (Atari800_Faults)
+
+Atari800_Faults is a fault-injection build of the
+[MiSTer Atari800 core](https://github.com/MiSTer-devel/Atari800_MiSTer).
+It makes the emulated Atari act like a sick machine: a stuck RAM bit, a
+missing OS chip, a dead POKEY, a PIA, GTIA or ANTIC that isn't there, a
+flaky cartridge byte, and more. You pick the faults in the MiSTer's menu
+(the OSD) or load them from a small faults file.
+
+It was built to test the dead test of the
+[A8 Atari Diag Suite](https://github.com/grimmaceil/A8-Atari-Diag-Suite-and-Dead-Test)
+without pulling chips out of real machines. The dead test runs on the
+core's own CPU, ANTIC, GTIA, POKEY and PIA, cycle by cycle, so it is a
+second opinion beside the diag suite's Python simulator. The core's chips
+are still models (Mark Watson's VHDL), not the hardware: where the two
+disagree, a real machine or the Altirra Hardware Reference Manual decides.
+
+With no fault picked and no faults file loaded, it behaves as the normal
+Atari800 core. It is a separate core with its own name, so it sits beside
+your normal Atari800 core and doesn't replace it.
+
+This repository is a fork of MiSTer-devel/Atari800_MiSTer. Branch `main`
+holds the fault work on top of upstream commit 87b8f40. The upstream
+README follows below, under "Upstream README".
+
+## Install
+
+1. Copy `releases/Atari800_Faults_20261128b.rbf` to the SD card's
+   `_Computer` folder, or any folder whose name starts with `_` (for
+   example `_faultcore`). Its sha256 starts `e44929ca`.
+2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
+   inside it such as `games/ATARI800/faults/`. "Load faults" opens its
+   file browser in `games/ATARI800`.
+3. For the diag suite's dead test, use genuine Atari OS ROMs:
+   `games/ATARI800/boot2.rom` (400/800 OS-B, 10K) and
+   `games/ATARI800/boot0.rom` (XL/XE, 16K), with "Use bootX.rom" Enabled.
+   The core's built-in default is the Altirra OS, and the dead test names
+   chips by their checksum, so it reports a replacement OS as unknown.
+   These files are not included here.
+
+The fault core shares `games/ATARI800` with the normal core, so the two
+use the same OS ROMs. It keeps its own settings file
+(`ATARI800_v90.CFG`), so it starts on default settings: set the machine,
+RAM and video once and use "Save settings".
+
+The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
+tape and .xex support only to a core with that name. The help line and
+the About page say "ATARI800 faults" and the build date.
+
+## The Faults page
+
+The last page in the main menu is "Faults". Its options:
+
+| Option | Values |
+|---|---|
+| Load faults | a `.flt` faults file (see below) |
+| RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
+| RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF |
+| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s |
+| Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
+| Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
+
+- The menu has two slots: one RAM fault and one chip fault at a time.
+  "RAM bank", "Data bit" and "Empty reads" show only when a pick uses
+  them.
+- **A pick takes effect at the next cold reset (F10).** On an XL/XE the
+  warm reset (F9) applies it too, since F9 resets the whole machine
+  there. Mounting a cartridge is a cold reset too, with the core's
+  default "On cart (u)mount: PwrReset".
+- **A pick saved with "Save settings" is cleared when the core loads,** so
+  the core always starts healthy from the menu. A faults file is the way
+  to have faults from the first boot.
+- To end a menu fault: set both slots to None and press F10.
+
+## Faults files (.flt)
+
+A faults file is 48 bytes and can set any number of faults at once,
+including many the menu doesn't have:
+
+- several RAM bits stuck at once (a 4-bit-wide DRAM chip), in chosen banks;
+- RAM bits that turn flaky some seconds after a reset (a chip that fails warm);
+- data bits stuck on every OS ROM read, every cartridge read, or every read;
+- a cartridge data line open, or one cartridge byte that varies;
+- the cartridge not seen (TRIG3 low, XL/XE);
+- PORTB bit 0 held low, so the OS ROM is switched out (XL/XE);
+- GTIA not there, ANTIC not there;
+- POKEY's serial out dead, the sound output dead, the video output dead;
+- supply noise: a random bit flips now and then on any read;
+- RDY held low after the first WSYNC write, so the CPU stops.
+
+How it works:
+
+- **Load it** from the Faults page with "Load faults". Its faults take
+  effect at the next reset, like a menu pick.
+- **It is remembered across core loads.** Main_MiSTer sends the file again
+  each time the core loads, before the first boot, so its faults are
+  there from power-on with no key pressed.
+- **A popup says when a file is in force.** "Faults file ACTIVE" shows in
+  the top-left corner for about 2 seconds after every reset while a file
+  with faults is loaded. Other popups: "Faults file loaded", "Faults file:
+  no faults" and "Faults file REFUSED". The MiSTer drops a popup that
+  arrives while its menu is open, so the "loaded" one is often not seen;
+  "ACTIVE" at the next F10 is the one to look for.
+- **A wrong file is refused whole** (a bad header, version, length,
+  checksum or field value). From the next reset the core runs with no
+  file faults, and the "REFUSED" popup shows at each reset until another
+  file loads.
+- **A file and the menu's picks both apply.**
+- **To end a file's faults:** load `none.flt` and press F10, or open "Load
+  faults", press Backspace in the file list, and load the core again.
+  Setting the Faults page to None doesn't end them.
+
+The sample files in `faults/`:
+
+| File | Faults |
+|---|---|
+| `none.flt` | none: loads to end a file's faults |
+| `overvolt.flt` | an over-voltage set on an 800XL: RAM bit D3 stuck at 0 in every bank, the $E000 OS part's D0 flaky, PIA out, GTIA not there |
+| `gtia-out.flt` | GTIA not there |
+| `antic-out.flt` | ANTIC not there |
+| `pia-out.flt` | PIA out |
+| `trig3.flt` | the cartridge not seen (TRIG3 low; XL/XE only) |
+| `pb0.flt` | PORTB bit 0 held low: the OS ROM switched out (XL/XE only) |
+| `rdy.flt` | RDY held after a WSYNC write: the CPU stops |
+| `bad-version.flt` | `overvolt.flt` with a wrong version byte: the core must refuse it |
+
+Make your own with `sim/flt.py` (Python 3, no other packages):
+
+```
+python sim/flt.py make my-faults.flt RAM_STUCK_AT=0x0F RAM_STUCK0=0x08
+python sim/flt.py show my-faults.flt
+```
+
+The field names and the file format are in `docs/faults-design.md`,
+section 16.2.
+
+## The hardware test script
+
+[`docs/TEST-SCRIPT.txt`](docs/TEST-SCRIPT.txt) is the step-by-step check
+of this build on a MiSTer, with the diag suite's 8 Mbit cartridge
+(`diag-cart-8mbit-v0.16.car`). Each step says what to do and what to
+expect on the screen and the speaker. It covers the menu, the normal
+paths with faults off, warm and cold reset, the faults file and its
+popups, a file and a menu pick together, each new fault on its own, and
+disks, executables and cartridges with a fault active. It uses the nine
+sample files.
+
+Status: the first build booted and ran the diag cartridge on a MiSTer and
+the dead test passed with no faults. This build (`20261128b`) fixed that
+build's menu, which was one row off; the script is its full check.
+
+## Building
+
+The release `.rbf` was built with Quartus Prime Lite 25.1 (25.1std.0
+Build 1129) with Cyclone V support. `docs/faults-design.md`, section
+10.1, has the details. In short (PowerShell):
+
+1. **Build in a clean copy, never in the repository.** Quartus 25.1
+   upgrades the project files when it opens them.
+
+   ```
+   New-Item -ItemType Directory -Force C:\build\faults
+   git archive --format=tar HEAD | tar -x -C C:\build\faults
+   ```
+
+2. **In the copy, make `sys/pll_q25.qip`** from `pll_q17.qip`. The
+   framework's `sys/sys.qip` loads `pll_q<Quartus major version>.qip` and
+   ships only the 13 and 17 files; without it, synthesis stops with the
+   PLLs undefined.
+
+   ```
+   Copy-Item sys\pll_q17.qip sys\pll_q25.qip
+   ```
+
+3. **Build the `Atari800_Faults` revision** in the copy:
+
+   ```
+   quartus_sh --flow compile Atari800_Faults
+   ```
+
+   The result is `output_files\Atari800_Faults.rbf`. Add the date to its
+   name when you copy it to the MiSTer.
+
+The `Atari800` revision builds the normal core from the same sources:
+the fault code sits behind the Verilog macro `ATARI800_FAULTS`, which only
+`Atari800_Faults.qsf` sets. Without it the fault logic is folded away.
+
+Tests that run without Quartus (Python 3; GHDL for the testbenches):
+
+```
+python sim/flt.py --selftest      # the faults file writer and reader
+python sim/check_static.py        # static checks of the sources and the menu
+python sim/run.py                 # the GHDL testbenches (set GHDL to your ghdl executable)
+```
+
+## Documentation
+
+- [`docs/faults-design.md`](docs/faults-design.md): the design, kept up
+  to date with what was built: where each fault goes in the core, the
+  menu, the faults file, the build and its timing results, testing, and
+  how to keep in step with upstream.
+- The plans, in [`docs/superpowers/plans/`](docs/superpowers/plans/):
+  [`2026-11-27-atari800-faults.md`](docs/superpowers/plans/2026-11-27-atari800-faults.md)
+  (the core and its Faults page) and
+  [`2026-11-29-faults-partB.md`](docs/superpowers/plans/2026-11-29-faults-partB.md)
+  (the faults file and the new faults).
+- The design and plans cite rulings (FR1 and on, PB1 and on) from working
+  ledgers that are not in this repository; each ruling's outcome is
+  written into the design where it applies.
+- The [A8 Atari Diag Suite](https://github.com/grimmaceil/A8-Atari-Diag-Suite-and-Dead-Test):
+  the diagnostic programs and the dead test this core was made to check.
+
+## Credits and licence
+
+- **The Atari800 core:** Mark Watson's Atari 800XL core
+  ([eclaireXL](http://www.64kib.com/redmine/projects/eclairexl)), as ported
+  to the MiSTer in [MiSTer-devel/Atari800_MiSTer](https://github.com/MiSTer-devel/Atari800_MiSTer),
+  with its contributors' work.
+- **The MiSTer framework** (`sys/`) from the
+  [MiSTer project](https://github.com/MiSTer-devel/Main_MiSTer/wiki).
+- **The fault code** by Michael Grimm, written with Claude (Anthropic's AI).
+
+`COPYRIGHT_NOTICE` and every upstream file header are unchanged. The
+fault code added here (`rtl/common/a8core/fault_inject.vhd`,
+`rtl/fault_config.vhd`, `rtl/fault_file.vhd` and the tools in `sim/`) is
+derived from Mark Watson's Atari800 core and is under the same terms:
+**non-commercial use**, per `COPYRIGHT_NOTICE`. Don't sell the core or
+its `.rbf`, or bundle them with anything sold. Upstream's files keep
+their own licences, the fork's changes in them included: `Atari800.sv`
+and `sys/` are GPL (version 2 or later), `rtl/hps_ext.v` is GPL version 3,
+and the Altirra ROMs in `altirra/` have their own licence
+(`altirra/readme.html`).
+
+---
+
+# Upstream README
+
 # Atari [5200](https://en.wikipedia.org/wiki/Atari_5200) and [Atari 800/800XL/65XE/130XE](https://en.wikipedia.org/wiki/Atari_8-bit_family) for [MiSTer Platform](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
 
 ### This is the port of [Atari 800XL core by Mark Watson](http://www.64kib.com/redmine/projects/eclairexl)

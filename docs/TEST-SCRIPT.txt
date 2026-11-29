@@ -1,0 +1,122 @@
+Atari800_Faults: MiSTer test script (Part B build, 2026-11-30)
+================================================================
+
+The core:   _faultcore/Atari800_Faults_20261128b.rbf
+            (the one WITH the "b"; the one without is the old build with the broken menu)
+The files:  _faultcore/ (beside the core) and games/ATARI800/faults/: antic-out,
+            bad-version, gtia-out, none, overvolt, pb0, pia-out, rdy, trig3   (all .flt)
+            In "Load faults" the browser opens in games/ATARI800; use either folder.
+The cart:   diag-cart-8mbit-v0.16.car, from your _diag folder
+
+To end any fault: Faults page > Load faults > none.flt, then F10.
+Write down what you see at each step: screen, sound (words or tones), speaker ticks.
+Popups show in the top-left for about 2 seconds.
+
+
+SETUP (once)
+------------
+ 1. Load the core Atari800_Faults_20261128b.
+ 2. Hardware & OS: 400/800, RAM 800 48K, CPU speed 1x, PBI BIOS Disabled,
+    "Use bootX.rom" Enabled.
+ 3. Audio: PokeyMax Off/Mono.   Video: VBXE Disabled, NTSC.
+ 4. Save settings.
+ 5. Load Cart: diag-cart-8mbit-v0.16.car.
+    EXPECT: DEAD TEST -- PASS. No popup.
+
+
+A. THE MENU (the off-by-one fix)
+--------------------------------
+ 6. On the main page, try each row from the top down.
+    EXPECT: every row opens or changes exactly what its own text says.
+    "Faults" (the last page row) opens the Faults page.
+    The three Reset rows under it each do their own reset.
+    No row acts like its neighbour.
+ 7. Faults page: set Chip to "POKEY out". Save settings. Load the core again.
+    EXPECT: the Faults page shows None (a saved menu fault is cleared at core load).
+
+
+B. FAULTS OFF: THE NORMAL PATHS STILL WORK
+-----------------------------------------
+ 8. With no faults: boot an .atr, "Load XEX", boot a .cas, and save a flash
+    cartridge if you use one.
+    EXPECT: all work exactly as on your normal Atari800 core.
+
+
+C. WARM AND COLD RESET
+----------------------
+ 9. Hardware & OS 400/800, F10. Faults page: Chip "VCOUNT stuck at 0". Press F9.
+    EXPECT: the dead test still PASSES (on a 400/800, F9 doesn't apply picks).
+10. Press F10.
+    EXPECT: ANTIC BAD   GTIA --   POKEY OK   PIA OK
+11. Chip None. Switch Hardware & OS to XL/XE. F10. Chip "VCOUNT stuck at 0". Press F9.
+    EXPECT: the ANTIC fault at once (on an XL/XE, F9 is a real reset).
+12. Chip None. Back to 400/800. F10.
+
+
+D. THE FAULTS FILE
+------------------
+13. Faults page > Load faults > gtia-out.flt.
+    EXPECT: the dead test keeps running as before. A "Faults file loaded" popup
+    may or may not show (the MiSTer drops popups while its menu is open); either is fine.
+14. Press F10.
+    EXPECT: popup "Faults file ACTIVE". Then a BLACK picture and no speaker
+    ticks, but the WORDS are still spoken.
+15. Press F10 again.
+    EXPECT: the popup again.
+16. Load the core again from the MiSTer's main menu. Press nothing.
+    EXPECT: the popup and the black picture come back by themselves (the file is
+    remembered). The Faults page shows None for both menu slots.
+17. Load faults > bad-version.flt.
+    EXPECT before any reset: the picture stays black (the old file acts until a reset).
+18. Press F10.
+    EXPECT: popup "Faults file REFUSED", then the dead test PASSES with a normal picture.
+19. Load faults > none.flt. F10.
+    EXPECT: no popup; DEAD TEST -- PASS.
+20. Load faults, press Backspace in the file list, then load the core again.
+    EXPECT: no popup.
+
+
+E. A FILE AND A MENU PICK TOGETHER (400/800)
+--------------------------------------------
+21. Load faults > pia-out.flt. Faults page: Chip "VCOUNT stuck at 0". F10.
+    EXPECT: the popup, then DEAD TEST -- FAULT with BOTH:
+       ANTIC BAD   (the menu's fault)  and  PIA BAD  (the file's fault),
+       with GTIA --  and  POKEY OK.
+    Missing either BAD = a failure.
+    NOT a failure (a known gap in today's dead test, fixed in its next phase):
+       "RAM: ZERO PAGE BAD", the OS lines reading UNKNOWN, and a garbled list on screen.
+22. Chip None. Load faults > none.flt. F10.
+
+
+F. EACH NEW FAULT, ONE AT A TIME (load the file, then F10; none.flt + F10 between)
+----------------------------------------------------------------------------------
+23. antic-out.flt, on a 400/800.
+    EXPECT: a black picture; the round goes on (words or tones still come).
+24. rdy.flt, on a 400/800.
+    EXPECT: the machine stops (the CPU halts at its first WSYNC).
+    none.flt + F10 brings it back.
+25. Switch to XL/XE (Hardware & OS), F10, then pia-out.flt.
+    EXPECT: the OS still starts and runs the dead test, which shows PIA BAD and
+    DEAD TEST -- FAULT. Its bank rows may be wrong.
+    A dark screen with no dead test = a failure (please say so; it changes the guide).
+    Again, "RAM: ZERO PAGE BAD" and OS UNKNOWN lines are the known gap, not a failure.
+26. trig3.flt, XL/XE.
+    EXPECT: the cartridge is NOT started; the OS's own screen comes up
+    (BASIC or the self-test, as if no cartridge were in).
+27. pb0.flt, XL/XE.
+    EXPECT: silent: no dead-test picture, no words, no speaker.
+    Please note the screen COLOUR you see (reddish-brown is expected, but nothing
+    proves it yet).
+    Any dead-test screen or sound = a failure.
+
+
+G. THE NORMAL PATHS WITH A FAULT ACTIVE
+---------------------------------------
+28. Load faults > overvolt.flt. F10. Then boot an .atr, "Load XEX", and load a cartridge.
+    EXPECT: each loads as far as the sick machine can run it, and the MiSTer's
+    menu stays usable.
+29. Load faults > none.flt. F10. Try the .atr, XEX and cartridge again.
+    EXPECT: all work as on your normal core.
+
+
+Done. Send me the step numbers that didn't match, with what you saw.
