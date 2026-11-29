@@ -15,6 +15,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import core_files  # noqa: E402
 from core_files import ROOT, run  # noqa: E402
+from corecase import (Case, car_payload, fault_status, machine_status, parse_keys,  # noqa: E402
+                      sdram_image, seconds_to_cycles, write_case, write_mem)
 
 
 class TestBuildInputs(unittest.TestCase):
@@ -47,6 +49,80 @@ class TestBuildInputs(unittest.TestCase):
             if f.suffix in (".py", ".vhd", ".md", ".mem") and f.name != "test_core_py.py":
                 for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
                     self.assertIsNone(bad.search(line), f"{f.name}:{n}")
+
+
+class TestCaseInputs(unittest.TestCase):
+    def test_status_mike_saved(self):  # his ATARI800_v90.CFG: 24 00 00 00 08 (xl-mode.md section 1)
+        self.assertEqual(machine_status("400800", 16), 0x24 | 0x08 << 32)
+
+    def test_status_others(self):
+        self.assertEqual(machine_status("400800", 48), 0x24 | 0x18 << 32)
+        self.assertEqual(machine_status("xl", 64), 0x20)
+        self.assertEqual(machine_status("xe", 128), 0x20 | 1 << 13)
+        for bad in (("xl", 128), ("400800", 64), ("xe", 64), ("5200", 16)):
+            self.assertRaises(ValueError, machine_status, *bad)
+
+    def test_fault_chip(self):
+        self.assertEqual(fault_status("12"), 12 << 123)
+        self.assertEqual(fault_status("pia-out"), 12 << 123)
+        self.assertEqual(fault_status("0x6000"), 12 << 123)
+
+    def test_fault_ram(self):
+        v = 1 << 121 | 2 << 118 | 3 << 107
+        self.assertEqual(fault_status(None, "stuck0", "2", 3), v)
+        self.assertEqual(fault_status("0x0298"), v)
+
+    def test_fault_empty(self):
+        self.assertEqual(fault_status(None, empty="ff"), 2 << 116)
+
+    def test_fault_refused(self):
+        for bad in (("0x0001",), ("0xC000",), ("24",)):
+            self.assertRaises(ValueError, fault_status, *bad)
+        self.assertRaises(ValueError, fault_status, "0x6000", "stuck0")
+
+    def test_car(self):
+        car = b"CART" + (75).to_bytes(4, "big") + bytes(8) + bytes(range(256)) * 4096
+        sel, img = car_payload(car)
+        self.assertEqual((sel, len(img), img[:2]), (0x10, 0x100000, b"\x00\x01"))
+        self.assertEqual(car_payload(car[:7] + bytes([42]) + car[8:])[0], 0x03)
+        self.assertRaises(ValueError, car_payload, car[:-1])
+        self.assertRaises(ValueError, car_payload, car[:7] + bytes([2]) + car[8:])
+
+    def test_image_800(self):
+        im = sdram_image("400800", bytes([1]) * 10240, bytes([2]) * 0x100000)
+        self.assertEqual((im[0], im[0x7FFF]), (0x00FF, 0x00FF))  # FF at even, 00 at odd
+        self.assertEqual(im[0x700000 // 2], 0xFFFF)  # the erase
+        self.assertEqual((im[0x709000 // 2], im[0x709800 // 2], im[0x70BFFE // 2]), (0xFFFF, 0x0101, 0x0101))
+        self.assertEqual((im[0x800000 // 2], im[0x8FFFFE // 2]), (0x0202, 0x0202))
+
+    def test_image_xl(self):
+        im = sdram_image("xl", bytes([3]) * 16384, bytes([2]) * 0x100000)
+        self.assertEqual((im[0x704000 // 2], im[0x707FFE // 2], im[0x708000 // 2]), (0x0303, 0x0303, 0xFFFF))
+
+    def test_mem_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mem.txt"
+            im = {w: w & 0xFFFF for w in range(70)} | {0x380000: 0xFFFF, 0x400000: 0x0202}
+            write_mem(p, im)
+            recs = [list(map(int, l.split())) for l in p.read_text().splitlines()]
+        self.assertTrue(all(r[1] == len(r) - 2 <= 32 for r in recs))
+        self.assertEqual([r[0] for r in recs], sorted(r[0] for r in recs))
+        self.assertEqual({r[0] + i: v for r in recs for i, v in enumerate(r[2:])}, im)
+
+    def test_keys(self):
+        c = seconds_to_cycles
+        self.assertEqual(parse_keys("START:1:0.25,SPACE:2"),
+                         [(c(1), 0x0B, 0, 1), (c(1.25), 0x0B, 0, 0), (c(2), 0x29, 0, 1), (c(2.25), 0x29, 0, 0)])
+
+    def test_case_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "case.txt"
+            write_case(p, Case(status=machine_status("400800", 48), cart=0x10, stop=seconds_to_cycles(5)))
+            lines = p.read_text().splitlines()
+        self.assertEqual(lines[:4], ["1 0 36", "1 1 0", "1 2 24", "1 3 0"])
+        self.assertEqual(lines[8], "2 16")
+        self.assertIn("9 8948863", lines)
+        self.assertNotIn("10 1", lines)
 
 
 CLOCK_BENCHES = ["tb_sdram_model.vhd"]  # Task 5 adds tb_core.vhd
