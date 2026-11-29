@@ -82,6 +82,8 @@ begin
 		variable cmd   : std_logic_vector(3 downto 0);
 		variable b, col, w : natural;
 		variable loaded : boolean := false;
+		variable driving : boolean := false;     -- DQ holds a read word
+		variable peek_at : integer := -1;        -- the address PEEK_DATA shows, -1 after a write
 
 		impure function rd(word : natural) return natural is
 		begin
@@ -98,6 +100,7 @@ begin
 				store(p) := new page_t'(others => FILL);
 			end if;
 			store(p)(word mod 2 ** PAGE_BITS) := v;
+			peek_at := -1;
 		end procedure;
 
 		-- a word through the byte lanes: DQML '0' takes bits 7:0, DQMH '0' bits 15:8
@@ -136,10 +139,15 @@ begin
 
 		procedure peek is
 			variable word : natural := (PEEK_ADDR / 2) mod 2 ** 24;
-			variable v : natural := rd(word);
+			variable v : natural;
 		begin
+			if peek_at = PEEK_ADDR then
+				return;
+			end if;
+			v := rd(word);
 			if PEEK_ADDR mod 2 = 1 then v := v / 256; else v := v mod 256; end if;
 			PEEK_DATA <= std_logic_vector(to_unsigned(v, 8));
+			peek_at := PEEK_ADDR;
 		end procedure;
 
 		-- the burst's word i from the starting column, wrapping in the aligned block
@@ -160,12 +168,15 @@ begin
 		if rising_edge(CLK) then
 			edge := edge + 1;
 			-- the read data for this edge
+			-- (DQ is assigned only when it changes: 16 resolved signals, every edge otherwise)
 			if ring(edge mod RING_LEN) >= 0 then
 				w := rd(ring(edge mod RING_LEN));
 				DQ <= std_logic_vector(to_unsigned(w, 16));
+				driving := true;
 				ring(edge mod RING_LEN) := -1;
-			else
+			elsif driving then
 				DQ <= (others => 'Z');
+				driving := false;
 			end if;
 			-- a write burst's next words
 			if wr_left > 0 then
