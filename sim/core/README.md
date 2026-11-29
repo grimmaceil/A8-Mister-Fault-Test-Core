@@ -160,6 +160,64 @@ them in the chip: it pins the backdoor layout to the core's own download path.
   the speaker (with `--diag`: sim.py's own `tones()`, `speaker()` and
   `decode()`), the serial lines, the end and the speed.
 
+## Compare with sim.py
+
+```
+python sim/core/compare_sim.py --core RUN_DIR --out SIM_DIR [--diag DIR] [--os FILE] [--car FILE]
+```
+
+It runs sim.py (`python -B`, its working directory `SIM_DIR`: nothing is
+written in the diag repo) on the run's machine, RAM, snaps and length, and
+writes `SIM_DIR/compare.txt`: SAME or DIFFERENT for the final screen, the
+distinct screens, the serial lines (from the pin and from SEROUT), the code,
+the speaker's beeps, COLBK's values and the events, with the times side by
+side. sim.py steals no DMA cycles and models the chips its own way, so the
+core runs later: the comparison is by content; the time ratios are reported.
+sim.py presses START at 1 s for 0.25 s by default, so make the run with
+`--keys START:1:0.25`. The events follow sim.py's own rules: a register's
+write is an event when its value changed, and a write to PORTB ($D301) while
+PBCTL bit 2 is 0 (the data direction register) is none, as in sim.py.
+
+## Speed (gate G1)
+
+Measured on the development PC (GHDL 6.0.0 mcode, the plan's gate G1 and the
+first runs, with other work on the machine): the elaboration and the SDRAM
+image's load take about 1 s; the preamble (fault_config's 2^20 clocks and the
+rest, with the Atari in reset) 6.5 to 8 minutes; running, 17,000 to 31,000 s
+of wall time per Atari second, varying with the load (G1 on the 400/800 48K:
+20,200 s for the first 0.05 s, 26,700 s for the next 0.05 s; an XL: 30,800 s).
+GHDL counts 2,695 processes in the design and about 1,050 process resumes per
+clk_sys period: most of the time is the core's clocked processes waking at
+both edges of clk_sys.
+
+That is above the plan's gate (3,600 s per Atari second), so the first
+validation's two 5-s runs (about 28 to 43 hours each) were not started; the
+plan's options are with the coordinator. Measured in a scratch build, never in
+this bench: stand-ins for the parts Mike's settings switch off (VBXE and its
+512K RAM, the two SIDs, the two PSGs, the sample player) make it 1.9 times
+faster; with stand-ins for the SIO and tape handlers too, 2.25 times.
+
+## First validation
+
+Not run (gate G1, above). A first check instead: 0.04 s from the cartridge's
+entry with a snap at 0.02 s, on the 400/800 48K with OS rev B NTSC (CRC32
+0E86D61D) and the diag v0.16 8 Mbit cartridge (CRC32 8EA282E9), compared with
+sim.py at the diag repo's 2130172: every verdict SAME. The entry is $BFE8; the
+screen is sim.py's (row 0 `#dead#test#########################v0.16`, row 2
+`TESTING THE RAM`); the 44 events agree in order (sim.py has no other event
+until 1.26 s); no serial byte or tone yet. The same check on the XL 64K with
+the XE OS rev 3 (CRC32 29F133F7): every verdict SAME, the same screen and 44
+events; the XL OS enters the cartridge 1,441 cycles after the reset's release
+(the 400/800's rev B: 65).
+
+```
+python sim/core/run_core.py run --out RUN --machine 400800 --ram 48 --t0 cart --seconds 0.04 --snap 0.02 --diag DIAG
+python sim/core/compare_sim.py --core RUN --out RUN/simpy --diag DIAG
+```
+
+with `A8_OS_800`, `A8_OS_XL` and `A8_CAR` set, `--machine xl` for the XL, and
+`DIAG` a checkout of the diag repo at 2130172.
+
 ## Tests
 
 ```
@@ -169,4 +227,7 @@ python sim/core/run_core.py unit tb_sdram_model tb_mister_glue
 ```
 
 `test_core_ghdl.py` skips unless GHDL, `QUARTUS_SIMLIB`, `A8_CAR`, `A8_OS_800`,
-`A8_OS_XL` and `A8_TEST_OUT` (a folder for the runs) are set.
+`A8_OS_XL` and `A8_TEST_OUT` (a folder for the runs) are set; its
+`test_validation_v1` (the first validation's 5-s 400/800 run against sim.py)
+also needs `A8_RUN_LONG` and `A8_DIAG_REPO`. Its other tests take 8 to 13
+minutes each (most of it the preamble) and can run at once.

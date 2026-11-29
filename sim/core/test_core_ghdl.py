@@ -108,6 +108,30 @@ class TestCoreRuns(unittest.TestCase):
         self.assertLess(kind.index("I"), kind.index("R"))
         self.assertEqual(kinds(log, "F")[0][1:], ["0"] * 28)
 
+    @unittest.skipUnless(os.environ.get("A8_RUN_LONG") and os.environ.get("A8_DIAG_REPO"),
+                         "needs A8_RUN_LONG and A8_DIAG_REPO: a day of GHDL at the measured speed")
+    def test_validation_v1(self):
+        """The first validation's V1: 400/800 48K with the 400/800 OS, 5 s from the cartridge's entry, START at 1 s;
+        the final screen, the serial lines and the code as sim.py's."""
+        sys.path.insert(0, str(HERE))
+        import compare_sim
+        import corelog
+        snaps = ",".join(str(x / 2) for x in range(1, 11))
+        out, log = run_case("v1-800-48k", ["--machine", "400800", "--ram", "48", "--seconds", "5", "--t0", "cart",
+                                           "--keys", "START:1:0.25", "--snap", snaps, "--heartbeat", "0.1"])
+        self.assertEqual(log[[l[0] for l in log].index("E")][2], str(0xBFE8))
+        sim = out / "simpy"
+        diag = Path(os.environ["A8_DIAG_REPO"])
+        case = compare_sim.read_case(out)
+        cmd = compare_sim.simpy_command(diag, os.environ["A8_CAR"], "400800", 48, os.environ["A8_OS_800"],
+                                        case["seconds"], case["snaps"], sim / "events.txt")
+        rc, _ = compare_sim.run_simpy(cmd, sim)
+        self.assertEqual(rc, 0)
+        lines, verdicts = compare_sim.compare(out, sim, corelog.load_simpy(diag))
+        (sim / "compare.txt").write_text("\n".join(lines) + "\n")
+        for what in ("final screen", "serial (pin)", "code"):
+            self.assertEqual(verdicts[what], "SAME", "\n".join(lines))
+
     def test_dmatest(self):
         base = Path(os.environ["A8_TEST_OUT"])
         out = Path(tempfile.mkdtemp(prefix="dmatest-", dir=base))

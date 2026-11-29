@@ -257,6 +257,106 @@ class TestCoreLog(unittest.TestCase):
                 self.assertIn(word, rep)
 
 
+SIMPY_OUT = """--- screen at 3.0 s  COLBK $CC
+ 0|#dead#test#########################v0.16
+ 2|ZERO PAGE  OK
+20|DEAD TEST -- PASS
+serial: DEAD TEST V0.16
+serial: DEAD TEST -- PASS
+first result at 2.2 s, 2381725 steps, 0 VBIs, ended at 6 s, PC $B0E3, PORTB $FF
+code: JJJ
+"""
+
+
+class FakeSim:
+    """sim.py's three decoders, enough for compare()."""
+    @staticmethod
+    def tones(events):
+        return [(ln / 15.7, 10, v, 0) for ln, r, v in events if r == 0xD200]
+
+    @staticmethod
+    def speaker(events):
+        return []
+
+    @staticmethod
+    def decode(ts):
+        return "J" * len(ts)
+
+
+class TestCompare(unittest.TestCase):
+    def test_simpy_command_800(self):
+        import compare_sim
+        cmd = compare_sim.simpy_command(Path("D"), Path("c.car"), "400800", 48, Path("os.rom"), 5, [1, 2], Path("o/ev.txt"))
+        self.assertEqual(cmd, [sys.executable, "-B", str(Path("D") / "tools" / "sim.py"), "c.car", "--osrom", "os.rom",
+                               "--until", "5", "--seconds", "9999", "--snap", "1,2", "--events", str(Path("o/ev.txt"))])
+        cmd = compare_sim.simpy_command(Path("D"), Path("c.car"), "400800", 16, Path("os.rom"), 5, [1], Path("e"))
+        self.assertEqual(cmd[cmd.index("--ram") + 1], "0x4000")
+        self.assertIn("--xl", compare_sim.simpy_command(Path("D"), Path("c"), "xl", 64, Path("o"), 5, [1], Path("e")))
+        self.assertEqual(cmd[1], "-B")
+        self.assertRaises(ValueError, compare_sim.simpy_command, Path("D"), Path("c"), "400800", 52, Path("o"), 5, [1], Path("e"))
+
+    def test_simpy_command_no_writes(self):
+        import compare_sim
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"], seen["kw"] = cmd, kw
+
+            class P:
+                returncode, stdout = 0, b""
+            return P()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "sim"
+            inputs = [Path(tmp) / "in" / "c.car", Path(tmp) / "in" / "os.rom"]
+            cmd = compare_sim.simpy_command(Path(tmp) / "diag", inputs[0], "400800", 48, inputs[1], 5, [1], out / "events.txt")
+            old = compare_sim.subprocess.run
+            compare_sim.subprocess.run = fake_run
+            try:
+                compare_sim.run_simpy(cmd, out)
+            finally:
+                compare_sim.subprocess.run = old
+            self.assertEqual(seen["kw"]["cwd"], str(out))
+            self.assertEqual(seen["kw"]["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+            for arg in seen["cmd"]:
+                if "/" in arg or "\\" in arg:
+                    p = Path(arg)
+                    self.assertTrue(p == Path(sys.executable) or p.is_relative_to(out) or p in inputs
+                                    or p == Path(tmp) / "diag" / "tools" / "sim.py", arg)
+
+    def test_parse_simpy_out(self):
+        import compare_sim
+        r = compare_sim.parse_simpy_out(SIMPY_OUT)
+        self.assertEqual(r["screens"], [(3.0, 0xCC, {0: "#dead#test#########################v0.16",
+                                                     2: "ZERO PAGE  OK", 20: "DEAD TEST -- PASS"})])
+        self.assertEqual(r["serial"], ["DEAD TEST V0.16", "DEAD TEST -- PASS"])
+        self.assertEqual((r["code"], r["first_result"]), ("JJJ", 2.2))
+
+    def test_compare_same(self):
+        import compare_sim
+        bit = 2 * (0x56 + 7)
+        with tempfile.TemporaryDirectory() as tmp:
+            core, sim = Path(tmp) / "core", Path(tmp) / "sim"
+            core.mkdir()
+            sim.mkdir()
+            serial = serial_transitions(b"DEAD TEST -- PASS\r\n", 5000, bit)
+            log = ["R 100", "F " + " ".join(["0"] * 28), "E 10 49128", "W 20 53764 86 1", "W 21 53766 0 1",
+                   "W 30 54272 34 1", "W 31 54274 0 1", "W 32 54275 48 1", "W 1150 53760 81 1", "W 1160 53274 204 1",
+                   "W 1170 53775 3 1"] + [f"W {1200 + i} 53773 {b} 1" for i, b in enumerate(b"DEAD TEST -- PASS" + bytes([13, 10]))]
+            log += [f"S {c} {v}" for c, v in serial]
+            log += ["N 0 2000"] + [f"A 0 {2000 + i} {12288 + i} {b}" for i, b in enumerate([0x70, 0x42, 0x00, 0x40, 0x41])]
+            log += [f"A 0 {2100 + i} {16384 + i} {b}" for i, b in enumerate([0x2F, 0x2B] + [0] * 38)]
+            log += ["X 9000 40960"]
+            (core / "core.log").write_text("\n".join(log) + "\n")
+            (sim / "simpy.txt").write_text("--- screen at 0.0 s  COLBK $00\n 0|OK\n--- final screen\n 0|OK\n"
+                                           "serial port: 9623 baud, 8N1, 19 bytes, 1 lines at 0.00 s\n"
+                                           "serial: DEAD TEST -- PASS\ncode: J\n")
+            ev = [(0, 0xD204, 0x56), (0, 0xD206, 0), (0, 0xD400, 0x22), (0, 0xD402, 0), (0, 0xD403, 0x30),
+                  (10, 0xD200, 0x51), (10, 0xD01A, 0xCC)]
+            (sim / "events.txt").write_text("".join(f"{a} {b:04X} {c:02X}\n" for a, b, c in ev))
+            lines, verdicts = compare_sim.compare(core, sim, FakeSim)
+        self.assertEqual(set(verdicts.values()), {"SAME"}, "\n".join(lines))
+
+
 class TestTaps(unittest.TestCase):
     def test_taps_read_only(self):
         """Each tap line is its old line plus only the probe package's use clause or assignments
