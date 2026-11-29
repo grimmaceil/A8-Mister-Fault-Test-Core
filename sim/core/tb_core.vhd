@@ -436,6 +436,9 @@ begin
 					c := c + 1;
 					if CS.heartbeat > 0 and c >= hb_next then
 						write(l, string'("H ")); write(l, c); emit(l);
+						-- VHDL-93 has no flush: close and reopen, so a run stopped early keeps its log to here
+						file_close(log);
+						file_open(st, log, LOG_FILE, append_mode);
 						report "H " & integer'image(c);
 						hb_next := hb_next + CS.heartbeat;
 					end if;
