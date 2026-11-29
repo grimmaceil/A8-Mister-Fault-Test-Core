@@ -321,7 +321,8 @@ ALTERA_PATCHES = {
 TAP_PATCHES = {}
 
 # The bench's own VHDL files, in analysis order (they follow the core's).
-BENCH_FILES = ["sim/core/sdram_model.vhd", "sim/core/tb_sdram_model.vhd"]
+BENCH_FILES = ["sim/core/sdram_model.vhd", "sim/core/tb_sdram_model.vhd",
+               "sim/core/mister_glue.vhd", "sim/core/tb_mister_glue.vhd"]
 
 
 def qip_sources(root=ROOT):
