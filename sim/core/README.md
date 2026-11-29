@@ -183,9 +183,11 @@ PBCTL bit 2 is 0 (the data direction register) is none, as in sim.py.
 Measured on the development PC (GHDL 6.0.0 mcode, the plan's gate G1 and the
 first runs, with other work on the machine): the elaboration and the SDRAM
 image's load take about 1 s; the preamble (fault_config's 2^20 clocks and the
-rest, with the Atari in reset) 6.5 to 8 minutes; running, 17,000 to 31,000 s
-of wall time per Atari second, varying with the load (G1 on the 400/800 48K:
-20,200 s for the first 0.05 s, 26,700 s for the next 0.05 s; an XL: 30,800 s).
+rest, with the Atari in reset) 6.5 to 8 minutes; running, about 17,000 to
+31,000 s of wall time per Atari second, varying with the load (G1 on the
+400/800 48K: 20,200 s for the first 0.05 s, 26,700 s for the next 0.05 s; run
+again, 38,400 s and 20,800 s, the first with other heavy work on every core;
+an XL: 30,800 s). Its events to 0.10 s are sim.py's 44.
 GHDL counts 2,695 processes in the design and about 1,050 process resumes per
 clk_sys period: most of the time is the core's clocked processes waking at
 both edges of clk_sys.
