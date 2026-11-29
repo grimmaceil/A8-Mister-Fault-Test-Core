@@ -328,7 +328,20 @@ def cmd_run(a):
     car = _env_path(a.car, "A8_CAR", "cartridge (.car)")
     (out / "inputs.txt").write_text("".join(f"{k} {zlib.crc32(p.read_bytes()) & 0xFFFFFFFF:08X}\n"
                                             for k, p in (("os", os_rom), ("car", car))))
-    return run_ghdl(out, simlib_dir(a.simlib), out.name)
+    rc = run_ghdl(out, simlib_dir(a.simlib), out.name)
+    if rc == 0:
+        write_reports_for(out, a)
+    return rc
+
+
+def write_reports_for(out, a):
+    """corelog's reports for a finished run, with sim.py's decoders when --diag or A8_DIAG_REPO is given."""
+    import corelog
+    log = corelog.parse_log(out / "core.log")
+    diag = a.diag or os.environ.get("A8_DIAG_REPO", "")
+    simpy = corelog.load_simpy(Path(diag)) if diag and (Path(diag) / "tools" / "sim.py").is_file() else None
+    corelog.write_reports(log, out, simpy)
+    print((out / "report.txt").read_text(), end="")
 
 
 def cmd_dmatest(a):

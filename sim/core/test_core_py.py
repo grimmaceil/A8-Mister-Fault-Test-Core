@@ -126,6 +126,137 @@ class TestCaseInputs(unittest.TestCase):
         self.assertNotIn("10 1", lines)
 
 
+KINDS_LOG = """R 1057857
+F 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2
+E 65 49128
+W 68 54533 128 1
+D 70 53775 255 254
+P 72 40960 76 128 255 0 253 0
+N 0 80
+A 0 81 12288 112
+S 90 0
+C 91 1
+I 0 3
+K 95 11 0 1
+H 2000
+M 33554688 0 5 5 5
+X 3645 40979
+"""
+
+
+def write_log(tmp, text):
+    p = Path(tmp) / "core.log"
+    p.write_text(text)
+    return p
+
+
+def serial_transitions(text, start, bit):
+    """SIO_OUT transitions for 8N1 bytes of text from cycle start: [(c, v)], idle high."""
+    out, c, level = [(0, 1)], start, 1
+    for b in text:
+        for v in [0] + [(b >> j) & 1 for j in range(8)] + [1]:
+            if v != level:
+                out.append((c, v))
+                level = v
+            c += bit
+        c += bit  # an idle bit between bytes
+    return out
+
+
+class TestCoreLog(unittest.TestCase):
+    def test_parse_log_kinds(self):
+        import corelog
+        with tempfile.TemporaryDirectory() as tmp:
+            log = corelog.parse_log(write_log(tmp, KINDS_LOG))
+        self.assertEqual(log.reset_clk, 1057857)
+        self.assertEqual((len(log.faults), log.faults[0], log.faults[27]), (28, 1, 2))
+        self.assertEqual(log.entry, (65, 49128))
+        self.assertEqual(log.writes, [(68, 54533, 128, 1)])
+        self.assertEqual(log.reads, [(70, 53775, 255, 254)])
+        self.assertEqual(log.pcs, [(72, 40960, 76, 128, 255, 0, 253, 0)])
+        self.assertEqual((log.snaps, log.antic), ({0: 80}, {0: [(81, 12288, 112)]}))
+        self.assertEqual((log.sio, log.cmd, log.info), ([(90, 0)], [(91, 1)], [(0, 3)]))
+        self.assertEqual((log.keys, log.heartbeats), ([(95, 11, 0, 1)], [2000]))
+        self.assertEqual((log.dma, log.end), ([(33554688, 0, 5, 5, 5)], (3645, 40979)))
+
+    def test_simpy_events(self):
+        import corelog
+        log = corelog.CoreLog(entry=(1000, 0xBFE8), writes=[
+            (1000, 0xD40E, 0, 1), (1114, 0xD40E, 0, 1), (1228, 0xD40A, 0, 1), (1342, 0xD01A, 0x0C, 1)])
+        self.assertEqual(corelog.simpy_events(log), [(0, 0xD40E, 0), (3, 0xD01A, 0x0C)])
+
+    @unittest.skipUnless(os.environ.get("A8_DIAG_REPO"), "needs A8_DIAG_REPO")
+    def test_simpy_register_list(self):
+        import corelog
+        text = (Path(os.environ["A8_DIAG_REPO"]) / "tools" / "sim.py").read_text(encoding="utf-8")
+        # the event list: the 'elif a in (' tuple whose block appends to self.events
+        found = None
+        for m in re.finditer(r"elif a in \(([^)]*)\):\s*\n\s*if self\.regs\.get\(a\) != v:\s*\n\s*self\.events\.append", text):
+            found = tuple(int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]+", m.group(1)))
+        self.assertEqual(found, corelog.SIMPY_REGS)
+
+    def screen_log(self, dmactl=0x22, skip=None):
+        import corelog
+        dl = [0x70, 0x70, 0x70, 0x42, 0x00, 0x40, 0x02, 0x41, 0x00, 0x30]
+        scr = [0x80, 0xA4, 0xA5, 0xA1, 0xA4] + [0] * 35 + [0x2F, 0x2B] + [0] * 38
+        fetches = [(110 + i, 0x3000 + i, b) for i, b in enumerate(dl)]
+        fetches += [(200 + i, 0x4000 + i, b) for i, b in enumerate(scr) if 0x4000 + i != skip]
+        return corelog.CoreLog(entry=(0, 0xBFE8), writes=[(1, 0xD400, dmactl, 1), (2, 0xD402, 0x00, 1), (3, 0xD403, 0x30, 1)],
+                               snaps={0: 100}, antic={0: fetches})
+
+    def test_screen_text(self):
+        import corelog
+        self.assertEqual(corelog.screens(self.screen_log())[0][2], ["#dead", "OK"])
+
+    def test_screen_unfetched(self):
+        import corelog
+        self.assertEqual(corelog.screens(self.screen_log(skip=0x4005))[0][2][0], "#dead?")
+
+    def test_screen_dma_off(self):
+        import corelog
+        self.assertEqual(corelog.screens(self.screen_log(dmactl=0))[0][2], "(ANTIC DMA off)")
+
+    def test_serial_pin(self):
+        import corelog
+        bit = 2 * (0x56 + 7)
+        log = corelog.CoreLog(writes=[(10, 0xD204, 0x56, 1), (11, 0xD206, 0, 1)],
+                              sio=serial_transitions(b"OK\r\n", 1000, bit))
+        self.assertEqual(corelog.serial_pin(log), ["OK"])
+
+    def test_serout_init_mode(self):
+        import corelog
+        w = [(1, 0xD20F, 0x00, 1), (2, 0xD20D, ord("X"), 1), (3, 0xD20F, 0x03, 1),
+             (4, 0xD20D, ord("A"), 1), (5, 0xD20D, 0x0D, 1), (6, 0xD20D, 0x0A, 1)]
+        self.assertEqual(corelog.serial_serout(corelog.CoreLog(writes=w)), ["A"])
+
+    def test_load_simpy_no_bytecode(self):
+        import corelog
+        before = sys.dont_write_bytecode
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tools").mkdir()
+            (Path(tmp) / "tools" / "sim.py").write_text(
+                "def tones(e):\n    return []\n\ndef speaker(e):\n    return []\n\ndef decode(t):\n    return ''\n")
+            sys.dont_write_bytecode = False
+            try:
+                mod = corelog.load_simpy(Path(tmp))
+                self.assertTrue(callable(mod.tones) and callable(mod.speaker) and callable(mod.decode))
+                self.assertFalse(sys.dont_write_bytecode)
+                self.assertEqual(list(Path(tmp).rglob("__pycache__")), [])
+            finally:
+                sys.dont_write_bytecode = before
+
+    def test_reports_written(self):
+        import corelog
+        with tempfile.TemporaryDirectory() as tmp:
+            log = corelog.parse_log(write_log(tmp, KINDS_LOG))
+            corelog.write_reports(log, Path(tmp))
+            for name in ("events-simpy.txt", "screens.txt", "serial.txt", "pc.txt", "reads.txt", "report.txt"):
+                self.assertTrue((Path(tmp) / name).is_file(), name)
+            rep = (Path(tmp) / "report.txt").read_text()
+            for word in ("cart entry", "faults", "end"):
+                self.assertIn(word, rep)
+
+
 class TestTaps(unittest.TestCase):
     def test_taps_read_only(self):
         """Each tap line is its old line plus only the probe package's use clause or assignments

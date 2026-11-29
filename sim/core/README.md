@@ -143,6 +143,23 @@ second.
 area; 0x28FFFF0, the cartridge's end), reads them back through it and peeks
 them in the chip: it pins the backdoor layout to the core's own download path.
 
+## The outputs
+
+- `events-simpy.txt`: sim.py's `--events` format (`<line> <REG> <VAL>`): the
+  writes to sim.py's event registers (`corelog.SIMPY_REGS`) whose value
+  changed, line = cycles // 114 from the cartridge's entry.
+- `screens.txt`: `--- screen at T s  COLBK $xx` and `NN|text` rows, as sim.py
+  prints them, decoded from ANTIC's own fetches in the snap's frame: the
+  display list walked through the fetched bytes (a byte not fetched shows `?`),
+  so a fault ANTIC sees is in the screen.
+- `serial.txt`: the bytes decoded from the `SIO_OUT` pin (8N1 at
+  2 x (AUDF4:AUDF3 + 7) cycles a bit) and the bytes written to SEROUT (not in
+  SKCTL's init mode), in lines.
+- `pc.txt`, `reads.txt`: the `--pc` and `--reads` logs.
+- `report.txt`: the setup, the fault vector, the entry, the tones, the code and
+  the speaker (with `--diag`: sim.py's own `tones()`, `speaker()` and
+  `decode()`), the serial lines, the end and the speed.
+
 ## Tests
 
 ```
