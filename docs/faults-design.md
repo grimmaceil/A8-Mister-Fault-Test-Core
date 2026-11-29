@@ -317,9 +317,19 @@ meets one LUT as written. Quartus mapped the first build's `DATA_IN` to
 
 **Part B.** The new read faults make the path from `ADDR`, `READ_SOURCE`
 and `CART_OFFSET` into `keep` and `flip` about two LUT levels longer
-(Part B Task 4's carry in the ledger). No full build has measured it yet:
-that is Task 8b's, with `report_timing -setup -through` on `fault1`'s
-cells (16.12).
+(Part B Task 4's carry in the ledger). The full build of 5f07708 measured
+it, with `report_timing -setup -through` on `fault1`'s cells (10.2 has
+the table):
+
+- No path through `fault1` is short. The worst has 4.967 ns of slack,
+  which is more than the clock's own worst path has (4.831 ns, upstream's
+  SDRAM hand-off, not through `fault1`).
+- `DATA_IN` to `DATA_OUT` is one LUT in this build (`DATA_OUT[3]`,
+  0.081 ns of cell delay). The worst path through a `DATA_OUT` cell has
+  8.040 ns of slack on the 34.919 ns clock. The longer decode of `keep`
+  and `flip` runs beside the decoder's mux and is never the late input.
+- So the carry's remedy (per-source registers for steps 3 to 5, a
+  registered noise vector) was not needed and was not applied.
 
 ### 5.2 The read-source tag
 
@@ -888,6 +898,8 @@ only (the qsf has multicorner analysis off).
 | Atari800, macro off (36c3948) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,354 | 27,516 | 4,810,754 | 72 | 4.791 ns | not recorded |
 | Atari800_Faults (36c3948), seed 1: the test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
 | Atari800_Faults (36c3948), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
+| Atari800, macro off, Part B (5f07708) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
+| Atari800_Faults, Part B (5f07708): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
@@ -955,8 +967,9 @@ builds moved to the Quartus already installed: Quartus Prime Lite
 - No negative slack on any clock.
 - ALMs a few hundred above the macro-off build.
 - `map.rpt` has the instances `|fault_config:` and `|fault_inject:` in the
-  faults build. The macro-off build has no `fault_config`, and its
-  `fault_inject` is folded away (its fault vector is 0).
+  faults build, and since Part B `|fault_file:` too. The macro-off build
+  has no `fault_config` and no `fault_file`, and its `fault_inject` is
+  folded away (its fault vector is 0).
 
 **The results of 2026-11-28,** both at commit 36c3948:
 
@@ -998,32 +1011,112 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   build may be made again on 17.0.2 once it is reinstalled; its baseline
   numbers above stay for that.
 
-### 10.2 Part B: analysis and elaboration only, so far
+### 10.2 Part B: the builds of 2026-11-28
 
-No `.rbf` holds Part B yet. The numbers above are the first build's, at
-36c3948.
+Part B plan, Task 8b. Both revisions were built on Quartus 25.1 as 10.1
+says, at commit 5f07708 (the menu fix, ruling PB31), in clean copies at
+`C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`. Seed 1,
+both at once: 69 min 49 s and 71 min 10 s, slower than the first pair
+(48:54). Both logs end `Quartus Prime Full Compilation was successful. 0
+errors, 34 warnings`.
 
-- **The gate** (Part B plan, Task 8 step 1; ruling PB29): no full build of
-  Part B starts until Mike's basic check of the current core,
-  `Atari800_Faults_20261128.rbf`, is recorded as passed. Part B must not
-  be built on a core with an unknown fault.
-- **What has run** (ruling PB10, at 7225c16): one `quartus_map` per
-  revision on Quartus 25.1, in clean copies, with no fitter and no `.rbf`.
-  - `Atari800_Faults`: 0 errors, 1 warning. The hierarchy has
-    `fault_file` and `fault_config`.
-  - `Atari800`: 0 errors, 2 warnings, and no `fault_file` or
-    `fault_config` instance. One of the two warnings was 10036,
-    `ffile_faults` never read; 4435742 removes that wire from the `else`
-    (section 6).
-  - In both, the inferred memories are the same 9 `altsyncram` entries,
-    all in `ascal`, the scaler.
-- **What only the full build settles** (Task 8b): the RAM block and DSP
-  counts, that the macro-off build still folds the new logic away, and
-  timing through `fault1` (5.1). `sys/build_id.tcl` doesn't run under
-  `quartus_map` alone, so the copies' `build_id.v` was written by hand for
-  that run.
-- **Added to "What to compare"** in 10.1: the faults build's `map.rpt` has
-  `|fault_file:` as well, and the macro-off build has none.
+- **The gate** (ruling PB32). Mike's run of the first core,
+  `Atari800_Faults_20261128.rbf`, counts as the basic check of its logic:
+  it boots and runs the cartridge, and the dead test passes. The steps
+  its menu bug blocked are Task 9's steps 1a to 1c, on this build.
+- **Before it** (ruling PB10, at 7225c16): one `quartus_map` per
+  revision, with no fitter. The full builds confirm what it showed.
+
+| | Atari800_Faults | Atari800, macro off | difference |
+|---|---|---|---|
+| ALMs | 23,183 (55 %) | 22,504 (54 %) | +679 |
+| Registers | 28,538 | 27,526 | +1,012 |
+| Block memory bits | 4,810,754 | 4,810,754 | 0 |
+| RAM blocks | 553 / 553 | 553 / 553 | 0 |
+| DSPs | 72 | 72 | 0 |
+| Negative slack, any clock | none | none | |
+| The smallest slack of any clock | 0.192 ns (HDMI setup) | 0.132 ns (HDMI setup) | |
+| `clk_sys` setup slack | 4.831 ns | 4.788 ns | +0.043 ns |
+| `clk_sys` hold slack | 0.240 ns | 0.242 ns | -0.002 ns |
+| Warnings | 34 | 34 | |
+
+- **No memory was inferred from the fault blocks.** Memory bits, RAM
+  blocks and DSPs are equal. The two `map.rpt` lists of inferred
+  instances are the same 19 entries (`altsyncram` and `altshift_taps`, in
+  ANTIC, the freezer, VBXE, the scaler, the shadow mask, the CPU, the two
+  cartridges, Hq2x, GTIA, gamma and a SID), and none is in `fault_file`,
+  `fault_config` or `fault_inject`.
+- **The instances.** The faults `map.rpt` has `|fault_file:fault_file|`,
+  `|fault_config:fault_config|` and `|fault_inject:fault1|`. The
+  macro-off `map.rpt` has no `fault_file` or `fault_config` instance (the
+  two files are only compiled), and `fault_inject` has no row in its
+  resource table: it is folded away.
+- **The macro-off build still folds the new logic away** (ruling PB18):
+  27,526 registers against the first macro-off build's 27,516 (+0.04 %).
+  Its ALMs are 22,504 against 22,354, +0.67 %, which is over the plan's
+  0.5 %. That is the fitter's noise, not logic: the registers are the
+  count that follows the netlist, and one seed moves the ALMs by about
+  240 (ruling FR16).
+- **Warning 10036 is gone.** Neither log names `ffile_faults`, and
+  neither has a warning 10036 (4435742 took the wire out of the `else`).
+- **The fault logic costs 679 ALMs and 1,012 registers.** The fitter's
+  own table gives the three blocks 483 ALMs and 763 registers:
+
+  | block | ALMs needed | registers |
+  |---|---|---|
+  | `fault_inject:fault1` | 239.8 | 251 |
+  | `fault_file` | 133.0 | 271 |
+  | `fault_config` | 110.2 | 241 |
+
+  The registers are mostly the 224-bit vector, held three times: the
+  file's bytes as they arrive, the accepted file, and the latched vector.
+  The other 196 ALMs and 249 registers are outside the blocks: the
+  fitter's duplicates of registers and its placement noise (the same
+  240). 679 is over the 600 that Task 8b was given as a mark; the device
+  is 55 % used, so it costs nothing.
+- **`clk_sys` is not slower with the faults on:** 4.831 ns against
+  4.788 ns. In both builds all 10 worst `clk_sys` setup paths are
+  upstream's `sdram_statemachine` hand-offs from the SDRAM clock (10.1),
+  and none goes through `fault1`. The first build's 2.23 ns gap was the
+  fitter's noise, as ruling FR16 held.
+
+**Timing through `fault1`** (Part B Task 4's carry; 5.1).
+`report_timing -setup -through` on all 3,098 pins of `fault1`'s cells,
+slow corner:
+
+| paths | worst slack | the path |
+|---|---|---|
+| any path through `fault1` | 4.967 ns | GTIA's `COLOUR_REG[4]`, `COLOUR_OUT[4]` (the blanking, one LUT), the palette, to `articolor`'s `mix[1]`: `clk_sys` to the video clock, 17.459 ns apart |
+| the same, `clk_sys` to `clk_sys` | 7.349 ns | `speed_shift_reg[0]` (the CPU's enable), the decoder, `POKEY_WR_OUT` (one LUT), POKEY, to GTIA's `grafp1_reg[3]`: 26.907 ns of 34.919 |
+| through a `DATA_OUT` cell | 8.040 ns | the same start, a POKEY read, the decoder's mux, `DATA_OUT[3]` (one LUT, 0.081 ns), to `fault1`'s `last_bus[3]`; 8.126 ns to the CPU's `doReg[3]` |
+| from a `fault1` register | 6.115 ns | `blank_r` to `articolor`'s `mix[1]` |
+| to a `fault1` register | 8.040 ns | `last_bus[3]`, as above |
+| hold, through `fault1` | 0.422 ns | `sec[13]` to its own duplicate |
+
+- Nothing is short, so nothing was folded into registers and no second
+  build was made.
+- **What the taps cost,** on the same endpoints in the macro-off build:
+  `COLOUR_REG` to `mix` has 6.271 ns there (7 LUT levels against 8), and
+  `speed_shift_reg[0]` to `grafp1_reg` has 11.419 ns (19 levels in both;
+  the difference is placement and routing). The macro-off build's own
+  worst `clk_sys` to `clk_sys` path has 7.507 ns, so the clock's longest
+  path inside the Atari is 0.16 ns longer with the faults.
+
+**The test build is now** `Atari800_Faults_20261128b.rbf`, sha256
+`e44929ca79727b0ae2fcc9b78445dae11a3f240958a9b99f4c9fed34dfc72da9`,
+4,195,536 bytes. The `b` keeps it apart from the first build of the same
+day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
+(ruling PB31). Both report `faults 261128` as their version.
+
+- On the MiSTer's SD card: `\\mister\sdcard\_faultcore\`
+  (`/media/fat/_faultcore/`), beside the first build.
+- A copy: `\\nas\share\games\ATARI800\_faultcore\`.
+- The nine test files of Task 9 (made with `sim/flt.py`; `flt.py show`
+  exits 0 for eight and 1 for `bad-version.flt`):
+  `\\mister\sdcard\games\ATARI800\faults\`
+  (`/media/fat/games/ATARI800/faults/`). Their sources are in
+  `C:\Users\you\q25build\flt\`.
+- Mike's own `games\ATARI800\boot0.rom` to `boot3.rom` were not touched.
 
 ## 11. Testing
 
@@ -1863,10 +1956,11 @@ review).
 
 ### 16.12 Still to do
 
-- **Task 8b: the full builds,** behind the gate (10.2). Both revisions on
-  Quartus 25.1 in clean copies, the comparison of 10.1 with `fault_file`
-  added, the rows for section 10's Builds table, and timing through
-  `fault1` (5.1). It also makes the test files for Task 9 with `flt.py`.
+- ~~Task 8b: the full builds.~~ Done 2026-11-28, at 5f07708 (10.2): both
+  revisions on Quartus 25.1, no memory inferred, no negative slack,
+  nothing short through `fault1` (5.1). The test build is
+  `Atari800_Faults_20261128b.rbf`, on the MiSTer's SD card with the nine
+  test files.
 - **Task 9: Mike's hardware steps,** in the Part B plan. Ruling PB15
   changed its step 7 and moved its N13 bullet to Part A's checklist.
   Ruling PB32 added the first plan's Task 8 steps 4, 6 and 7 (a saved
