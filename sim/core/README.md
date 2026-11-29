@@ -193,7 +193,7 @@ clk_sys period: most of the time is the core's clocked processes waking at
 both edges of clk_sys.
 
 That is above the plan's gate (3,600 s per Atari second), so the first
-validation's two 5-s runs (about 28 to 43 hours each) were not started; the
+validation's two 5-s runs (about 24 to 43 hours each) were not started; the
 plan's options are with the coordinator. Measured in a scratch build, never in
 this bench: stand-ins for the parts Mike's settings switch off (VBXE and its
 512K RAM, the two SIDs, the two PSGs, the sample player) make it 1.9 times
