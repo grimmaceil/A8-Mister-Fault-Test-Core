@@ -3,6 +3,11 @@
 
     python sim/core/run_core.py build [--tops T ...] [--simlib DIR]
     python sim/core/run_core.py unit TB ... [--simlib DIR]
+    python sim/core/run_core.py run --out DIR --machine 400800|xl|xe [--ram K] --os FILE --car FILE
+        [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault ...] [--bank ...] [--dbit N]
+        [--empty hw|last|ff|random] [--flt FILE] --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...]
+        [--snap T,...] [--pc T1:T2,...] [--reads LO-HI] [--heartbeat S] [--diag DIR] [--simlib DIR]
+    python sim/core/run_core.py dmatest --out DIR [--simlib DIR]
 
 build: analyses Altera's altera_mf simulation library once (from --simlib, by
 default the QUARTUS_SIMLIB environment variable: Quartus's quartus/eda/sim_lib),
@@ -13,6 +18,16 @@ errors and exits 1.
 
 unit: builds the named testbenches and runs each; "<tb>: PASS" when GHDL exits
 0 and prints "<tb>: PASS".
+
+run: writes the case (case.txt) and the SDRAM image (mem.txt) into --out, builds
+tb_core, runs it (the raw log core.log, GHDL's output ghdl.txt, the wall times
+timing.txt) and prints a progress line at each heartbeat. --os defaults to
+A8_OS_800 (400800) or A8_OS_XL, --car to A8_CAR, --basic to A8_BASIC if set;
+--ram to 48, 64 or 128. Times are seconds; with --t0 cart (the default) they
+count from the cartridge's entry, else from the reset's release.
+
+dmatest: writes 48 bytes through the core's HPS DMA port at the RAM, the BASIC
+area and the cartridge's end, reads them back and peeks them in the SDRAM chip.
 
 GHDL is found as sim/run.py finds it (the GHDL environment variable, the local
 sim/ghdl.path, or the PATH). The work library is sim/core_sim/work (ignored by
@@ -118,9 +133,43 @@ def rel(p):
         return str(p).replace("\\", "/")
 
 
+STAMP = WORKDIR + "/build.stamp"
+LOCK = WORKDIR + "/build.lock"
+
+
+def _stamp(files, tops):
+    """A digest of every source's text, the flags and the tops: a build with the same one is skipped,
+    so runs started together never rewrite the library one of them is reading."""
+    import hashlib
+    h = hashlib.sha256(" ".join(FLAGS + sorted(tops)).encode())
+    for f in files:
+        h.update(str(f).encode())
+        h.update(Path(f).read_bytes())
+    return h.hexdigest()
+
+
 def build(simlib, tops, quiet=False):
     """Analyse and elaborate each top: 0 and "BUILD OK", else 1 and GHDL's errors."""
     t = time.time()
+    (ROOT / WORKDIR).mkdir(parents=True, exist_ok=True)
+    lock = ROOT / LOCK
+    for _ in range(1200):  # one build at a time: wait for another process's
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            break
+        except FileExistsError:
+            time.sleep(0.5)
+    else:
+        print(f"{LOCK} held for 10 minutes: remove it if no build is running")
+        return 1
+    try:
+        return _build(simlib, tops, quiet, t)
+    finally:
+        lock.unlink()
+
+
+def _build(simlib, tops, quiet, t):
     rc, out = build_altera(simlib)
     if rc:
         print("altera_mf: FAILED\n" + tail(out))
@@ -130,6 +179,13 @@ def build(simlib, tops, quiet=False):
     except core_files.run.PatchError as e:
         print(f"PATCH FAILED: {e}")
         return 1
+    stamp = _stamp([ROOT / ALTERA_SRC / f for f in core_files.ALTERA_PATCHES] + files, tops)
+    stamp_file = ROOT / STAMP
+    old = stamp_file.read_text().split() if stamp_file.is_file() else []
+    if stamp in old:
+        if not quiet:
+            print(f"BUILD OK ({', '.join(tops)}; up to date)")
+        return 0
     rc, out = ghdl(["-i"] + FLAGS + ["--workdir=" + WORKDIR] + [rel(f) for f in files])
     if rc:
         print("ghdl -i: FAILED\n" + tail(out))
@@ -143,6 +199,7 @@ def build(simlib, tops, quiet=False):
         if rc:
             print(f"ghdl --elab-run {top} --no-run: FAILED\n" + tail(out))
             return 1
+    stamp_file.write_text("\n".join((old + [stamp])[-8:]) + "\n")
     if not quiet:
         print(f"BUILD OK ({', '.join(tops)}; {time.time() - t:.1f} s)")
     return 0
@@ -166,6 +223,131 @@ def unit(names, simlib):
     return 0 if ok else 1
 
 
+# ---------------------------------------------------------------- run, dmatest
+
+def _env_path(arg, var, what):
+    s = arg or (os.environ.get(var, "") if var else "")
+    if not s:
+        raise SystemExit(f"no {what}: give it on the command line" + (f" or set {var}" if var else ""))
+    p = Path(s)
+    if not p.is_file():
+        raise SystemExit(f"{what} not found: {s}")
+    return p
+
+
+def _fwd(p):
+    return str(Path(p).resolve()).replace("\\", "/")
+
+
+def make_case(a):
+    """(corecase.Case, the SDRAM image) from run's arguments."""
+    import corecase as cc
+    ram = a.ram or {"400800": 48, "xl": 64, "xe": 128}[a.machine]
+    os_rom = _env_path(a.os, "A8_OS_800" if a.machine == "400800" else "A8_OS_XL", "OS ROM").read_bytes()
+    car = _env_path(a.car, "A8_CAR", "cartridge (.car)").read_bytes()
+    basic = None
+    if a.basic or os.environ.get("A8_BASIC"):
+        basic = _env_path(a.basic, "A8_BASIC", "BASIC ROM").read_bytes()
+    os16k = a.machine == "400800" and len(os_rom) == 16384
+    status = cc.machine_status(a.machine, ram, os16k) | cc.fault_status(a.fault, a.ramfault, a.bank, a.dbit, a.empty)
+    sel, img = cc.car_payload(car)
+    image = cc.sdram_image(a.machine, os_rom, img, basic)
+    flt = _env_path(a.flt, "", ".flt file").read_bytes() if a.flt else b""
+    sec = cc.seconds_to_cycles
+    pcs = []
+    for w in (a.pc.split(",") if a.pc else []):
+        t1, t2 = w.split(":")
+        pcs.append((sec(float(t1)), sec(float(t2))))
+    reads = None
+    if a.reads:
+        lo, hi = a.reads.split("-")
+        reads = (int(lo, 16), int(hi, 16))
+    case = cc.Case(status=status, cart=sel, flt=flt, t0=1 if a.t0 == "cart" else 0,
+                   keys=cc.parse_keys(a.keys), snaps=[sec(float(s)) for s in a.snap.split(",")] if a.snap else [],
+                   pcs=pcs, reads=reads, stop=sec(a.seconds), heartbeat=sec(a.heartbeat))
+    return case, image
+
+
+def run_ghdl(out, simlib, label):
+    """Build tb_core, run it on out/case.txt and out/mem.txt, stream the progress; GHDL's exit code."""
+    import corecase as cc
+    if build(simlib, ["tb_core"], quiet=True):
+        return 1
+    args = [ghdl_exe(), "--elab-run"] + wflags() + ["tb_core",
+            "-gCASE_FILE=" + _fwd(out / "case.txt"), "-gMEM_FILE=" + _fwd(out / "mem.txt"),
+            "-gLOG_FILE=" + _fwd(out / "core.log"), "--ieee-asserts=disable", "--assert-level=error"]
+    t0 = time.time()
+    marks = []                     # (wall s, what, value)
+    first_h = None
+    with open(out / "ghdl.txt", "w", encoding="utf-8") as save:
+        p = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for raw in p.stdout:
+            line = raw.decode("utf-8", "replace").rstrip()
+            save.write(line + "\n")
+            save.flush()
+            note = line.split("(report note): ")
+            if len(note) < 2:
+                continue
+            msg = note[1]
+            w = time.time() - t0
+            if msg.startswith("case:"):
+                marks.append((w, "elaborated", 0))
+            elif msg.startswith("R "):
+                marks.append((w, "released", int(msg.split()[1])))
+                print(f"{label}: released at {w:.0f} s wall", flush=True)
+            elif msg.startswith("H "):
+                c = int(msg.split()[1])
+                marks.append((w, "H", c))
+                if first_h is None:
+                    first_h = (w, c)
+                    rate = ""
+                else:
+                    rate = f", {(w - first_h[0]) / ((c - first_h[1]) / cc.CPS):.0f} s wall per Atari s"
+                print(f"{label}: {c / cc.CPS:.3f} Atari s at {w:.0f} s wall{rate}", flush=True)
+            elif msg.startswith("tb_core: done"):
+                marks.append((w, "done", 0))
+        rc = p.wait()
+    total = time.time() - t0
+    with open(out / "timing.txt", "w", encoding="utf-8") as f:
+        for w, what, v in marks:
+            f.write(f"{w:.1f} {what} {v}\n")
+        f.write(f"{total:.1f} exit {rc}\n")
+    print(f"{label}: GHDL exited {rc} after {total:.0f} s wall", flush=True)
+    return rc
+
+
+def cmd_run(a):
+    import corecase as cc
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    case, image = make_case(a)
+    cc.write_case(out / "case.txt", case)
+    cc.write_mem(out / "mem.txt", image)
+    import zlib
+    os_rom = _env_path(a.os, "A8_OS_800" if a.machine == "400800" else "A8_OS_XL", "OS ROM")
+    car = _env_path(a.car, "A8_CAR", "cartridge (.car)")
+    (out / "inputs.txt").write_text("".join(f"{k} {zlib.crc32(p.read_bytes()) & 0xFFFFFFFF:08X}\n"
+                                            for k, p in (("os", os_rom), ("car", car))))
+    return run_ghdl(out, simlib_dir(a.simlib), out.name)
+
+
+def cmd_dmatest(a):
+    import corecase as cc
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    cc.write_case(out / "case.txt", cc.Case(status=cc.machine_status("400800", 48), cart=0, dmatest=True, heartbeat=0))
+    cc.write_mem(out / "mem.txt", {})
+    rc = run_ghdl(out, simlib_dir(a.simlib), "dmatest")
+    if rc == 0:
+        lines = [l.split() for l in (out / "core.log").read_text().splitlines() if l.startswith("M ")]
+        bad = [l for l in lines if not (l[3] == l[4] == l[5])]
+        print(f"dmatest: {len(lines)} bytes, {len(bad)} wrong" + ("" if bad or len(lines) != 48 else ": PASS"))
+        for l in bad[:8]:
+            print("    " + " ".join(l))
+        return 0 if len(lines) == 48 and not bad else 1
+    return rc
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="run_core.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -175,7 +357,36 @@ def main(argv):
     u = sub.add_parser("unit", help="build and run bench unit testbenches")
     u.add_argument("names", nargs="+")
     u.add_argument("--simlib")
+    r = sub.add_parser("run", help="run a case on tb_core")
+    r.add_argument("--out", required=True)
+    r.add_argument("--machine", required=True, choices=["400800", "xl", "xe"])
+    r.add_argument("--ram", type=int)
+    r.add_argument("--os")
+    r.add_argument("--car")
+    r.add_argument("--basic")
+    r.add_argument("--fault")
+    r.add_argument("--ramfault")
+    r.add_argument("--bank")
+    r.add_argument("--dbit", type=int)
+    r.add_argument("--empty")
+    r.add_argument("--flt")
+    r.add_argument("--seconds", type=float, required=True)
+    r.add_argument("--t0", choices=["reset", "cart"], default="cart")
+    r.add_argument("--keys", default="")
+    r.add_argument("--snap", default="")
+    r.add_argument("--pc", default="")
+    r.add_argument("--reads", default="")
+    r.add_argument("--heartbeat", type=float, default=0.1)
+    r.add_argument("--diag")
+    r.add_argument("--simlib")
+    d = sub.add_parser("dmatest", help="the DMA test: the SDRAM layout through the core's own HPS DMA port")
+    d.add_argument("--out", required=True)
+    d.add_argument("--simlib")
     a = ap.parse_args(argv)
+    if a.cmd == "run":
+        return cmd_run(a)
+    if a.cmd == "dmatest":
+        return cmd_dmatest(a)
     if a.cmd == "build":
         return build(simlib_dir(a.simlib), a.tops)
     if a.cmd == "unit":

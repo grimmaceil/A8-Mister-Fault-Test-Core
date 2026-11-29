@@ -317,12 +317,45 @@ ALTERA_PATCHES = {
     ],
 }
 
-# Task 5's read-only probe taps, rule (f).
-TAP_PATCHES = {}
+# The read-only probe taps, rule (f) (decision B3): each new line is its old line with,
+# after it, only 'use work.core_probe_pkg.all;' or assignments to core_probe_pkg's
+# signals; or the old line with an 'open' debug port associated with one of them.
+# None adds a driver to a design signal (test_taps_read_only).
+PROBE_USE = " use work.core_probe_pkg.all;"
+TAP_PATCHES = {
+    A8 + "atari800core.vhd": [
+        ("(f) atari800core.vhd:14: the probe package", ["LIBRARY work;"], ["LIBRARY work;" + PROBE_USE]),
+        ("(f) atari800core.vhd:399: the taps (fault1's signals, :748-766; the CPU's A, :435)",
+         ["BEGIN"],
+         ["BEGIN probe_cpu_ready <= MEMORY_READY_CPU; probe_antic_ready <= MEMORY_READY_ANTIC; "
+          "probe_enable_179 <= ANTIC_ENABLE_179; probe_addr <= PBI_ADDR_INT; probe_write_n <= R_W_N; "
+          "probe_wdata <= WRITE_DATA(7 downto 0); probe_rdata_raw <= MEMORY_DATA(7 downto 0); "
+          "probe_rdata <= MEMORY_DATA_F; probe_wr_gtia <= GTIA_WRITE_ENABLE_F; "
+          "probe_wr_pokey <= POKEY_WRITE_ENABLE_F; probe_wr_pia <= PIA_WRITE_ENABLE_F; "
+          "probe_wr_antic <= ANTIC_WRITE_ENABLE_F; probe_cpu_addr <= CPU_ADDR;"]),
+    ],
+    A8 + "cpu.vhd": [
+        ("(f) cpu.vhd:11: the probe package", ["use ieee.numeric_std.ALL;"], ["use ieee.numeric_std.ALL;" + PROBE_USE]),
+        ("(f) cpu.vhd:110-115: cpu_65xx's debug ports, open upstream, to the probes",
+         ["debugPc => open,", "debugA => open,", "debugX => open,", "debugY => open,", "debugS => open,",
+          "debug_flags => open"],
+         ["debugPc => probe_pc,", "debugA => probe_a,", "debugX => probe_x,", "debugY => probe_y,",
+          "debugS => probe_s,", "debug_flags => probe_p"]),
+    ],
+    A8 + "cpu_65xx.vhd": [
+        ("(f) cpu_65xx.vhd:20: the probe package", ["use ieee.numeric_std.ALL;"],
+         ["use ieee.numeric_std.ALL;" + PROBE_USE]),
+        ("(f) cpu_65xx.vhd:1011: an opcode is latched in this clock (the condition at :978-986)",
+         ["debugOpcode <= theOpcode;"],
+         ["debugOpcode <= theOpcode; probe_opfetch <= '1' when theCpuCycle = opcodeFetch and enable = '1' "
+          "and halt = '0' else '0';"]),
+    ],
+}
 
 # The bench's own VHDL files, in analysis order (they follow the core's).
 BENCH_FILES = ["sim/core/sdram_model.vhd", "sim/core/tb_sdram_model.vhd",
-               "sim/core/mister_glue.vhd", "sim/core/tb_mister_glue.vhd"]
+               "sim/core/mister_glue.vhd", "sim/core/tb_mister_glue.vhd",
+               "sim/core/probe_pkg.vhd", "sim/core/tb_core.vhd"]
 
 
 def qip_sources(root=ROOT):

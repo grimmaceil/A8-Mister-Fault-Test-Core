@@ -3,6 +3,7 @@
     python -m unittest discover -s sim/core -p "test_*.py"
 """
 
+import os
 import re
 import sys
 import tempfile
@@ -125,7 +126,36 @@ class TestCaseInputs(unittest.TestCase):
         self.assertNotIn("10 1", lines)
 
 
-CLOCK_BENCHES = ["tb_sdram_model.vhd"]  # Task 5 adds tb_core.vhd
+class TestTaps(unittest.TestCase):
+    def test_taps_read_only(self):
+        """Each tap line is its old line plus only the probe package's use clause or assignments
+        to probe_* signals; or the old line with an 'open' port associated with a probe_* signal."""
+        use = "use work.core_probe_pkg.all;"
+        assign = re.compile(r"\s*probe_\w+\s*<=\s*[^;]+;")
+        self.assertTrue(core_files.TAP_PATCHES)
+        for rel, hunks in core_files.TAP_PATCHES.items():
+            for why, old, new in hunks:
+                self.assertEqual(len(old), len(new), why)
+                for o, n in zip(old, new):
+                    if n.startswith(o):
+                        rest = n[len(o):]
+                        if rest.strip() == use:
+                            continue
+                        self.assertTrue(rest.strip(), f"{why}: an unchanged line")
+                        pos = 0
+                        while pos < len(rest):
+                            m = assign.match(rest, pos)
+                            self.assertIsNotNone(m, f"{why}: {rest[pos:]!r} is not a probe assignment")
+                            pos = m.end()
+                            while pos < len(rest) and rest[pos] == " ":
+                                pos += 1
+                    else:
+                        self.assertIn("open", o, f"{why}: {o!r}")
+                        self.assertRegex(n, r"^" + re.escape(o.split("open")[0]) + r"probe_\w+"
+                                         + re.escape(o.split("open")[1]) + r"$", why)
+
+
+CLOCK_BENCHES = ["tb_sdram_model.vhd", "tb_core.vhd"]
 CLOCKS = ("clk_mem", "clk_sys", "sdram_clk")
 
 
