@@ -478,8 +478,8 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 ### Task 8: The gate, the builds, the design doc
 
 **Ruling PB29 split this task in two.**
-- **8a, done (commits 4435742, 929febb and its fix round):** step 8 but for the build rows: the design's section 16 and the "Part B" paragraphs in its sections 2, 4.4 and 5 to 14, with 13.F marked as built. Also two small code changes: `check_static`'s rule that CONF_STR has one entry starting with `I`, and `ffile_faults` declared inside the `ifdef` only.
-- **8b, done 2026-11-28 at 5f07708.** The design's 10.2 has the results. The copies were `C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`, and the `.rbf` is `Atari800_Faults_20261128b.rbf`: the `b` because the first build has the same date. It did steps 1 to 7, then in the design: the two rows of section 10's Builds table; 10.2, rewritten from "analysis and elaboration only" to the builds' results; the "Part B" timing paragraph at the end of 5.1, with the measured paths; and 16.12, with the builds struck from "Still to do". Then step 9.
+- **8a, done (commits 9c86d05, 10a5b1c and its fix round):** step 8 but for the build rows: the design's section 16 and the "Part B" paragraphs in its sections 2, 4.4 and 5 to 14, with 13.F marked as built. Also two small code changes: `check_static`'s rule that CONF_STR has one entry starting with `I`, and `ffile_faults` declared inside the `ifdef` only.
+- **8b, done 2026-11-28 at 34dbaaa.** The design's 10.2 has the results. The copies were `C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`, and the `.rbf` is `Atari800_Faults_20261128b.rbf`: the `b` because the first build has the same date. It did steps 1 to 7, then in the design: the two rows of section 10's Builds table; 10.2, rewritten from "analysis and elaboration only" to the builds' results; the "Part B" timing paragraph at the end of 5.1, with the measured paths; and 16.12, with the builds struck from "Still to do". Then step 9.
 
 **Files:**
 - Modify: `docs/faults-design.md` (section 16, "Part B: the faults file and the new faults", is 8a's; section 10's Builds table, 10.2, 5.1 and 16.12 are 8b's)

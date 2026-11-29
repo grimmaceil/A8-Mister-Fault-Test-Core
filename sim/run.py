@@ -13,8 +13,15 @@ it (ghdl --elab-run ... --assert-level=error), and prints:
 
 The exit code is 1 if any testbench fails, else 0.
 
-GHDL is the GHDL environment variable if set, else GHDL_DEFAULT (ruling
-FR2). The work library is sim/ghdl_sim, which .gitignore's *_sim ignores.
+GHDL's executable is found in this order (find_ghdl()):
+
+    1. the GHDL environment variable, if it is set;
+    2. sim/ghdl.path, a local file holding one line, the executable's path.
+       It is never committed: add "sim/ghdl.path" to .git/info/exclude;
+    3. "ghdl" on the PATH.
+
+If none of them gives one, run.py says so and exits 2. The work library is
+sim/ghdl_sim, which .gitignore's *_sim ignores.
 
 Ruling FR1: GHDL rejects four upstream lines (cart_logic.vhd:587,
 address_decoder.vhdl:632, :1688, :1690). Those files are analyzed from
@@ -29,13 +36,43 @@ the new upstream text.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GHDL_DEFAULT = r"C:\Users\you\tools\ghdl\bin\ghdl.exe"
-GHDL = os.environ.get("GHDL") or GHDL_DEFAULT
+GHDL_PATH_FILE = "sim/ghdl.path"   # local, never committed (.git/info/exclude)
+
+
+def find_ghdl():
+    """(GHDL's executable, where that came from), or (None, None).
+
+    The GHDL environment variable, else the first line of sim/ghdl.path,
+    else ghdl on the PATH. A path is used as given: if it is wrong, the
+    first GHDL call says so and names where the path came from.
+    """
+    env = os.environ.get("GHDL", "").strip()
+    if env:
+        return env, "the GHDL environment variable"
+    path_file = ROOT / GHDL_PATH_FILE
+    if path_file.is_file():
+        lines = path_file.read_text(encoding="utf-8-sig").splitlines()
+        first = lines[0].strip().strip('"') if lines else ""
+        if first:
+            return first, GHDL_PATH_FILE
+    on_path = shutil.which("ghdl")
+    if on_path:
+        return on_path, "the PATH"
+    return None, None
+
+
+GHDL, GHDL_FROM = find_ghdl()
+NO_GHDL = f"""GHDL not found. Tell run.py where ghdl's executable is, in one of these ways:
+  1. set the GHDL environment variable to its path;
+  2. or put its path on one line in {GHDL_PATH_FILE} (a local file: add
+     "{GHDL_PATH_FILE}" to .git/info/exclude so it is never committed);
+  3. or put ghdl on the PATH."""
 WORKDIR = "sim/ghdl_sim"
 PATCHDIR = WORKDIR + "/patched"
 FLAGS = ["--std=93c", "-fsynopsys", "-frelaxed", "--workdir=" + WORKDIR]
@@ -137,7 +174,7 @@ def ghdl(args):
         p = subprocess.run([GHDL] + args, cwd=ROOT, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=TIMEOUT_S)
     except FileNotFoundError:
-        return 127, f"GHDL not found at {GHDL} (set the GHDL environment variable)"
+        return 127, f"GHDL not found at {GHDL} (the path came from {GHDL_FROM})"
     except subprocess.TimeoutExpired as e:
         out = (e.output or b"").decode("utf-8", "replace")
         return 124, out + f"\n(GHDL stopped after {TIMEOUT_S} s)"
@@ -177,6 +214,9 @@ def main(argv):
     if unknown:
         print("unknown testbench: " + ", ".join(unknown) + "; known: " + ", ".join(TESTBENCHES))
         return 1
+    if GHDL is None:
+        print(NO_GHDL)
+        return 2
     results = [run_tb(n) for n in names]
     return 0 if all(results) else 1
 

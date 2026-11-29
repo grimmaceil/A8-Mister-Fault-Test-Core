@@ -18,8 +18,13 @@ roms as default (#94)"). Published on 2026-11-28 as branch `main` of
 release `.rbf`, the sample faults files (`faults/`) and the hardware test
 script (`docs/TEST-SCRIPT.txt`).
 
+**For a MiSTer user,** [`FAULTS-MENU.md`](FAULTS-MENU.md) is the guide to
+what this design built: every line of the Faults page with what it does
+and what the dead test should show, "Load faults" and its popups, how the
+menu and a file combine, the nine sample files, and `sim/flt.py make`.
+
 File references (`file:line`) are to 87b8f40. Those in section 16, and in
-a paragraph marked "Part B", are to this branch at 4435742: the fork's own
+a paragraph marked "Part B", are to this branch at 9c86d05: the fork's own
 files, and the fork's lines in upstream's.
 
 ## 1. Why
@@ -320,7 +325,7 @@ meets one LUT as written. Quartus mapped the first build's `DATA_IN` to
 
 **Part B.** The new read faults make the path from `ADDR`, `READ_SOURCE`
 and `CART_OFFSET` into `keep` and `flip` about two LUT levels longer
-(Part B Task 4's carry in the ledger). The full build of 5f07708 measured
+(Part B Task 4's carry in the ledger). The full build of 34dbaaa measured
 it, with `report_timing -setup -through` on `fault1`'s cells (10.2 has
 the table):
 
@@ -898,11 +903,11 @@ only (the qsf has multicorner analysis off).
 | build | date | Quartus | elapsed | ALMs | registers | block memory bits | DSPs | clk_sys setup slack | clk_sys hold slack |
 |---|---|---|---|---|---|---|---|---|---|
 | upstream Atari800 (RTL 87b8f40) | 2026-11-28 | 17.0.2 Build 602 Lite | 25:45 | 22,520 / 41,910 (54 %) | 27,615 | 4,810,754 / 5,662,720 (85 %) | 77 / 112 | 4.784 ns | 0.241 ns |
-| Atari800, macro off (36c3948) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,354 | 27,516 | 4,810,754 | 72 | 4.791 ns | not recorded |
-| Atari800_Faults (36c3948), seed 1: the first test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
-| Atari800_Faults (36c3948), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
-| Atari800, macro off, Part B (5f07708) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
-| Atari800_Faults, Part B (5f07708): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
+| Atari800, macro off (af7c8a7) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,354 | 27,516 | 4,810,754 | 72 | 4.791 ns | not recorded |
+| Atari800_Faults (af7c8a7), seed 1: the first test build | 2026-11-28 | 25.1std.0 Build 1129 Lite | 48:54, two builds at once | 22,790 | 27,794 | 4,810,754 | 72 | 2.561 ns | not recorded |
+| Atari800_Faults (af7c8a7), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
+| Atari800, macro off, Part B (34dbaaa) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
+| Atari800_Faults, Part B (34dbaaa): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
@@ -974,7 +979,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   has no `fault_config` and no `fault_file`, and its `fault_inject` is
   folded away (its fault vector is 0).
 
-**The results of 2026-11-28,** both at commit 36c3948:
+**The results of 2026-11-28,** both at commit af7c8a7:
 
 | | Atari800_Faults | Atari800, macro off |
 |---|---|---|
@@ -1018,7 +1023,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
 ### 10.2 Part B: the builds of 2026-11-28
 
 Part B plan, Task 8b. Both revisions were built on Quartus 25.1 as 10.1
-says, at commit 5f07708 (the menu fix, ruling PB31), in clean copies at
+says, at commit 34dbaaa (the menu fix, ruling PB31), in clean copies at
 `C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`. Seed 1,
 both at once: 69 min 49 s and 71 min 10 s, slower than the first pair
 (48:54). Both logs end `Quartus Prime Full Compilation was successful. 0
@@ -1028,7 +1033,7 @@ errors, 34 warnings`.
   `Atari800_Faults_20261128.rbf`, counts as the basic check of its logic:
   it boots and runs the cartridge, and the dead test passes. The steps
   its menu bug blocked are Task 9's steps 1a to 1c, on this build.
-- **Before it** (ruling PB10, at 7225c16): one `quartus_map` per
+- **Before it** (ruling PB10, at 5358993): one `quartus_map` per
   revision, with no fitter. The full builds confirm what it showed.
 
 | | Atari800_Faults | Atari800, macro off | difference |
@@ -1062,7 +1067,7 @@ errors, 34 warnings`.
   count that follows the netlist, and one seed moves the ALMs by about
   240 (ruling FR16).
 - **Warning 10036 is gone.** Neither log names `ffile_faults`, and
-  neither has a warning 10036 (4435742 took the wire out of the `else`).
+  neither has a warning 10036 (9c86d05 took the wire out of the `else`).
 - **The fault logic costs 679 ALMs and 1,012 registers.** The fitter's
   own table gives the three blocks 483 ALMs and 763 registers:
 
@@ -1252,7 +1257,7 @@ Both slots with RAM: RAM stuck at 0, bank 2, D4 with POKEY out is
 ## 12. Keeping in step with upstream
 
 The diff, as built with Part B. Sizes for upstream's files are `git diff
---stat 87b8f40..4435742` (lines added, lines removed):
+--stat 87b8f40..9c86d05` (lines added, lines removed):
 
 | File | Change | Size |
 |---|---|---|
@@ -1462,11 +1467,11 @@ Each step a commit on `faults`, never pushed:
 ## 16. Part B: the faults file and the new faults
 
 Built 2026-11-29 and 2026-11-30: the Part B plan's Tasks 1 to 7 (commits
-ca99a64 to 7225c16) and Task 8a's two small code changes (4435742). The
+744b259 to 5358993) and Task 8a's two small code changes (9c86d05). The
 spec is the diag repo's `docs/superpowers/specs/2026-11-29-fault-suite-design.md`
 ("Part B", and the "Core" column of "New fault models"). Rulings PB1 to
 PB29 are in the ledger. File references here are to the branch at
-4435742.
+9c86d05.
 
 Two things were asked for:
 
@@ -1500,6 +1505,9 @@ Two things were asked for:
 
 48 bytes, fixed. Bytes are little-endian. `sim/flt.py` is the reference
 writer and reader; the diag repo's `tools/mkfaults.py` copies its rules.
+The user's version of this section, with `flt.py make`'s syntax,
+examples and the nine sample files decoded, is
+[`FAULTS-MENU.md`](FAULTS-MENU.md).
 
 | Offset | Bytes | Header field | Value |
 |---|---|---|---|
@@ -1960,7 +1968,7 @@ review).
 
 ### 16.12 Still to do
 
-- ~~Task 8b: the full builds.~~ Done 2026-11-28, at 5f07708 (10.2): both
+- ~~Task 8b: the full builds.~~ Done 2026-11-28, at 34dbaaa (10.2): both
   revisions on Quartus 25.1, no memory inferred, no negative slack,
   nothing short through `fault1` (5.1). The test build is
   `Atari800_Faults_20261128b.rbf`, on the MiSTer's SD card with the nine

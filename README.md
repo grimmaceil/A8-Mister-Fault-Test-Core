@@ -19,6 +19,23 @@ With no fault picked and no faults file loaded, it behaves as the normal
 Atari800 core. It is a separate core with its own name, so it sits beside
 your normal Atari800 core and doesn't replace it.
 
+## Disclaimer
+
+- **No warranty.** The core, the faults files, the tools and the
+  documentation are provided as is, with no warranty of any kind,
+  express or implied.
+- **Use at your own risk.** The authors are not responsible for any
+  damage or loss, to hardware, SD cards, data or anything else.
+- **The faults are simulated inside the FPGA only,** but they
+  deliberately make the emulated machine misbehave. A misbehaving machine
+  can write wrong data to the disk and cartridge images it has mounted,
+  and, with SIO on User I/O, send wrong commands to real devices. Use
+  copies of your images.
+- **The A8 Atari Diag Suite** that this core tests runs on real Atari
+  hardware. Running it there is at your own risk too.
+- **Trademarks.** Atari is a trademark of its owners. This project is not
+  affiliated with or endorsed by them.
+
 This repository is a fork of MiSTer-devel/Atari800_MiSTer. Branch `main`
 holds the fault work on top of upstream commit 87b8f40. The upstream
 README follows below, under "Upstream README".
@@ -48,6 +65,10 @@ tape and .xex support only to a core with that name. The help line and
 the About page say "ATARI800 faults" and the build date.
 
 ## The Faults page
+
+**The full guide to the page, the faults files and the nine sample
+files, with what the dead test should show for each fault, is
+[`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md).**
 
 The last page in the main menu is "Faults". Its options:
 
@@ -131,8 +152,9 @@ python sim/flt.py make my-faults.flt RAM_STUCK_AT=0x0F RAM_STUCK0=0x08
 python sim/flt.py show my-faults.flt
 ```
 
-The field names and the file format are in `docs/faults-design.md`,
-section 16.2.
+[`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md) has each field, more
+examples and the rules `flt.py` keeps; the file format, byte by byte, is
+in `docs/faults-design.md`, section 16.2.
 
 ## The hardware test script
 
@@ -190,11 +212,19 @@ Tests that run without Quartus (Python 3; GHDL for the testbenches):
 ```
 python sim/flt.py --selftest      # the faults file writer and reader
 python sim/check_static.py        # static checks of the sources and the menu
-python sim/run.py                 # the GHDL testbenches (set GHDL to your ghdl executable)
+python sim/run.py                 # the GHDL testbenches
 ```
+
+`run.py` finds GHDL from the `GHDL` environment variable, else from a
+local file `sim/ghdl.path` holding the executable's path on one line
+(add `sim/ghdl.path` to `.git/info/exclude` so it is never committed),
+else from `ghdl` on the PATH.
 
 ## Documentation
 
+- [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md): the user's guide to the
+  Faults page, "Load faults" and the popups, the nine sample files, and
+  making your own faults file.
 - [`docs/faults-design.md`](docs/faults-design.md): the design, kept up
   to date with what was built: where each fault goes in the core, the
   menu, the faults file, the build and its timing results, testing, and

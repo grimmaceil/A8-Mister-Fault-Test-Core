@@ -1,0 +1,532 @@
+# The Faults menu and faults files
+
+This is the user's guide to the fault core's own controls: the **Faults**
+page in the MiSTer's menu (the OSD), the **faults files** (`.flt`) it
+loads, the nine sample files in `faults/`, and how to make your own.
+
+Everything here is simulated inside the FPGA: the core makes the
+*emulated* Atari misbehave, as a real machine with that fault would. It
+is provided as is, and used at your own risk: see the
+[disclaimer](../README.md#disclaimer) in the README.
+
+The design behind each line is in [`faults-design.md`](faults-design.md);
+the step-by-step check of a build on a MiSTer is
+[`TEST-SCRIPT.txt`](TEST-SCRIPT.txt).
+
+## Contents
+
+1. [Before you start](#before-you-start)
+2. [The Faults page](#the-faults-page)
+3. [When a fault takes effect, and how to end it](#when-a-fault-takes-effect-and-how-to-end-it)
+4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit)
+5. [Chip](#chip)
+6. [Empty reads](#empty-reads)
+7. [Load faults: the faults files](#load-faults-the-faults-files)
+8. [The popups](#the-popups)
+9. [The menu and a file together](#the-menu-and-a-file-together)
+10. [The sample files (profiles)](#the-sample-files-profiles)
+11. [Making your own faults file](#making-your-own-faults-file)
+
+## Before you start
+
+The faults were made to test the dead test of the
+[A8 Atari Diag Suite](https://github.com/grimmaceil/A8-Atari-Diag-Suite-and-Dead-Test).
+The results below are for its 8 Mbit cartridge,
+`diag-cart-8mbit-v0.16.car`, on these settings:
+
+- **OS ROMs:** genuine Atari ones, `games/ATARI800/boot2.rom` (400/800
+  OS-B, 10K) and `games/ATARI800/boot0.rom` (XL/XE, 16K), with "Use
+  bootX.rom" Enabled. The dead test names chips by their checksum and
+  passes only Atari's own, so the core's built-in Altirra OS is never a
+  pass.
+- **Hardware & OS:** Machine 400/800 with RAM 800 48K, or XL/XE with RAM
+  XL 64K. CPU speed 1x. PBI BIOS Disabled.
+- **Audio:** PokeyMax Off/Mono. **Video:** VBXE Disabled.
+- **Load Cart:** the diag cartridge. With "On cart (u)mount: PwrReset"
+  (the default) mounting it is a cold start.
+
+**Protect your images.** A faulted machine can write wrong data to
+whatever it has mounted: a disk image, or a flash cartridge image when
+"Cart auto-save" is Enabled. Use copies, and set "Mount images R/O" to
+Enabled on the "Drives Carts & Tape" page while you test. If "SIO
+Connected to" is User I/O, the emulated machine talks to real SIO
+devices: a faulted machine can send them wrong commands or data too.
+
+**How the results are given.** "The dead test" is the cartridge's first
+screen. On a fault it plays a beep code, round after round, and the 8
+Mbit cartridge also says the fault in words:
+
+| The fault | Long beeps | Short beeps |
+|---|---|---|
+| A RAM bank (the first bad one) | the bank, 1-3 | its lowest bad bit + 1 (D0 = 1) |
+| An OS chip (lower tones) | 1 | 3 |
+| ANTIC or GTIA / POKEY / the PIA | 7 / 6 / 4 | 1 |
+
+The beeps and words are POKEY's (the sound chip). When POKEY fails, the
+code moves to the console speaker, which is GTIA's: on a real 400/800 the
+small speaker inside the machine, on the MiSTer mixed into the same audio
+output. "First look" below marks a result that no simulator check has
+confirmed yet: it is what to compare, not a known answer. With no RAM at
+all, the dead test checks the chips a line at a time in row 9, each line
+spoken. The [diag suite's user guide](https://github.com/grimmaceil/A8-Atari-Diag-Suite-and-Dead-Test/blob/main/docs/USER-GUIDE.md),
+"The dead test", has its screens and words.
+
+## The Faults page
+
+It is the last page in the main menu, "Faults". In order:
+
+| Line | What it is |
+|---|---|
+| `Test core: picks apply` / `at F10 (XL/XE: F9 too)` | a reminder, not an option: see [when a fault takes effect](#when-a-fault-takes-effect-and-how-to-end-it) |
+| **Load faults** | opens the file browser for a `.flt` faults file, in `games/ATARI800` |
+| **RAM fault** | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
+| **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF. Shows only while RAM fault is not None |
+| **Chip** | None, or one of 23 chip faults, grouped by chip |
+| **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks |
+| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while either slot is not None |
+
+The menu has two slots: **one RAM fault and one chip fault** at a time.
+They share the data bit, so a stuck RAM bit and a flaky OS bit together
+are the same bit number. A faults file has no such limits.
+
+The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
+tape and executable support only to a core with that name). The help line
+along the bottom of the main page and the About page say "ATARI800
+faults" and the build date.
+
+## When a fault takes effect, and how to end it
+
+- **A pick takes effect at the next cold reset:** F10, the OSD's "Cold
+  Reset (F10)", or mounting a cartridge (with "On cart (u)mount:
+  PwrReset"). **On an XL/XE, F9 applies it too**, since F9 resets the
+  whole machine there. On a 400/800, F9 is the Reset key's interrupt and
+  changes nothing.
+- Changing the page while the Atari runs does nothing until that reset.
+- **A fault stays through every reset** until you change it.
+- **A pick saved with "Save settings" is cleared when the core loads,**
+  so the core always starts healthy from the menu. A faults file is the
+  way to have faults from the first boot.
+- **To end a menu fault:** set RAM fault and Chip to None, then F10.
+- **To end a file's faults:** load `none.flt`, then F10. Setting the
+  page to None does not end them. (Or: open "Load faults", press
+  Backspace in the file list, and load the core again.)
+
+The worst a fault can do is what it does to a real Atari: the program
+crashes, or the screen stays dark. The MiSTer's menu keeps working, so a
+cold reset with no fault in force always recovers.
+
+## RAM fault, RAM bank, Data bit
+
+A RAM fault acts on the reads of the Atari's main 64K of RAM, in the
+chosen bank (by address) or in all four. Writes go in as usual; the
+fault is in what comes back.
+
+| RAM fault | What it does to the Atari | What the dead test should show |
+|---|---|---|
+| **None** | nothing | |
+| **Bit stuck at 0** | the Data bit reads 0 on every RAM read in the bank | **Bank 2 or 3:** that bank's row red, `BAD`, with a dark box on the bit's digit; `DEAD TEST -- FAULT`; the bank's beeps (bank 2, D4: two long, five short); "bank two bit four bad"; `ANY KEY=GO ON`, and a key goes on to the RAM test. **Bank 1 or All:** zero page, the stack and bank 1 bad; the keys row `NO RAM`: nothing goes on. **Bank 4:** the dead test reads only $0000-$9FFF, so it passes; on an XL/XE the RAM test after it fails `BANK 4 $C000-$FFFF` |
+| **Bit stuck at 1** | the same, reading 1 | the same rows. Bank 1, D3 (first look): `ZERO PAGE BAD`, `STACK BAD`, bank 1 `BAD` at digit 3; one long, four short; nothing goes on |
+| **Bank missing** | nothing answers in the bank: every read is an [empty read](#empty-reads), and what was written is never seen | **Bank 1:** `BANK 1 $0000-$3FFF  NO RAM` in red, zero page and the stack bad, the OS chips still named; one long, one short; "bank one no RAM"; nothing goes on. **Bank 2 or 3:** `NO RAM` in grey: the dead test counts RAM missing above bank 1 as a smaller machine, not a fault (first look). **All:** every bank `NO RAM`, `ZERO PAGE  BAD`, `STACK      BAD`, `DEAD TEST -- FAULT`, the keys row `NO RAM  SELECT=TONES  OPTION=FLASH`; then the no-RAM lines in row 9, each spoken; with no chip fault every OS line says `PASS` and each chip `OK` ("antic pass" and so on) |
+
+- **RAM bank:** All, or one 16K bank: 1 $0000-$3FFF, 2 $4000-$7FFF, 3
+  $8000-$BFFF, 4 $C000-$FFFF. The dead test numbers its banks the same
+  way, but its bank 3 stops at $9FFF (the cartridge sits at
+  $A000-$BFFF). With RAM 800 or RAM XL set to "4MB(Axlon)", bank 2 is the
+  Axlon window and a RAM fault there has no effect: pick another bank or
+  another RAM size.
+- **Data bit:** D0 (the lowest) to D7. The dead test's bank rows show the
+  bits as `76543210`, with a dark box at each bad one.
+- **Bit stuck in All banks** is a 64Kx1 DRAM chip failing in an 800XL:
+  every bank bad in that bit, zero page and the stack bad, and nothing
+  goes on (first look).
+- **Bank missing, All, together with a chip fault** is how to see a chip
+  fault through the dead test's no-RAM checks: the "No RAM" column of
+  the next section.
+
+## Chip
+
+One chip fault at a time. "With RAM" is the machine's RAM good (RAM fault
+None); "No RAM" is RAM fault "Bank missing", RAM bank "All", plus the
+chip fault.
+
+### The OS ROM
+
+On a 400/800 the OS is three chips: $D800-$DFFF (2K, the floating-point
+routines), $E000-$EFFF and $F000-$FFFF. On an XL/XE it is one 16K chip,
+whose parts the dead test names by address.
+
+| Chip | What it does to the Atari | With RAM | No RAM |
+|---|---|---|---|
+| **OS $D800 chip out** | 400/800 only (ignored on an XL/XE): the chip's reads are empty reads, as an empty socket | `OS $D800   NOT THERE`; `DEAD TEST -- FAULT`; one long, three short; "ROM not there"; any key goes on, and test 1 names the chip again | `OS $D800   NOT THERE`, "D not there"; the $E000 chip still named |
+| **OS $E000 chip out** | the same for $E000-$EFFF | `OS $E000   NOT THERE`, `OS $D800   REV A/B, ANY`; `DEAD TEST -- FAULT`; one long, three short; "ROM not there"; any key goes on (`FOUND: 400/800  RAM 48K`) | `OS $E000   NOT THERE`, "E not there" |
+| **OS $F000 chip out** | the same for $F000-$FFFF | nothing at all: no picture, no sound. The reset vector and the jump to the cartridge are in this chip (OS rev B), so the dead test never starts, as on a real 800 | the same |
+| **OS $C000 bit flaky** | the Data bit reads inverted on a random half of the OS reads in $C000-$CFFF: an XL/XE's (a stock 400/800 has no ROM there) | XL/XE, D0: the `OS XL/XE` line is not a pass; the banks and chips `OK`; a key goes on (`FOUND: XL/XE`) | `OS $C000   UNSTABLE`, "C unstable"; `OS $F000   UNKNOWN` (an XL/XE's chip is judged whole) |
+| **OS $D800 bit flaky** | the same in $D800-$DFFF | as $E000 below, for the $D800 line (first look) | `OS $D800   UNSTABLE`, "D unstable" (first look) |
+| **OS $E000 bit flaky** | the same in $E000-$EFFF | 400/800, D2: `OS $E000   UNKNOWN`: a fault; one long, three short; "ROM bad" | `OS $E000   UNSTABLE`, "E unstable" |
+| **OS $F000 bit flaky** | the same in $F000-$FFFF | first look: the reset path is in this part, so the machine may crash or stay silent before the dead test shows anything | first look |
+
+### POKEY
+
+| Chip | What it does to the Atari | With RAM | No RAM |
+|---|---|---|---|
+| **POKEY out** | POKEY's page ($D200-$D2FF) reads empty, and POKEY is held in its reset state: no sound, no timers, no keyboard, no interrupts, no serial output (so no disk or tape) | the title and `POKEY BAD: BEEPS ON THE SPEAKER`; no words; the code on the console speaker; START or fire goes on | the same line and the beeps; no OS lines (they are timed on POKEY); nothing goes on |
+| **POKEY RANDOM+T1 dead** | the random-number register reads $FF, and timer 1 never raises its interrupt; timers 2 to 4 run | `ANTIC OK  GTIA OK  POKEY BAD  PIA OK`, `DEAD TEST -- FAULT`; six long, one short; "pokey bad" (first look). The speaker check passes, so the words still work | `POKEY BAD`, `PIA OK` |
+| **POKEY timer 4 dead** | timer 4 never raises its interrupt; the random numbers and timer 1 work | `POKEY BAD: BEEPS ON THE SPEAKER`; the pass's charge on the speaker; START goes on | the speaker line and the beeps; no OS lines |
+
+### The PIA
+
+The PIA (the 6520) holds the joysticks, the SIO command and motor lines,
+and on an XL/XE the memory switches (port B). The dead test also keeps
+its RAM results in the PIA, so a PIA fault can make the bank rows wrong.
+
+| Chip | What it does to the Atari | With RAM | No RAM |
+|---|---|---|---|
+| **PIA DDRs read FF** | the two data-direction registers read $FF; the ports and control registers work | `PIA BAD`; four long, one short; "P I A bad"; the bank results kept in the PIA may read back as `NO RAM` (first look) | `PIA        BAD` (not `REGISTER SELECT`), "P I A bad" |
+| **PIA out** | the PIA's page ($D300-$D3FF) reads empty, and the PIA is held in its reset state: sticks and the SIO command line dead; on an XL/XE port B stays $FF, so the OS ROM stays in and BASIC out | `PIA BAD`, `DEAD TEST -- FAULT`; the bank rows may be wrong. Not a core fault: `RAM: ZERO PAGE BAD` and the OS lines reading `UNKNOWN` are a known gap of the v0.16 dead test (first look) | the OS lines and `ANTIC OK`, then `PIA BAD`; on a 400/800 only the PIA's line is spoken |
+| **PIA A0 pin at 0**, **PIA A0 pin at 1** | the PIA's address line A0 (its pin 35, RS1) held, for reads and writes: $D300 and $D301 are one register, and $D302 and $D303 | `ANTIC OK  GTIA OK  POKEY OK  PIA BAD`, `DEAD TEST -- FAULT`; banks 1 and 2 share one result (A0 at 1: first look) | `PIA        BAD: REGISTER SELECT`, "P I A bad" |
+| **PIA A1 pin at 0**, **PIA A1 pin at 1** | address line A1 (pin 36, RS0) held: $D300 and $D302 are one register, and $D301 and $D303. At 0 the control registers can't be written | never `DEAD TEST -- PASS`: a dark screen with a red border, and one note without end | first look: the banks `BAD` instead of `NO RAM`, and the PIA's line never comes |
+| **PIA A1 at 0 from 30s**, **PIA A1 at 1 from 30s** | as "PIA A1 pin at 0 / 1", but only from 30 seconds of machine time after the reset (30.3 s on PAL). Before that the PIA works | first look: the dead test passes and goes on to the diag's tests by itself after 15 s, so the fault strikes during the tests | first look: the next PIA line after 30 s catches it, `PIA        BAD: REGISTER SELECT` |
+
+### GTIA and ANTIC
+
+| Chip | What it does to the Atari | With RAM | No RAM |
+|---|---|---|---|
+| **GTIA collisions dead** | GTIA's 16 collision registers read 0 in their low four bits | `ANTIC OK  GTIA BAD  POKEY OK  PIA OK`; seven long, one short; "G T I A bad" (first look) | `GTIA BAD`, `POKEY OK` |
+| **VCOUNT stuck at 0** | ANTIC's line counter ($D40B) reads 0; ANTIC's own timing, its interrupts and the picture's timing go on | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT`; the rows out of place on the screen; seven long, one short; "antic bad" | `ANTIC BAD`, "antic bad"; POKEY and the PIA pass |
+| **VCOUNT stuck at 200** | the same, reading 200 | as stuck at 0 (first look) | as stuck at 0 |
+| **VCOUNT tops at 128** | the line counter never reads above 128 | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT` | `ANTIC BAD`, `GTIA --` |
+
+With ANTIC bad, GTIA shows `--`: its checks need ANTIC.
+
+### The cartridge
+
+| Chip | What it does to the Atari | What the diag suite should show |
+|---|---|---|
+| **Cart byte varies** | one byte of the cartridge image reads a new random byte each time: offset $2BEFF, bank 21's $BEFF in the diag suite's v0.16 8 Mbit image, a byte of padding that no code runs | the dead test passes; then test 1 (ROMs) fails item 6, "this program's own copy fails its CRC32", every run or nearly |
+
+The byte was picked for the v0.16 cartridge's layout. If the cartridge
+changes, use a faults file, which carries its own offset (`CART_BYTE`).
+
+## Empty reads
+
+An "empty read" is a read where nothing answers: a missing RAM bank, an
+OS chip out, POKEY or the PIA out (and from a faults file, GTIA or ANTIC
+not there). This line decides what such a read returns:
+
+| Empty reads | Returns |
+|---|---|
+| **Like hardware** (the default) | on a 400/800 a random byte each read (the bus floats: a real 800 with a chip out reads bits that vary); on an XL/XE $FF (its data bus has pull-ups). The 130XE setup (XL/XE with RAM XL 128K) floats, so it reads a random byte too |
+| **Last bus byte** | the last byte seen on the bus: after an ordinary read of an address, usually that address's high byte |
+| **$FF** | $FF |
+| **Random** | a random byte each read, on both machines |
+
+With any fault on, the core's own empty reads (no RAM above the RAM size
+you set, unused I/O pages) follow this line too. While a faults file with
+any field set is loaded, the file decides instead (see
+[the menu and a file together](#the-menu-and-a-file-together)).
+
+## Load faults: the faults files
+
+A faults file (`.flt`) is a small file (48 bytes) that sets any number
+of faults at once, including many the menu doesn't have:
+
+- several RAM bits stuck at once (a 4-bit-wide DRAM chip), in chosen banks;
+- RAM bits that turn flaky some seconds after a reset (a chip that fails
+  warm);
+- data bits stuck on every OS ROM read, every cartridge read, or every
+  read;
+- a cartridge data line open, or one cartridge byte that varies;
+- the cartridge not seen (TRIG3 low, XL/XE);
+- PORTB bit 0 held low, so the OS ROM is switched out (XL/XE);
+- GTIA not there, ANTIC not there;
+- POKEY's serial out dead, the sound output dead, the video output dead;
+- supply noise: a random bit flips now and then on any read;
+- RDY held low after the first WSYNC write, so the CPU stops.
+
+**Where to put them.** Copy the files from `faults/` to `games/ATARI800/`
+or a folder inside it, such as `games/ATARI800/faults/`. "Load faults"
+opens its browser in `games/ATARI800`.
+
+**How it works:**
+
+- **Load it** with "Load faults" on the Faults page. Nothing changes at
+  the load: **its faults take effect at the next F10** (and at F9 on an
+  XL/XE), like a menu pick. Until then, the faults of a file loaded
+  earlier keep acting.
+- **It is remembered across core loads.** The MiSTer sends the file
+  again each time the core loads, before the first boot, so its faults
+  are there from power-on with no key pressed. The Faults page then
+  reads None, though faults are in force: the "ACTIVE" popup says so.
+- **A wrong file is refused whole:** a bad header, version, length or
+  checksum, or a bit the core doesn't know. From the next reset the core
+  runs with no file faults, and says "REFUSED" at each reset until
+  another file loads.
+- **An empty file, or `none.flt`, means no faults.**
+- **To end a file's faults:** load `none.flt`, then F10. Or open "Load
+  faults", press Backspace in the file list (the MiSTer forgets the
+  file), and load the core again. Setting the Faults page to None does
+  not end them.
+
+## The popups
+
+The popups show in the top-left corner for about 2 seconds.
+
+| Popup | When |
+|---|---|
+| **Faults file loaded** | a file has just loaded, was accepted, and sets something |
+| **Faults file: no faults** | a file has just loaded and sets nothing (`none.flt`, or an empty file) |
+| **Faults file REFUSED** | a file has just loaded and was refused; and then at every reset, until another file loads |
+| **Faults file ACTIVE** | at every reset while an accepted file that sets something is loaded |
+
+- **"ACTIVE" at F10 is the one to look for.** The MiSTer drops a popup
+  that arrives while its menu is open, and a file is loaded from the
+  menu, so "loaded" is often not seen. That is not a failure.
+- **No popup at F10 means no file's faults are in force.** That needs the
+  menu closed when the reset ends, as it is when you press F10 on the
+  keyboard. After a reset from the menu (its Cold Reset, a cartridge
+  mount) a missing popup proves nothing.
+- **"REFUSED" and "no faults" describe the file just loaded.** The
+  faults of a file loaded earlier keep acting until the next reset.
+- A file that sets only the empty-reads model shows "ACTIVE" too, though
+  by itself it faults nothing.
+
+## The menu and a file together
+
+Both apply, at the same reset. For example (the test script's step 21),
+`pia-out.flt` with Chip "VCOUNT stuck at 0" gives both faults: the dead
+test shows `ANTIC BAD` (the menu's) and `PIA BAD` (the file's).
+
+When both name the same kind of fault:
+
+| Faults | Which one is used |
+|---|---|
+| a chip out or a chip's fault (POKEY, PIA, GTIA, ANTIC, the OS chips out), the output faults, a missing RAM bank, stuck bits on OS, cartridge or bus reads, a cartridge line open, flaky RAM bits | both: they add up |
+| the RAM stuck bits | the file's, if the file has any; else the menu's "Bit stuck at" pick. A group is one fault, so the two are never mixed: to have both, put both in the file |
+| the flaky OS bits | the file's, if the file has any; else the menu's "OS ... bit flaky" pick |
+| VCOUNT; each of the PIA's two address lines | the menu's pick, if it has one; else the file's |
+| the "from 30s" delay of the PIA's A1 line | the menu's, if the menu holds A1; else the file's |
+| the cartridge byte's offset | the file's, if the file sets "cart byte varies"; else the menu's |
+| supply noise; the RAM fault that starts warm | the file's: no menu pick sets them |
+| **Empty reads** | **the file's, while a file with any field set is loaded; the menu's line is then ignored.** With `none.flt` or no file, the menu's line applies. A file that doesn't set it means "Like hardware" |
+
+On the 130XE setup (XL/XE with RAM XL 128K), "Like hardware" reads a
+random byte. With a file loaded, the menu's "$FF" can't change that: set
+`EMPTY=2` in the file to have $FF there.
+
+## The sample files (profiles)
+
+The nine files in `faults/`. "Sets" is what `python sim/flt.py show
+faults/<name>.flt` prints; "Expect" is from
+[`TEST-SCRIPT.txt`](TEST-SCRIPT.txt), on the settings at the top of this
+page. Load one, then F10 (and `none.flt` plus F10 between two). Where the
+step was on one machine type, it is named.
+
+### `none.flt`
+
+- **Sets:** nothing ("accepted: no faults").
+- **Models:** a healthy machine. It is how to end a file's faults.
+- **Expect** (steps 19, 22): no popup at F10; `DEAD TEST -- PASS`.
+
+### `overvolt.flt`
+
+- **Sets:** `FLAGS0 = $90` (PIA out and GTIA not there), `OS_FLAKY_AT =
+  $04` with `OS_FLAKY = $01` (the OS's $E000-$EFFF part, bit D0 flaky),
+  `RAM_STUCK_AT = $0F` with `RAM_STUCK0 = $08` (RAM bit D3 stuck at 0 in
+  all four banks).
+- **Models:** an 800XL after its power supply went over-voltage, which
+  killed a RAM chip, the OS ROM, the PIA and GTIA together: a set
+  reported on a real machine. Run it as an XL/XE.
+- **Expect** (step 28): with GTIA gone the picture is black and the
+  console speaker silent; POKEY still makes sound. Boot an `.atr`, use
+  "Load XEX", and load a cartridge: each loads as far as the sick machine
+  can run it, and the MiSTer's menu stays usable. Then `none.flt` and
+  F10: all three work as on the normal core (step 29).
+
+### `gtia-out.flt`
+
+- **Sets:** `FLAGS0 = $80` (GTIA not there).
+- **Models:** a dead GTIA, one of the common faults: no picture, though
+  the sync may still be there; the joystick triggers, console keys and
+  collisions read nothing; the console speaker is gone. In the core,
+  GTIA's page reads empty and GTIA stays in its reset state.
+- **Expect** (steps 13 to 16, 400/800): at F10 the popup "Faults file
+  ACTIVE"; then a black picture and no speaker ticks, but the words are
+  still spoken (they are POKEY's). F10 again: the popup again. Load the
+  core again and press nothing: the popup and the black picture come back
+  by themselves, and the Faults page reads None.
+
+### `antic-out.flt`
+
+- **Sets:** `FLAGS1 = $01` (ANTIC not there).
+- **Models:** a dead ANTIC: a black screen; no display, no line counter,
+  no display interrupts. In the core ANTIC's page reads empty and ANTIC
+  stays in its reset state; it still makes the sync and the memory
+  refresh, and the CPU runs. (A real dead ANTIC may also stop the clock
+  or hold the CPU: that is silent.)
+- **Expect** (step 23, 400/800): a black picture; the round goes on: the
+  words or tones still come.
+
+### `pia-out.flt`
+
+- **Sets:** `FLAGS0 = $10` (PIA out).
+- **Models:** a dead PIA, or one not making contact: the sticks dead, the
+  SIO command line dead (so no disk), and on an XL/XE the memory switches
+  held as at power-on (pull-ups keep the OS ROM in).
+- **Expect:**
+  - Step 25, XL/XE: the OS still starts and runs the dead test, which
+    shows `PIA BAD` and `DEAD TEST -- FAULT`. Its bank rows may be
+    wrong. A dark screen with no dead test is a failure.
+  - Step 21, 400/800, with the menu's Chip "VCOUNT stuck at 0": `DEAD
+    TEST -- FAULT` with both `ANTIC BAD` and `PIA BAD`, `GTIA --` and
+    `POKEY OK`. Either `BAD` missing is a failure.
+  - Not a failure: `RAM: ZERO PAGE BAD`, the OS lines reading `UNKNOWN`,
+    and a garbled list on the screen. The v0.16 dead test reads its
+    results from the PIA before it has proved the PIA; its next phase
+    closes that gap.
+
+### `trig3.flt`
+
+- **Sets:** `FLAGS1 = $04` (TRIG3 low: the cartridge not seen).
+- **Models:** an XL/XE whose cartridge sense fails: the cartridge's RD5
+  line not reaching GTIA's TRIG3, or GTIA's input dead. The machine
+  boots BASIC or the self-test with the cartridge in. XL/XE only; on a
+  400/800 it does nothing.
+- **Expect** (step 26, XL/XE): the cartridge is not started; the OS's own
+  screen comes up (BASIC or the self-test, as if no cartridge were in).
+  The dead test can't report this: it never runs.
+
+### `pb0.flt`
+
+- **Sets:** `FLAGS1 = $08` (PORTB bit 0 held low).
+- **Models:** an XL/XE whose PIA port B pin 0 is held low (a damaged
+  pin), so the memory controller switches the OS ROM out: the reset
+  vector comes from RAM, and the OS never runs. XL/XE only; on a 400/800
+  it does nothing.
+- **Expect** (step 27, XL/XE): silent: no dead-test picture, no words, no
+  speaker. Note the screen colour (reddish-brown is expected on a real
+  XL/XE whose OS never ran, but nothing proves it yet). Any dead-test
+  screen or sound is a failure.
+
+### `rdy.flt`
+
+- **Sets:** `FLAGS1 = $02` (RDY held after a WSYNC write).
+- **Models:** ANTIC holding the CPU's RDY line low: the CPU waits for
+  ever at its first wait for the end of a line (WSYNC). A black screen, a
+  dead machine.
+- **Expect** (step 24, 400/800): the machine stops. `none.flt` and F10
+  bring it back.
+
+### `bad-version.flt`
+
+- **Sets:** nothing: `flt.py show` says "refused: version 2, not 1". It
+  is `overvolt.flt` with byte 4, the version, written as 2.
+- **Models:** no fault. It is a wrong file, to check that the core
+  refuses one whole.
+- **Expect** (steps 17, 18): before any reset, the faults of the file
+  loaded earlier keep acting. At F10 the popup "Faults file REFUSED", and
+  the dead test passes with a normal picture. "REFUSED" shows at every
+  reset until another file loads.
+
+## Making your own faults file
+
+`sim/flt.py` writes and reads faults files. It needs Python 3 and
+nothing else. From the repository's folder:
+
+```
+python sim/flt.py make <out.flt> [NAME=value ...] [--raw offset=value ...]
+python sim/flt.py show <file.flt>
+python sim/flt.py --selftest
+```
+
+- **`make`** writes a file with the named fields set and every other
+  field 0. A value is decimal or `0x` hex; a name may be written with or
+  without `F_`. `CART_BYTE` and `RAM_FLAKY_START` take one number of up to
+  3 and 2 bytes. It exits 0 when the file is written, and 2 when it
+  refuses (it says why).
+- **`show`** prints what the core would do with a file and the fields
+  that aren't 0. It exits 0 for a good file, 1 for a file the core
+  refuses, 2 for a file it can't read, and 3 for a file the core takes
+  but `make` would not write ("not canonical", with the reason).
+- **`--raw offset=value`** sets one byte of the finished file (offset
+  0-47) with no check and no new checksum: it is how a wrong file is
+  made on purpose (`bad-version.flt` is `--raw 4=2`).
+
+### The fields
+
+Every field's 0 is "no fault". A mask is a set of bits: bit 0 is D0 (or
+bank 1), bit 3 is D3 (or bank 4), and so on.
+
+| Field | Values | What it does |
+|---|---|---|
+| `FLAGS0` | bits | 0x01 POKEY out; 0x02 POKEY RANDOM+T1 dead; 0x04 POKEY timer 4 dead; 0x08 POKEY's serial out dead; 0x10 PIA out; 0x20 PIA DDRs read FF; 0x40 GTIA collisions dead; 0x80 GTIA not there |
+| `FLAGS1` | bits | 0x01 ANTIC not there; 0x02 RDY held after a WSYNC write; 0x04 TRIG3 low (XL/XE); 0x08 PORTB bit 0 low (XL/XE); 0x10 the sound output dead; 0x20 the video output dead; 0x40 the cartridge byte at `CART_BYTE` varies |
+| `PIA_SEL` | 0x02, 0x03, 0x08, 0x0C, or one A0 value plus one A1 value | 0x02 A0 held at 0; 0x03 A0 held at 1; 0x08 A1 held at 0; 0x0C A1 held at 1 |
+| `PIA_LATE` | 1-255 | seconds after a reset before A1 is held (needs A1 in `PIA_SEL`) |
+| `VCOUNT` | 1, 2, 3 | 1 stuck at 0; 2 stuck at 200; 3 tops at 128 |
+| `EMPTY` | 0-3 | empty reads: 0 like hardware, 1 last bus byte, 2 $FF, 3 random |
+| `OS_OUT` | 0x02, 0x04, 0x08 | OS chip out, 400/800 only: 0x02 $D800, 0x04 $E000, 0x08 $F000 |
+| `OS_FLAKY_AT` | bank mask, 0x01-0x0F | where the flaky OS bits are: 0x01 $C000-$CFFF, 0x02 $D800-$DFFF, 0x04 $E000-$EFFF, 0x08 $F000-$FFFF |
+| `OS_FLAKY` | bit mask | the OS data bits that are flaky there |
+| `OS_STUCK0`, `OS_STUCK1` | bit mask | data bits stuck at 0, at 1, on every OS ROM read |
+| `CART_STUCK0`, `CART_STUCK1` | bit mask | the same on every cartridge read |
+| `CART_OPEN` | bit mask | cartridge data lines open: those bits read as an empty read's |
+| `CART_BYTE` | 0-0x7FFFFF | the image offset of the byte that varies (needs `FLAGS1` 0x40). Only offsets below 4 MiB (0x400000) can match |
+| `BUS_STUCK0`, `BUS_STUCK1` | bit mask | data bits stuck on every read, whatever answers |
+| `NOISE` | 1-15 | supply noise: on any read, one random bit flips with a chance of 1 in 2^n |
+| `RAM_MISSING` | bank mask | RAM banks missing: 0x01 bank 1 ($0000-$3FFF) to 0x08 bank 4 |
+| `RAM_STUCK_AT` | bank mask | the banks the two RAM stuck masks apply to |
+| `RAM_STUCK0`, `RAM_STUCK1` | bit mask | RAM data bits stuck at 0, at 1 |
+| `RAM_FLAKY_AT` | bank mask | the banks with flaky RAM bits |
+| `RAM_FLAKY` | bit mask | the RAM data bits that flip on a random half of the reads |
+| `RAM_FLAKY_START` | 0-65535 | seconds after a reset before the RAM bits turn flaky; 0 at once |
+
+The seconds are machine time, counted from each cold reset (on an XL/XE
+F9 too); a second is 1.009 s on PAL. The full format, byte by byte, is in
+[`faults-design.md`](faults-design.md), section 16.2.
+
+### Examples
+
+```
+python sim/flt.py make nibble.flt RAM_STUCK_AT=0x01 RAM_STUCK0=0x0F
+python sim/flt.py make warm-d2.flt RAM_FLAKY_AT=0x0F RAM_FLAKY=0x04 RAM_FLAKY_START=300
+python sim/flt.py make gtia-pokey.flt FLAGS0=0x81
+python sim/flt.py make a1-late.flt PIA_SEL=0x08 PIA_LATE=60
+python sim/flt.py make noise.flt NOISE=8
+python sim/flt.py show nibble.flt
+```
+
+In order: a 4-bit-wide DRAM in bank 1 with its four bits stuck at 0 (a
+600XL's 16Kx4 chip); RAM bit D2 turning flaky in every bank 5 minutes
+after the reset; GTIA and POKEY both out; the PIA's A1 line letting go at
+0 a minute after the reset; one flipped bit in about 256 reads.
+
+### The rules `make` keeps
+
+The core takes any file whose header, checksum and bits are right, and
+does what it says. `make` is stricter: it writes only files where every
+field it sets does something. It refuses:
+
+- a value with a bit outside its field (for example `FLAGS1=0x80`);
+- a field given twice;
+- `PIA_SEL` with a half that holds nothing (0x01, 0x04, 0x05, or a held
+  line with a stray bit in the other half);
+- the bits of a group without its "where", or the "where" without bits:
+  `RAM_STUCK0`/`RAM_STUCK1` without `RAM_STUCK_AT` (or the other way
+  round), `RAM_FLAKY` without `RAM_FLAKY_AT`, `OS_FLAKY` without
+  `OS_FLAKY_AT`;
+- a value that nothing uses: `PIA_LATE` without A1 held in `PIA_SEL`,
+  `CART_BYTE` without `FLAGS1` 0x40, `RAM_FLAKY_START` without
+  `RAM_FLAKY_AT`. (`EMPTY` alone is allowed: it sets the bus model for
+  whatever the menu picks.)
+- one data bit stuck both at 0 and at 1 in the same pair (RAM, OS,
+  cartridge or bus).
+
+Why it matters: in the core, any field set counts as a fault, and while
+a fault is on the core's own empty reads follow the file's empty-reads
+model and the menu's "Empty reads" line is ignored. A file that does
+nothing visible could still change those. `show` marks such a hand-made
+file "not canonical" (exit 3).
+
+A cartridge offset past the end of the image is accepted but never
+matches, so the byte never varies; offsets of 4 MiB or more can never
+match.
