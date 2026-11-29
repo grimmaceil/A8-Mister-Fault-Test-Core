@@ -26,13 +26,15 @@ The plan is `docs/superpowers/plans/2026-11-30-ghdl-whole-core-bench.md`.
 ## Build
 
 ```
-python sim/core/run_core.py build [--tops atari800top ...] [--simlib DIR]
+python sim/core/run_core.py build [--lean] [--tops atari800top ...] [--simlib DIR]
 ```
 
 It analyses `altera_mf` once into `sim/core_sim/work/altera_mf`, imports every
 VHDL file `files800.qip` names (the files Quartus builds the core from) and the
 bench's own files into `sim/core_sim/work`, makes each top and elaborates it
-without running it, and prints `BUILD OK`. `sim/core_sim` is ignored by
+without running it, and prints `BUILD OK`. With `--lean` it makes the lean
+build instead, in its own library, `sim/core_sim/work_lean` (below, "The lean
+build"). `sim/core_sim` is ignored by
 `.gitignore`'s `*_sim` pattern; `sim/ghdl_sim`, the unit benches' library, is
 not touched. Every file is analysed with
 `--std=93c -fsynopsys -fexplicit -frelaxed`: `-fexplicit` because
@@ -113,7 +115,7 @@ Disabled, SIO to Emu, no joystick or paddle. `--machine 400800` (RAM 8, 16, 32,
 ## Run
 
 ```
-python sim/core/run_core.py run --out DIR --machine 400800|xl|xe [--ram K] [--os FILE] [--car FILE]
+python sim/core/run_core.py run [--lean] --out DIR --machine 400800|xl|xe [--ram K] [--os FILE] [--car FILE]
     [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault none|stuck0|stuck1|missing]
     [--bank all|1|2|3|4] [--dbit N] [--empty hw|last|ff|random] [--flt FILE]
     --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...] [--snap T,...]
@@ -132,7 +134,8 @@ logs every opcode fetch in the windows, `--reads 0xD000-0xD0FF` every CPU read
 there (the bus byte and the byte the CPU got through `fault_inject`).
 
 A run writes into `--out`: `case.txt` and `mem.txt` (the bench's inputs),
-`inputs.txt` (the OS's and the cartridge's CRC32s), `core.log` (the raw
+`inputs.txt` (the OS's and the cartridge's CRC32s, and `build full` or
+`build lean`), `core.log` (the raw
 trace), `ghdl.txt` (GHDL's output), `timing.txt` (wall times of the
 elaboration, the release, each heartbeat) and the reports below. It prints a
 progress line at each heartbeat with the rate in wall seconds per Atari
@@ -193,11 +196,55 @@ clk_sys period: most of the time is the core's clocked processes waking at
 both edges of clk_sys.
 
 That is above the plan's gate (3,600 s per Atari second), so the first
-validation's two 5-s runs (about 24 to 43 hours each) were not started; the
-plan's options are with the coordinator. Measured in a scratch build, never in
-this bench: stand-ins for the parts Mike's settings switch off (VBXE and its
-512K RAM, the two SIDs, the two PSGs, the sample player) make it 1.9 times
-faster; with stand-ins for the SIO and tape handlers too, 2.25 times.
+validation's two 5-s runs (about 24 to 43 hours each) were not started. The
+coordinator's ruling (B13): the lean build, below, for the question runs; the
+full build stays the reference.
+
+## The lean build
+
+`run_core.py build --lean` and `run --lean` make and run the bench with
+stand-ins for the blocks Mike's saved settings switch off, in a work library of
+their own, `sim/core_sim/work_lean`: the full build, the reference, is never
+overwritten, and each run's `inputs.txt` says which build made it. The
+stand-ins are `sim/core/lean/*.vhd` (`core_files.LEAN_STANDINS`):
+
+| Stand-in | Replaces | Off because |
+|---|---|---|
+| `lean/vbxe.vhd` | `VBXE` (`rtl/common/a8core/vbxe.vhdl`) | VBXE Disabled: `VBXE_SWITCH` '0' |
+| `lean/large_bram.vhd` | `large_bram`, VBXE's 512K of RAM | its only user is VBXE |
+| `lean/sid_top.vhd` | pokeymax's two `SID_top`s | PokeyMax Off: their region is never decoded |
+| `lean/psg_top.vhd` | pokeymax's two `PSG_top`s | the same |
+| `lean/sample_top.vhd` | `sample_top`, the sample player and COVOX | the same, and no write at $D600-$D603 |
+| `lean/sio_handler.vhd` | `sio_handler`, SIO's disk side | no disk: the HPS never touches its UART |
+| `lean/tape_handler.vhd` | `tape_handler` | no tape |
+
+Why it is valid:
+
+- Each stand-in keeps its entity's ports (`test_lean_ports_match`) and drives
+  each output to the value the real block gives in that state, cited line by
+  line in its header: constants from the block's reset, GTIA's signals passed
+  through as a disabled VBXE passes them, the PSGs' "changed" flag at reset,
+  and the SIDs' two filter look-ups after each reset, kept clock for clock
+  because they reach the SDRAM through `address_decoder`.
+- An output nothing reads in that state gets the block's reset or default
+  value, and its header says so: VBXE's register read and palette look-up (the
+  core takes them only with `VBXE_SWITCH` '1'), the sample player's register
+  read and ADPCM step index, the SIDs' `POT_RESET` and debug ports (open).
+- Each stand-in stops the run (`severity failure`) at the first clock edge
+  where its block would be used: VBXE enabled or written, a SID or PSG register
+  accessed, the sample player or the COVOX written, the UART touched, a tape
+  fed. A run the lean build cannot model fails; it does not go wrong quietly.
+- The serial console is not cut: `SIO_OUT` is `atari800core`'s `SIO_TXD`
+  after `fault_inject` (`atari800top.vhd:491`), which `sio_handler` only
+  listens to; SEROUT's writes are on the CPU's bus.
+
+Checked once more outside the bench (a scratch build, not committed): the ten
+instances, each real block and its stand-in side by side on the same inputs,
+every output compared at each edge of the clock, over the preamble and the
+0.04-s case on both machines. Only outputs listed above as not read differed
+(VBXE's `data_out`, `r_out`, `g_out`, `b_out`; `sample_top`'s `DO`; the SIDs'
+`POT_RESET` and `DEBUG_AM1`); every other output was equal at every edge, and
+no stand-in's check fired.
 
 ## First validation
 
@@ -223,7 +270,7 @@ with `A8_OS_800`, `A8_OS_XL` and `A8_CAR` set, `--machine xl` for the XL, and
 ## Tests
 
 ```
-python -m unittest discover -s sim/core -p "test_core_py.py"      # no GHDL, under a second
+python -m unittest discover -s sim/core -p "test_core_py.py"      # no GHDL, about a second
 python -m unittest sim/core/test_core_ghdl.py -v                  # GHDL runs, minutes each
 python sim/core/run_core.py unit tb_sdram_model tb_mister_glue
 ```

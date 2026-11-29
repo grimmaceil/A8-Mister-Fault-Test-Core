@@ -46,10 +46,93 @@ class TestBuildInputs(unittest.TestCase):
 
     def test_no_local_paths(self):
         bad = re.compile(r"\b[A-Za-z]:[\\/]|(?<![:\w])//\w|\\\\\w|\b\d{1,3}(\.\d{1,3}){3}\b|[\\/]Users[\\/]")
-        for f in sorted((ROOT / "sim" / "core").glob("*")):
+        files = sorted((ROOT / "sim" / "core").rglob("*"))
+        self.assertTrue(any(f.parent.name == "lean" for f in files), "the lean stand-ins are checked too")
+        for f in files:
             if f.suffix in (".py", ".vhd", ".md", ".mem") and f.name != "test_core_py.py":
                 for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
-                    self.assertIsNone(bad.search(line), f"{f.name}:{n}")
+                    self.assertIsNone(bad.search(line), f"{f.relative_to(HERE)}:{n}")
+
+
+def entity_decl(text, name):
+    """An entity's generics and ports, comments and case dropped, white space normalised:
+    ([(generic, type, default)], [(port, mode, type, default)])."""
+    t = re.sub(r"--[^\n]*", "", text).lower()
+    m = re.search(r"\bentity\s+" + name.lower() + r"\s+is\b(.*?)\bend\s+(?:entity\s+)?(?:" + name.lower() + r"\s*)?;",
+                  t, re.S)
+    assert m, f"entity {name} not found"
+    body = m.group(1)
+
+    def inner(text, kw):
+        k = re.search(r"\b" + kw + r"\s*\(", text)
+        i = j = k.end()
+        depth = 1
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[j], 0)
+            j += 1
+        return text[i:j - 1]
+
+    def decls(s):
+        out, depth, cur = [], 0, ""
+        for ch in s:
+            depth += {"(": 1, ")": -1}.get(ch, 0)
+            if ch == ";" and depth == 0:
+                out.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        return [d for d in out + [cur] if d.strip()]
+
+    def norm(s):
+        return " ".join(s.replace("(", " ( ").replace(")", " ) ").split())
+
+    port_at = re.search(r"\bport\s*\(", body).start()
+    gens, ports = [], []
+    if re.search(r"\bgeneric\s*\(", body[:port_at]):
+        for d in decls(inner(body[:port_at], "generic")):
+            names, rest = d.split(":", 1)
+            ty, _, dflt = rest.partition(":=")
+            gens += [(n.strip(), norm(ty), norm(dflt)) for n in names.split(",")]
+    for d in decls(inner(body[port_at:], "port")):
+        names, rest = d.split(":", 1)
+        mode, ty = rest.split(None, 1)
+        ty, _, dflt = ty.partition(":=")
+        ports += [(n.strip(), mode, norm(ty), norm(dflt)) for n in names.split(",")]
+    return gens, ports
+
+
+class TestLean(unittest.TestCase):
+    def test_lean_sources(self):
+        """The lean build's sources: the full build's, each stand-in in its upstream file's place."""
+        self.assertEqual(len(core_files.LEAN_STANDINS), 7)
+        self.assertNotEqual(core_files.LEAN_WORKDIR, core_files.WORKDIR)
+        with tempfile.TemporaryDirectory() as tmp:
+            full = core_files.patched_sources(Path(tmp))
+            lean = core_files.lean_sources(Path(tmp))
+        rels = core_files.qip_sources() + core_files.BENCH_FILES
+        self.assertEqual(len(lean), len(full))
+        for rel, f, l in zip(rels, full, lean):
+            if rel in core_files.LEAN_STANDINS:
+                self.assertEqual(l, ROOT / core_files.LEAN_STANDINS[rel][1], rel)
+            else:
+                self.assertEqual(l, f, rel)
+        self.assertEqual(sum(rel in core_files.LEAN_STANDINS for rel in rels), 7)
+
+    def test_lean_ports_match(self):
+        """Each stand-in declares its upstream entity's generics and ports: names, modes, types, defaults."""
+        for rel, (name, standin) in core_files.LEAN_STANDINS.items():
+            up = entity_decl((ROOT / rel).read_text(encoding="latin-1"), name)
+            st = entity_decl((ROOT / standin).read_text(encoding="utf-8"), name)
+            self.assertTrue(up[1], rel)
+            self.assertEqual(st, up, standin)
+
+    def test_lean_one_entity_each(self):
+        """Each upstream file the lean build leaves out holds only the entity its stand-in replaces, no package."""
+        for rel, (name, _) in core_files.LEAN_STANDINS.items():
+            t = re.sub(r"--[^\n]*", "", (ROOT / rel).read_text(encoding="latin-1"))
+            self.assertEqual([e.lower() for e in re.findall(r"^\s*entity\s+(\w+)\s+is\b", t, re.I | re.M)],
+                             [name.lower()], rel)
+            self.assertIsNone(re.search(r"^\s*package\b", t, re.I | re.M), rel)
 
 
 class TestCaseInputs(unittest.TestCase):

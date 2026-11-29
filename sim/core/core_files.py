@@ -357,6 +357,22 @@ BENCH_FILES = ["sim/core/sdram_model.vhd", "sim/core/tb_sdram_model.vhd",
                "sim/core/mister_glue.vhd", "sim/core/tb_mister_glue.vhd",
                "sim/core/probe_pkg.vhd", "sim/core/tb_core.vhd"]
 
+# The lean build (ruling B13; run_core.py's --lean): the blocks Mike's saved settings switch
+# off (VBXE Disabled, PokeyMax Off, no disk, no tape: the diag repo's xl-mode.md section 1)
+# replaced by stand-ins under sim/core/lean, each with its entity's ports and the outputs the
+# real block gives then, cited there (the README's "The lean build"). Its own work library:
+# the full build, the reference, is never overwritten. upstream file -> (entity, stand-in)
+LEAN_WORKDIR = "sim/core_sim/work_lean"
+LEAN_STANDINS = {
+    A8 + "vbxe.vhdl": ("VBXE", "sim/core/lean/vbxe.vhd"),
+    "rtl/common/components/large_bram.vhdl": ("large_bram", "sim/core/lean/large_bram.vhd"),
+    A8 + "pokeymax/sid/top.vhdl": ("SID_top", "sim/core/lean/sid_top.vhd"),
+    A8 + "pokeymax/psg/top.vhdl": ("PSG_top", "sim/core/lean/psg_top.vhd"),
+    A8 + "pokeymax/sample/top.vhdl": ("sample_top", "sim/core/lean/sample_top.vhd"),
+    "rtl/common/sioemu/sio_handler.vhdl": ("sio_handler", "sim/core/lean/sio_handler.vhd"),
+    "rtl/common/sioemu/tape_handler.vhdl": ("tape_handler", "sim/core/lean/tape_handler.vhd"),
+}
+
 
 def qip_sources(root=ROOT):
     """files800.qip's VHDL_FILE paths, in its order."""
@@ -402,3 +418,10 @@ def patched_sources(outdir, root=ROOT):
         else:
             out.append(root / rel)
     return out
+
+
+def lean_sources(outdir, root=ROOT):
+    """The lean build's files: patched_sources(), each LEAN_STANDINS file's stand-in in its place."""
+    rels = qip_sources(root) + BENCH_FILES
+    return [root / LEAN_STANDINS[rel][1] if rel in LEAN_STANDINS else path
+            for rel, path in zip(rels, patched_sources(outdir, root))]

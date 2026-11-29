@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The whole-core GHDL bench's runner.
 
-    python sim/core/run_core.py build [--tops T ...] [--simlib DIR]
+    python sim/core/run_core.py build [--lean] [--tops T ...] [--simlib DIR]
     python sim/core/run_core.py unit TB ... [--simlib DIR]
-    python sim/core/run_core.py run --out DIR --machine 400800|xl|xe [--ram K] --os FILE --car FILE
+    python sim/core/run_core.py run [--lean] --out DIR --machine 400800|xl|xe [--ram K] --os FILE --car FILE
         [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault ...] [--bank ...] [--dbit N]
         [--empty hw|last|ff|random] [--flt FILE] --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...]
         [--snap T,...] [--pc T1:T2,...] [--reads LO-HI] [--heartbeat S] [--diag DIR] [--simlib DIR]
@@ -29,6 +29,11 @@ count from the cartridge's entry, else from the reset's release.
 dmatest: writes 48 bytes through the core's HPS DMA port at the RAM, the BASIC
 area and the cartridge's end, reads them back and peeks them in the SDRAM chip.
 
+--lean (build, run): the lean build, with stand-ins for the blocks Mike's saved
+settings switch off (core_files.LEAN_STANDINS, sim/core/lean; the README's "The
+lean build"), in its own work library, sim/core_sim/work_lean. The full build
+stays the reference; a run's inputs.txt says which build made it.
+
 GHDL is found as sim/run.py finds it (the GHDL environment variable, the local
 sim/ghdl.path, or the PATH). The work library is sim/core_sim/work (ignored by
 .gitignore's *_sim); sim/ghdl_sim, the unit benches' library, is not touched.
@@ -48,7 +53,6 @@ if str(HERE) not in sys.path:
 import core_files  # noqa: E402
 from core_files import ROOT, WORKDIR, PATCHDIR, FLAGS  # noqa: E402
 
-ALTERA_DIR = WORKDIR + "/altera_mf"
 ALTERA_SRC = "sim/core_sim/altera_src"
 ALTERA_FILES = ["altera_mf_components.vhd", "altera_mf.vhd"]
 TAIL_LINES = 40
@@ -77,8 +81,17 @@ def ghdl(args, timeout=3600, log=None):
     return rc, out
 
 
-def wflags():
-    return FLAGS + ["--workdir=" + WORKDIR, "-P" + ALTERA_DIR]
+def workdir(lean=False):
+    """The work library: the full build's, or the lean build's (its own: neither overwrites the other)."""
+    return core_files.LEAN_WORKDIR if lean else WORKDIR
+
+
+def altera_dir(lean=False):
+    return workdir(lean) + "/altera_mf"
+
+
+def wflags(lean=False):
+    return FLAGS + ["--workdir=" + workdir(lean), "-P" + altera_dir(lean)]
 
 
 def simlib_dir(arg):
@@ -118,12 +131,12 @@ def altera_sources(simlib):
     return out, changed
 
 
-def build_altera(simlib):
-    (ROOT / ALTERA_DIR).mkdir(parents=True, exist_ok=True)
+def build_altera(simlib, lean=False):
+    (ROOT / altera_dir(lean)).mkdir(parents=True, exist_ok=True)
     files, changed = altera_sources(simlib)
-    if (ROOT / ALTERA_DIR / "altera_mf-obj93.cf").is_file() and not changed:
+    if (ROOT / altera_dir(lean) / "altera_mf-obj93.cf").is_file() and not changed:
         return 0, ""
-    return ghdl(["-a"] + FLAGS + ["--work=altera_mf", "--workdir=" + ALTERA_DIR] + files)
+    return ghdl(["-a"] + FLAGS + ["--work=altera_mf", "--workdir=" + altera_dir(lean)] + files)
 
 
 def rel(p):
@@ -133,8 +146,8 @@ def rel(p):
         return str(p).replace("\\", "/")
 
 
-STAMP = WORKDIR + "/build.stamp"
-LOCK = WORKDIR + "/build.lock"
+STAMP = "build.stamp"                # in each work library
+LOCK = "sim/core_sim/build.lock"     # one build at a time, full or lean: they share the patched copies
 
 
 def _stamp(files, tops):
@@ -148,10 +161,10 @@ def _stamp(files, tops):
     return h.hexdigest()
 
 
-def build(simlib, tops, quiet=False):
-    """Analyse and elaborate each top: 0 and "BUILD OK", else 1 and GHDL's errors."""
+def build(simlib, tops, quiet=False, lean=False):
+    """Analyse and elaborate each top (in the lean build with lean): 0 and "BUILD OK", else 1 and GHDL's errors."""
     t = time.time()
-    (ROOT / WORKDIR).mkdir(parents=True, exist_ok=True)
+    (ROOT / workdir(lean)).mkdir(parents=True, exist_ok=True)
     lock = ROOT / LOCK
     for _ in range(1200):  # one build at a time: wait for another process's
         try:
@@ -164,44 +177,45 @@ def build(simlib, tops, quiet=False):
         print(f"{LOCK} held for 10 minutes: remove it if no build is running")
         return 1
     try:
-        return _build(simlib, tops, quiet, t)
+        return _build(simlib, tops, quiet, t, lean)
     finally:
         lock.unlink()
 
 
-def _build(simlib, tops, quiet, t):
-    rc, out = build_altera(simlib)
+def _build(simlib, tops, quiet, t, lean):
+    rc, out = build_altera(simlib, lean)
     if rc:
         print("altera_mf: FAILED\n" + tail(out))
         return 1
     try:
-        files = core_files.patched_sources(ROOT / PATCHDIR)
+        files = (core_files.lean_sources if lean else core_files.patched_sources)(ROOT / PATCHDIR)
     except core_files.run.PatchError as e:
         print(f"PATCH FAILED: {e}")
         return 1
+    what = ", ".join(tops) + ("; lean" if lean else "")
     stamp = _stamp([ROOT / ALTERA_SRC / f for f in core_files.ALTERA_PATCHES] + files, tops)
-    stamp_file = ROOT / STAMP
+    stamp_file = ROOT / workdir(lean) / STAMP
     old = stamp_file.read_text().split() if stamp_file.is_file() else []
     if stamp in old:
         if not quiet:
-            print(f"BUILD OK ({', '.join(tops)}; up to date)")
+            print(f"BUILD OK ({what}; up to date)")
         return 0
-    rc, out = ghdl(["-i"] + FLAGS + ["--workdir=" + WORKDIR] + [rel(f) for f in files])
+    rc, out = ghdl(["-i"] + FLAGS + ["--workdir=" + workdir(lean)] + [rel(f) for f in files])
     if rc:
         print("ghdl -i: FAILED\n" + tail(out))
         return 1
     for top in tops:
-        rc, out = ghdl(["-m"] + wflags() + [top])
+        rc, out = ghdl(["-m"] + wflags(lean) + [top])
         if rc:
             print(f"ghdl -m {top}: FAILED\n" + tail(out))
             return 1
-        rc, out = ghdl(["--elab-run"] + wflags() + [top, "--no-run"])
+        rc, out = ghdl(["--elab-run"] + wflags(lean) + [top, "--no-run"])
         if rc:
             print(f"ghdl --elab-run {top} --no-run: FAILED\n" + tail(out))
             return 1
     stamp_file.write_text("\n".join((old + [stamp])[-8:]) + "\n")
     if not quiet:
-        print(f"BUILD OK ({', '.join(tops)}; {time.time() - t:.1f} s)")
+        print(f"BUILD OK ({what}; {time.time() - t:.1f} s)")
     return 0
 
 
@@ -268,12 +282,13 @@ def make_case(a):
     return case, image
 
 
-def run_ghdl(out, simlib, label):
-    """Build tb_core, run it on out/case.txt and out/mem.txt, stream the progress; GHDL's exit code."""
+def run_ghdl(out, simlib, label, lean=False):
+    """Build tb_core (the lean build with lean), run it on out/case.txt and out/mem.txt, stream the
+    progress; GHDL's exit code."""
     import corecase as cc
-    if build(simlib, ["tb_core"], quiet=True):
+    if build(simlib, ["tb_core"], quiet=True, lean=lean):
         return 1
-    args = [ghdl_exe(), "--elab-run"] + wflags() + ["tb_core",
+    args = [ghdl_exe(), "--elab-run"] + wflags(lean) + ["tb_core",
             "-gCASE_FILE=" + _fwd(out / "case.txt"), "-gMEM_FILE=" + _fwd(out / "mem.txt"),
             "-gLOG_FILE=" + _fwd(out / "core.log"), "--ieee-asserts=disable", "--assert-level=error"]
     t0 = time.time()
@@ -327,8 +342,9 @@ def cmd_run(a):
     os_rom = _env_path(a.os, "A8_OS_800" if a.machine == "400800" else "A8_OS_XL", "OS ROM")
     car = _env_path(a.car, "A8_CAR", "cartridge (.car)")
     (out / "inputs.txt").write_text("".join(f"{k} {zlib.crc32(p.read_bytes()) & 0xFFFFFFFF:08X}\n"
-                                            for k, p in (("os", os_rom), ("car", car))))
-    rc = run_ghdl(out, simlib_dir(a.simlib), out.name)
+                                            for k, p in (("os", os_rom), ("car", car)))
+                                    + f"build {'lean' if a.lean else 'full'}\n")
+    rc = run_ghdl(out, simlib_dir(a.simlib), out.name, a.lean)
     if rc == 0:
         write_reports_for(out, a)
     return rc
@@ -364,13 +380,16 @@ def cmd_dmatest(a):
 def main(argv):
     ap = argparse.ArgumentParser(prog="run_core.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    lean_help = "the lean build (stand-ins for the blocks Mike's settings switch off), in its own work library"
     b = sub.add_parser("build", help="analyse and elaborate the tops")
     b.add_argument("--tops", nargs="+", default=["atari800top"])
+    b.add_argument("--lean", action="store_true", help=lean_help)
     b.add_argument("--simlib")
     u = sub.add_parser("unit", help="build and run bench unit testbenches")
     u.add_argument("names", nargs="+")
     u.add_argument("--simlib")
     r = sub.add_parser("run", help="run a case on tb_core")
+    r.add_argument("--lean", action="store_true", help=lean_help)
     r.add_argument("--out", required=True)
     r.add_argument("--machine", required=True, choices=["400800", "xl", "xe"])
     r.add_argument("--ram", type=int)
@@ -401,7 +420,7 @@ def main(argv):
     if a.cmd == "dmatest":
         return cmd_dmatest(a)
     if a.cmd == "build":
-        return build(simlib_dir(a.simlib), a.tops)
+        return build(simlib_dir(a.simlib), a.tops, lean=a.lean)
     if a.cmd == "unit":
         return unit(a.names, simlib_dir(a.simlib))
     return 2
