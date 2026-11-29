@@ -49,5 +49,44 @@ class TestBuildInputs(unittest.TestCase):
                     self.assertIsNone(bad.search(line), f"{f.name}:{n}")
 
 
+CLOCK_BENCHES = ["tb_sdram_model.vhd"]  # Task 5 adds tb_core.vhd
+CLOCKS = ("clk_mem", "clk_sys", "sdram_clk")
+
+
+def vhdl_statements(text):
+    """The file's statements, comments dropped: (the process label or None, text)."""
+    text = re.sub(r"--[^\n]*", "", text)
+    out, proc = [], None
+    for stmt in text.split(";"):
+        s = " ".join(stmt.split())
+        m = re.search(r"(?:^|\s)(?:(\w+)\s*:\s*)?process\b", s, re.I)
+        if m and not re.match(r"end process\b", s, re.I):
+            proc = m.group(1) or "?"
+        if re.match(r"end process\b", s, re.I):
+            out.append((proc, s))
+            proc = None
+            continue
+        out.append((proc, s))
+    return out
+
+
+class TestClocks(unittest.TestCase):
+    def test_clocks_one_process(self):
+        """Exactly one process assigns clk_mem, clk_sys and sdram_clk; nothing else assigns them."""
+        for name in CLOCK_BENCHES:
+            f = HERE / name
+            if not f.is_file():
+                continue
+            assigners = {c: set() for c in CLOCKS}
+            for proc, s in vhdl_statements(f.read_text(encoding="utf-8")):
+                for c in CLOCKS:
+                    if re.search(r"(?<![\w.])" + c + r"\s*<=", s):
+                        assigners[c].add(proc)
+            for c in CLOCKS:
+                self.assertEqual(len(assigners[c]), 1, f"{name}: {c} assigned by {assigners[c]}")
+                self.assertNotIn(None, assigners[c], f"{name}: {c} assigned outside a process")
+            self.assertEqual(len(set.union(*assigners.values())), 1, f"{name}: {assigners}")
+
+
 if __name__ == "__main__":
     unittest.main()
