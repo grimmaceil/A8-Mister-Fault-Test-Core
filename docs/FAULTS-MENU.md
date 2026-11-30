@@ -319,8 +319,11 @@ The popups show in the top-left corner for about 2 seconds.
 ## The menu and a file together
 
 Both apply, at the same reset. For example (the test script's step 21),
-`pia-out.flt` with Chip "VCOUNT stuck at 0" gives both faults: the dead
-test shows `ANTIC BAD` (the menu's) and `PIA BAD` (the file's).
+`pia-out.flt` with Chip "VCOUNT stuck at 0" puts both faults on: the
+popup shows the file is in force, the Faults page the menu's pick. What
+the dead test then names depends on the machine: on a 400/800 ("Like
+hardware", random reads) PIA out by itself names nothing (the Chip
+table's PIA out row), so step 21 is a first look there.
 
 When both name the same kind of fault:
 
@@ -418,11 +421,18 @@ step was on one machine type, it is named.
   held as at power-on (pull-ups keep the OS ROM in).
 - **Expect:**
   - Step 25, XL/XE: the OS still starts and runs the dead test, which
-    shows `PIA BAD` and `DEAD TEST -- FAULT`. Its bank rows may be
-    wrong. A dark screen with no dead test is a failure.
-  - Step 21, 400/800, with the menu's Chip "VCOUNT stuck at 0": `DEAD
-    TEST -- FAULT` with both `ANTIC BAD` and `PIA BAD`, `GTIA --` and
-    `POKEY OK`. Either `BAD` missing is a failure.
+    shows `DEAD TEST -- FAULT` and, at about 40 s, `PIA BAD`. Its bank
+    rows may be wrong. A dark screen with no dead test is a failure.
+  - Step 21, 400/800, with the menu's Chip "VCOUNT stuck at 0": a first
+    look; the two together were never simulated. On a 400/800 "Like
+    hardware" reads a random byte, and PIA out by itself names nothing
+    (section 11.3; the Chip table's PIA out row): the RAM rows flicker,
+    the screen comes and goes, one note held, nothing spoken. The stuck
+    VCOUNT should scramble the picture too, as it does alone. Note what
+    comes: `PIA BAD` or `ANTIC BAD` missing is not a failure. The popup
+    shows the file is in force, the Faults page the menu's pick. A key
+    going on to the diag's tests is not a failure either (PIA out alone
+    does that on a 400/800, until FX2 (D3)).
   - Not a failure: `RAM: ZERO PAGE BAD`, the OS lines reading `UNKNOWN`,
     and a garbled list on the screen. The v0.16 dead test reads its
     results from the PIA before it has proved the PIA; its next phase

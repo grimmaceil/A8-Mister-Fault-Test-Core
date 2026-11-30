@@ -82,12 +82,19 @@ D. THE FAULTS FILE
 E. A FILE AND A MENU PICK TOGETHER (400/800)
 --------------------------------------------
 21. Load faults > pia-out.flt. Faults page: Chip "VCOUNT stuck at 0". F10.
-    EXPECT: the popup, then DEAD TEST -- FAULT with BOTH:
-       ANTIC BAD   (the menu's fault)  and  PIA BAD  (the file's fault),
-       with GTIA --  and  POKEY OK.
-    Missing either BAD = a failure.
-    NOT a failure (a known gap in today's dead test, fixed in its next phase):
-       "RAM: ZERO PAGE BAD", the OS lines reading UNKNOWN, and a garbled list on screen.
+    EXPECT: popup "Faults file ACTIVE" (the file is on; the Faults page shows the
+    menu's pick). Then a FIRST LOOK: no simulator has run these two together.
+    On this 400/800 ("Like hardware": random reads) PIA out by itself names
+    nothing: the RAM rows flicker between OK and BAD, the screen comes and goes,
+    one note is held and nothing is spoken. The stuck VCOUNT should scramble
+    the picture too, as it does alone. Please note what you see and hear.
+    PIA BAD or ANTIC BAD missing is NOT a failure here. (The file's PIA BAD
+    does come on an XL/XE at 64K, at about 40 s: step 25.)
+    A steady, normal picture with DEAD TEST -- PASS would mean a fault is not
+    on: please say so.
+    NOT a failure either (known gaps in today's dead test, fixed in its next
+    builds): RAM rows reading BAD, a garbled list on screen, and a key taking
+    it on to the diag's tests.
 22. Chip None. Load faults > none.flt. F10.
 
 
@@ -99,8 +106,8 @@ F. EACH NEW FAULT, ONE AT A TIME (load the file, then F10; none.flt + F10 betwee
     EXPECT: the machine stops (the CPU halts at its first WSYNC).
     none.flt + F10 brings it back.
 25. Switch to XL/XE (Hardware & OS), F10, then pia-out.flt.
-    EXPECT: the OS still starts and runs the dead test, which shows PIA BAD and
-    DEAD TEST -- FAULT. Its bank rows may be wrong.
+    EXPECT: the OS still starts and runs the dead test, which shows
+    DEAD TEST -- FAULT and, at about 40 s, PIA BAD. Its bank rows may be wrong.
     A dark screen with no dead test = a failure (please say so; it changes the guide).
     Again, "RAM: ZERO PAGE BAD" and OS UNKNOWN lines are the known gap, not a failure.
 26. trig3.flt, XL/XE.
