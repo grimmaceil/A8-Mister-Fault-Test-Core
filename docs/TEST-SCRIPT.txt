@@ -60,7 +60,10 @@ D. THE FAULTS FILE
     may or may not show (the MiSTer drops popups while its menu is open); either is fine.
 14. Press F10.
     EXPECT: popup "Faults file ACTIVE". Then a BLACK picture and no speaker
-    ticks, but the WORDS are still spoken.
+    ticks. On this 400/800 a simulator model says the dead test goes on to
+    the diag's tests by itself at about 2 s, before any word (GTIA's random
+    console keys look like a press). Please note which you get: that, or the
+    WORDS spoken, as they are on an XL/XE at 64K.
 15. Press F10 again.
     EXPECT: the popup again.
 16. Load the core again from the MiSTer's main menu. Press nothing.

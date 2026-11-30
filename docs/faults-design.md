@@ -462,7 +462,9 @@ changed that before the first build.
   Python (a byte changed, the $E000 and $F000 4K swapped, one chip from
   another set, a bit ANDed or ORed throughout) and load it on the OSD's
   Hardware & OS page ("OS 10K (400/800)" or "OS 16K"), or as
-  `games/ATARI800/boot2.rom` / `boot0.rom`.
+  `games/ATARI800/boot2.rom` / `boot0.rom`. The core runs the OS loaded
+  last in the OSD, unless "Use bootX.rom" puts a home-folder `bootN.rom`
+  in its place at the core load (11.1).
 - The ROM board's wiring (`--sockets`, `--fight`), `--romalias`,
   `--mirror`, `--leak`, the 130XE's extended banks (`--stuck xN`) and a
   bit that settles (`--romflaky LO-HI:BIT:N`): not built. A fault that
@@ -1015,7 +1017,9 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   `55981492b6561b1d2b1a10523aab1d54ec8b55c6eb7a46b34d938318c8338904`. It is
   staged for Mike at `\\nas\share\games\ATARI800\_faultcore\`, with
   `boot0.rom` and `boot2.rom`: the genuine XL/XE rev 2 and 400/800 rev B
-  OS ROMs (11.1).
+  OS ROMs. Main_MiSTer never reads a boot ROM from a sub-folder, so they
+  are files to load in the OSD: the core runs the OS loaded last in the
+  OSD (11.1).
 - `LAST_QUARTUS_VERSION` in the repo's qsf still names 17.0.2. A release
   build may be made again on 17.0.2 once it is reinstalled; its baseline
   numbers above stay for that.
@@ -1126,6 +1130,9 @@ day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
   (`/media/fat/games/ATARI800/faults/`). Their sources are in
   `C:\Users\you\q25build\flt\`.
 - Mike's own `games\ATARI800\boot0.rom` to `boot3.rom` were not touched.
+  Nor were they read: with a network share mounted, the core's home
+  folder is the share's, which has no `bootN.rom`, so his fault run had
+  the OS loaded last in the OSD (11.1).
 
 ## 11. Testing
 
@@ -1133,10 +1140,25 @@ day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
 
 - **OS ROMs.** At 87b8f40 the core's built-in default is the Altirra OS.
   The dead test names chips by CRC32 and calls a replacement OS a fault, so
-  use genuine Atari ROMs: `games/ATARI800/boot2.rom` (the 10K OS-B) and
-  `boot0.rom` (the XL/XE rev 2), with "Use bootX.rom" Enabled (the
-  default), or load them on the Hardware & OS page. Shared with the
-  normal core (section 9).
+  use genuine Atari ROMs. The core runs the one loaded into it last:
+  - the OS loaded last in the OSD, on the Hardware & OS page ("OS 16K" for
+    an XL/XE, "OS 10K (400/800)" for a 400/800). Main_MiSTer remembers
+    each load in `config/ATARI800.f4` and `.f6` and sends it again at
+    every core load;
+  - unless "Use bootX.rom" is Enabled (the default) and the core's home
+    folder holds `boot0.rom` (XL/XE) or `boot2.rom` (400/800): it is sent
+    after the remembered file at every core load and takes its place
+    (`atari800_init`, after `parse_config`). The home folder is
+    `games/ATARI800`, but the same folder on a USB drive or a network
+    share (`cifs/games/ATARI800`) comes first (`findPrefixDir`).
+    Main_MiSTer never reads a boot ROM from a sub-folder such as
+    `_faultcore`.
+
+  Both are shared with the normal core (section 9). To see which OS runs:
+  with no fault the dead test names it (11.2). Mike's fault run
+  (2026-11-30) had XE OS rev 3 (CRC32 29F133F7) on the XL/XE and OS-B NTSC
+  (0E86D61D) on the 400/800, both loaded in the OSD, and no `bootN.rom` in
+  its home folder.
 - **Hardware & OS:** Machine 400/800 with RAM 800 48K, or XL/XE with RAM XL
   64K. CPU speed 1x (the guide: the dead test times its rows to the scan
   line). PBI BIOS Disabled. No TurboFreezer ROM.
@@ -1160,8 +1182,9 @@ day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
    the rows the official core shows. On a 400/800, NTSC: `OS $D800   REV
    A/B, ANY`, `OS $E000   REV B NTSC`, `OS $F000   REV B NTSC`, `ANTIC OK
    GTIA OK  POKEY OK  PIA OK`, `VCOUNT TOP 130  GTIA FLAG NTSC  TRIES 1`
-   (`a-800`, `c-800`, `c-vcount`). On an XL/XE: `OS XL/XE   REV 2`. Then
-   the RAM test and the ROM test pass as on the normal core.
+   (`a-800`, `c-800`, `c-vcount`). On an XL/XE: `OS XL/XE   REV 2` and
+   its CRC32 `$1F9CD270`, or `REV 3` and `$29F133F7` with XE OS rev 3.
+   Then the RAM test and the ROM test pass as on the normal core.
 2. The HPS paths: boot a disk (.atr) over SIO, load an executable (.xex)
    with "Load XEX", boot a cassette (.cas), mount a flash cartridge and
    save it, and PBI/HSIO if Mike uses it. All as on the normal core.
@@ -1180,14 +1203,44 @@ day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
 ### 11.3 Each fault: what the dead test should show
 
 From the user guide (`docs/USER-GUIDE.md`, "The dead test" and "With no
-RAM at all") and `tools/deadtest.py`'s checks, on the 8 Mbit cartridge.
-"First look" marks a case no simulator check covers yet: the result there
-is what to compare, not a known answer.
+RAM at all"), `tools/deadtest.py`'s checks and Mike's MiSTer fault run of
+2026-11-30 (its findings ran each pick sim.py can model, on both
+machines), on the 8 Mbit cartridge. "First look" marks a case no
+simulator check covers yet: the result there is what to compare, not a
+known answer.
 
-"Empty reads" for a simulator match: **Last bus byte** where the check has
+**Which cartridge.** The rows are for the v0.16 cartridge of that fault
+run. The diag suite's fixes from the run (FX1 to FX13, in its design
+`docs/superpowers/specs/2026-11-30-signals-and-mister-fixes-design.md`)
+change some rows in its D3 step, before v0.16 ships: such a row says
+"until FXn (D3)" and what comes instead. FX1, FX2, FX3, FX5, FX7, FX8,
+FX9 and FX11 are built; FX10 is not yet. "Until D4" is the dead test's
+next phase. One change covers every chip row: after a key, v0.16's suite
+says `ALL PASSED` even when the dead test named ANTIC, GTIA, POKEY or the
+PIA bad (until FX5 (D3): its RAM summary then says
+`RAM PASSED  <part> BAD`, with the part's code, never `ALL PASSED`). The
+checks named are v0.16's; a check D3 rewrote is named beside it.
+
+**Which machine.** "Empty reads: Like hardware" (the default, and every
+sample file's) reads a random byte on a 400/800 and on the 130XE
+configuration (XL/XE with RAM XL 128K), and $FF on an XL/XE at 64K
+(`fault_inject.vhd:782-784`; `fault_config.vhd:165-166`). A chip that is
+out reads that, and so does a missing RAM bank, so several rows differ by
+machine: each says which. A 400/800 row is for RAM 800 48K unless it says
+16K (the fault run's saved setting); an XL/XE row for RAM XL 64K. The
+XL/XE rows name the OS as sim.py's `--xl` has it, rev 2; with XE OS rev 3,
+as in the fault run, read `REV 3` for `REV 2`.
+
+**A simulator match.** "Empty reads" **Last bus byte** where the check has
 no `--emptyread`; **Random** for `--emptyread noise`; **$FF** for
-`--emptyread ff`. On an XL/XE, sim.py reads $FF for a missing POKEY on its
-own, so use **Like hardware** or **$FF** there.
+`--emptyread ff`. **Like hardware** on a 400/800 is `--emptyread noise
+--floatnoise`. D3's sim.py reads each machine's own empty bus for
+`--nopia`, `--nopokey` and `--nogtia`: $FF with `--xl`, random with
+`--xe`, and on a 400/800 as `--emptyread` sets it (v0.16's `--nopia`
+read $D3 on every machine). The whole-core GHDL bench
+(`sim/core/README.md`, "The question runs") ran menu codes 9 to 16 on the
+core's own RTL with the fault run's OS ROMs, for their first seconds:
+every one agreed with sim.py.
 
 With RAM (one slot):
 
@@ -1200,20 +1253,22 @@ With RAM (one slot):
 | RAM: missing, All | `--ram 0` | `b-noram`, `show-noram`, `go-noram` | every bank `NO RAM`, `ZERO PAGE  BAD`, `STACK      BAD`, `DEAD TEST -- FAULT`, `NO RAM  SELECT=TONES  OPTION=FLASH`; then the ROM phase in row 9 (with no chip fault: every OS line `PASS`, each chip `OK`, each spoken: `rid-chips`) |
 | RAM: stuck, All, Dn (an 800XL's 64Kx1 chip) | `--stuck 0000-10000:n+1:L` | first look | every bank bad in that bit, zero page and stack bad; nothing goes on |
 | XL/XE, RAM: stuck at 0, bank 4, D2 | `--xl --stuck 4:3:0` | `go-xl-badram` | `OS XL/XE   REV 2`, `DEAD TEST -- PASS` (the dead test reads $0000-$9FFF only); later the RAM test fails `BANK 4 $C000-$FFFF` |
-| OS $E000 chip out (400/800) | `--nochip E000` | `a-nochip`; with Random: `go-noE000` | `OS $E000   NOT THERE`, `OS $D800   REV A/B, ANY`; `DEAD TEST -- FAULT`; one long, three short (the ROM test's lower tones); "ROM not there"; any key goes on (`FOUND: 400/800  RAM 48K`) and test 1 names the chip again |
-| OS $D800 chip out | `--nochip D800` | with Random: `go-noD800` | `OS $D800   NOT THERE`; the rest as above |
-| OS $F000 chip out | none | first look | no picture: the reset vector and the jump to the cartridge are in this chip, as on a real 800 with OS rev B |
-| OS $E000 bit flaky, D2 | `--romflaky E000-F000:3` | `sim-romflaky` | `OS $E000   unknown` |
-| XL/XE, OS $C000 bit flaky, D0 | `--xl --romflaky C000-D000:1` | `go-xl-flaky` (sim.py: $C000-$C0FF only) | the `OS XL/XE` line not a pass; the banks and chips `OK`; a key goes on (`FOUND: XL/XE`) |
+| OS $E000 chip out (400/800 only: an XL/XE ignores it, `fault_inject.vhd:811`) | `--nochip E000`; Like hardware: with `--emptyread noise` | `a-nochip`; with Random: `go-noE000` | **Like hardware**: `OS $E000   unknown` with a CRC32, `OS $D800   REV A/B, ANY`; `DEAD TEST -- FAULT`; one long, three short (the ROM test's lower tones); "ROM bad" (until FX7 (D3): `OS $E000   UNSTABLE`, "e unstable", almost always: two reads of a random bus agree 1 time in 256). Any key goes on (`FOUND: 400/800  RAM 48K`), and test 1 names the chip again. **Last bus byte**: `OS $E000   NOT THERE`, "ROM not there" |
+| OS $D800 chip out (400/800 only) | `--nochip D800`; Like hardware: with `--emptyread noise` | with Random: `go-noD800` | as $E000, on the `OS $D800` line: **Like hardware** `unknown`, "ROM bad" (until FX7 (D3): `UNSTABLE`); **Last bus byte** `NOT THERE`. The $E000 and $F000 chips named |
+| OS $F000 chip out (400/800 only) | none | first look | no picture: the reset vector and the jump to the cartridge are in this chip, as on a real 800 with OS rev B |
+| OS $D800, $E000 or $F000 bit flaky (400/800) | `--romflaky D800-E000:n+1`, `E000-F000:n+1`, `F000-10000:n+1` | $E000, D2: `sim-romflaky`; the others first look | the chip's line `unknown`, a fault; one long, three short; "ROM bad" (until FX7 (D3): `UNSTABLE`, the chip's letter and "unstable"). $F000: the OS's own reset path runs through it before the cartridge starts, which the simulator doesn't run, so the core may crash or stay silent first |
+| XL/XE, OS $C000, $D800, $E000 or $F000 bit flaky, D0 | `--xl --romflaky C000-D000:1` (and so on) | `go-xl-flaky` (sim.py: $C000-$C0FF only) | the OS is one chip, judged whole: `OS XL/XE   unknown`, and the half the part is in `unknown` (`OS $C000` for $C000-$DFFF, `OS $E000` for $E000-$FFFF); one long, three short; "ROM bad" (until FX7 (D3): `OS XL/XE   UNSTABLE`); the banks and chips `OK`; a key goes on (`FOUND: XL/XE`) |
 | POKEY out | `--nopokey` | `spk-nopokey-ram` | the title and `POKEY BAD: BEEPS ON THE SPEAKER`; the code on the console speaker (GTIA's, which the core mixes into its audio); START or fire goes on |
 | POKEY RANDOM+T1 dead | `--pokeydead` | first look (with RAM) | `ANTIC OK  GTIA OK  POKEY BAD  PIA OK`, `DEAD TEST -- FAULT`, six long, one short, "pokey bad" (the speaker probes pass: RANDOM reads $FF with SKCTL 0 and timers 3 and 4 run) |
-| POKEY timer 4 dead | `--pokeyt4dead` | `spk-t4dead-pass` | `POKEY BAD: BEEPS ON THE SPEAKER`; the pass's charge on the speaker; START goes on |
-| PIA DDRs read FF | `--piadead` | first look (with RAM) | `PIA BAD`, four long, one short, "P I A bad"; the bank results the dead test keeps in DDRA and DDRB may read back as $FF (`NO RAM`) |
-| PIA out | `--nopia` | first look (with RAM) | `PIA BAD`; the RAM results kept in the PIA are lost, so the bank rows may be wrong |
-| PIA A0 pin at 0 | `--piaa0 0` | `c-pia-a0` | `ANTIC OK  GTIA OK  POKEY OK  PIA BAD`, `DEAD TEST -- FAULT`; banks 1 and 2 share one result |
-| PIA A1 pin at 0 or 1 | `--piaa1 0`, `--piaa1 1` | `c-pia-a1`, `c-pia-a1h` | never `DEAD TEST -- PASS`, no hand-over; the guide: a dark screen with a red border and one note without end |
+| POKEY timer 4 dead | `--pokeyt4dead` | `spk-t4dead-pass` (D3: `spk-t4dead-fault`) | the title and `POKEY BAD: BEEPS ON THE SPEAKER` over a green border, and the pass's charge on the speaker about every 4 s; no words; START goes on (until FX1 (D3): the border red, and doom, POKEY's code and the closer on the speaker in place of the charge) |
+| PIA DDRs read FF | `--piadead` | first look (with RAM) | the bank results the dead test keeps in DDRA and DDRB read back as $FF: `ZERO PAGE OK`, `STACK OK`, every bank `NO RAM`, `DEAD TEST -- FAULT`, one long, one short, the keys row `NO RAM`; then the no-RAM round names the PIA, `PIA BAD`, "pia bad", at about 41 s on a 400/800, 47-53 s on an XL/XE. The same on every machine |
+| PIA out | `--nopia` (on a 400/800 with `--emptyread noise --floatnoise`; the 130XE: `--xe`) | first look (with RAM) | **XL/XE at 64K** ($FF): calm: `ZERO PAGE BAD`, `STACK BAD`, every bank `NO RAM`, the no-RAM round, `PIA BAD` at about 40 s; only "c pass", "d pass" and "pia bad" spoken; never goes on, with or without a key. **400/800 or the 130XE configuration** (random): the RAM rows flicker between `OK` and `BAD`, the screen comes and goes, one doom note held, nothing named or spoken; a key goes on to the suite (until FX2 (D3): with the PIA bad nothing goes on). **Last bus byte**: calm, `PIA BAD`, "pia bad" |
+| PIA A0 pin at 0 | `--piaa0 0` | `c-pia-a0` | **400/800, 48K**: `ANTIC OK  GTIA OK  POKEY OK  PIA BAD`, `DEAD TEST -- FAULT`, four long, one short, "pia bad" (banks 1 and 2 share one result; until FX8 (D3): from it the OS row says `NOT CHECKED` with the PIA bad). **400/800, 16K**: bank 1 `NO RAM` (bank 2's absence lands in bank 1), then the no-RAM round's `PIA BAD: REGISTER SELECT` at about 35 s. **XL/XE**: the machine test's port B write lands on port A, so the XL/XE is taken for a 400/800 and its OS read as three `unknown` chips: "ROM bad", one long, three short; `PIA BAD` shown, never spoken (until FX8 (D3): the PIA checked first, the OS row `NOT CHECKED`, "pia bad"); a key goes on to the suite's `FOUND: 400/800  RAM 48K`, `ALL PASSED` (until FX2 and FX9 (D3)) |
+| PIA A0 pin at 1 | `--piaa0 1` | first look (with RAM) | **XL/XE and a 48K 400/800**: `ANTIC OK  GTIA OK  POKEY OK  PIA BAD`, `DEAD TEST -- FAULT`, four long, one short, "pia bad", the OS named and passed (until FX8 (D3): the OS row `NOT CHECKED`); on an XL/XE a key goes on to the suite's `ALL PASSED` (until FX2 (D3)). **400/800, 16K**: as A0 at 0 |
+| PIA A1 pin at 0 or 1 | `--piaa1 0`, `--piaa1 1` | `c-pia-a1`, `c-pia-a1h` | never `DEAD TEST -- PASS`, no hand-over: `TESTING THE RAM`, then a dark screen with a red border and one note without end, on every machine (on an XL/XE the core's RTL shows it too). With a key: on an XL/XE it goes on from the dark screen, and the suite says `FOUND: 400/800  RAM 48K`, `ALL PASSED` (until FX2 (D3)); on a 16K 400/800 it doesn't |
+| PIA A1 at 0 or at 1 from 30s | `--piaa1 0 --piaaat 30`, `--piaa1 1 --piaaat 30` | first look (with RAM) | the dead test passes and hands over by itself at about 17 s (17.39 s on a 16K 400/800, 17.72 s on an XL/XE), so it never meets the fault: the suite does. On a 400/800 nothing shows (`ALL PASSED`, `TEST 1 PASS`). On an XL/XE "at 1" gives the summary's `7 BANK 4 $C000-$FFFF  NOT FOUND` with `ALL PASSED`, then test 1 fails the OS: `OS XL/XE   unknown`, `TEST 1 fail, ITEMS 3` (until FX9 (D3): those rows `NOT CHECKED`). Until FX5 (D3): from it the summary, when it comes after 30 s (on a 48K 400/800 and an XL/XE it does), says `RAM PASSED  PIA BAD`. To see the fault in the dead test, set "RAM fault: Bank missing, All" as well (the table below) |
 | GTIA collisions dead | `--gtiadead` | first look (with RAM) | `ANTIC OK  GTIA BAD  POKEY OK  PIA OK`, seven long, one short, "G T I A bad" |
-| VCOUNT stuck at 0 | `--vcountstuck 0` | `wait-vc0-ram` | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT`, the rows out of place; "antic bad" |
+| VCOUNT stuck at 0 or 200 | `--vcountstuck 0`, `200` | `wait-vc0-ram` | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT`; seven long, one short; "antic bad", every round. The picture rolls and scrambles: junk in mixed modes, different at every look (the kernel times its rows on VCOUNT, so they land out of step with the beam). After a key the suite has no picture and hangs in its frame wait (until FX3 (D3): its waits are counted, so it goes on with no picture, by its sounds) |
 | VCOUNT tops at 128 | `--vcounttop 128` | `c-antic` | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT` |
 
 With no RAM (RAM fault: Bank missing, All, plus the chip fault): the ROM
@@ -1222,23 +1277,33 @@ phase's lines in row 9, each spoken.
 | Chip fault | sim.py (with `--ram 0`) | deadtest.py | Row 9 should show |
 |---|---|---|---|
 | None | | `rid-chips` | every OS line `PASS`; `ANTIC`, `GTIA`, `POKEY`, `PIA` `OK`, "antic pass" and so on |
-| OS $E000 chip out | `--nochip E000` | `rid8-nochip` | `OS $E000   NOT THERE`, "e not there" |
-| OS $D800 chip out | `--nochip D800` | `rid8-nochip-d8` | `OS $D800   NOT THERE`; the $E000 chip still named |
-| OS $E000 bit flaky, D2 | `--romflaky E000-F000:3` | `rid8-flaky` | `OS $E000   UNSTABLE`, "e unstable" |
-| XL/XE, OS $C000 bit flaky, D0 | `--xl --romflaky C000-D000:1` | `mach-xl-noise` | `OS $C000   UNSTABLE`, `OS $F000   UNKNOWN` |
+| OS $E000 chip out (400/800 only) | `--nochip E000`; Like hardware: with `--emptyread noise` | `rid8-nochip` (Last bus byte) | **Like hardware**: `OS $E000   UNSTABLE`, "e unstable". **Last bus byte**: `OS $E000   NOT THERE`, "e not there". Either way the good $F000 chip says `REV B NTSC  WRONG SET`, "f wrong set" (until FX11 (D3): `PASS`) |
+| OS $D800 chip out (400/800 only) | `--nochip D800`; Like hardware: with `--emptyread noise` | `rid8-nochip-d8` (Last bus byte) | **Like hardware**: `OS $D800   UNSTABLE`, "d unstable". **Last bus byte**: `OS $D800   NOT THERE`. The $E000 and $F000 chips `PASS` |
+| OS $D800, $E000 or $F000 bit flaky (400/800) | `--romflaky D800-E000:n+1` (and so on) | $E000, D2: `rid8-flaky` | the chip's line `UNSTABLE`, its letter and "unstable". With $E000 or $F000 flaky, the good one of the two says `WRONG SET` (until FX11 (D3): `PASS`). $F000: first look (the OS's reset path, as with RAM) |
+| XL/XE, OS $C000, $D800, $E000 or $F000 bit flaky, D0 | `--xl --romflaky C000-D000:1` (and so on) | $C000: `mach-xl-noise` | the flaky part `UNSTABLE`, and the other three of `OS $C000`, `$D800`, `$E000` and `$F000` `UNKNOWN` (one chip, judged whole) |
 | POKEY out | `--nopokey` | `spk-nopokey-noram`; XL/XE: `spk-nopokey-xl`; Random: `spk-nopokey-noise-s*` | `POKEY BAD: BEEPS ON THE SPEAKER`, beeps, no OS lines |
 | POKEY RANDOM+T1 dead | `--pokeydead` | `rid-pokey` | `POKEY` `BAD`, `PIA` `OK` |
 | POKEY timer 4 dead | `--pokeyt4dead` | `spk-t4dead-noram` | the speaker line and beeps, no OS lines |
-| PIA DDRs read FF | `--piadead` | `rid-pia` | `PIA` `BAD` (not `BAD: REGISTER SELECT`), "pia bad" |
-| PIA out | `--nopia` | `rid-nopia`, `ridx-nopia` | the OS lines and `ANTIC OK`, then `PIA` `BAD`; on a 400/800 only the PIA's line is spoken |
+| PIA DDRs read FF | `--piadead` | `rid-pia` | `PIA` `BAD` (not `BAD: REGISTER SELECT`), "pia bad", at about 41 s on a 400/800, 47 s on an XL/XE |
+| PIA out | `--nopia` (on a 400/800 with `--emptyread noise --floatnoise`) | `rid-nopia` (Last bus byte), `ridx-nopia` (XL/XE) | **XL/XE at 64K**: the OS lines and `ANTIC OK`, then `PIA` `BAD` at about 40 s; only "c pass", "d pass" and "pia bad" spoken. **400/800, random bus**: in 75 s the ROM phase never starts and the PIA is never named: the RAM rows flicker, one doom note held, nothing spoken; and a key goes on, with no RAM at all (until FX2 (D3)). **Last bus byte**: the OS lines and `ANTIC OK`, then `PIA` `BAD`; on a 400/800 only the PIA's line is spoken |
 | PIA A0 pin at 0 or 1 | `--piaa0 0`, `--piaa0 1` | `rid-pia-a0`, `rid-pia-a0h`, `ridx-pia-a0` | `PIA        BAD: REGISTER SELECT`, "pia bad" |
-| PIA A1 pin at 0 | `--piaa1 0` | first look (`rid-pia-a1` adds `--piaaat 30`) | the banks `BAD` instead of `NO RAM`, and the PIA's line never comes (the guide) |
+| PIA A1 pin at 0 or 1 (or from 30s) | `--piaa1 0`, `--piaa1 1` | first look (`rid-pia-a1`, `rid-pia-a1h` add `--piaaat 30`) | the banks `BAD` instead of `NO RAM`; the PIA's line comes once, `PIA        BAD: REGISTER SELECT`, "pia bad", at about 41 s on a 400/800, 47 s on an XL/XE (from 30s: at the first PIA line after 30 s); then the next round stops for good: a still screen, one doom note held, no word (until D4) |
 | GTIA collisions dead | `--gtiadead` | `rid-gtia` | `GTIA` `BAD`, `POKEY` `OK` |
-| VCOUNT stuck at 0 or 200 | `--vcountstuck 0`, `200` | `wait-vc0-noram`, `wait-vc200-noram` | `ANTIC` `BAD`, "antic bad"; POKEY and PIA pass |
+| VCOUNT stuck at 0 or 200 | `--vcountstuck 0`, `200` | `wait-vc0-noram`, `wait-vc200-noram` | `ANTIC` `BAD`, "antic bad"; POKEY and the PIA pass, in words. The screen is junk (other lines, even other ROMs' names, flash by): go by the words |
 | VCOUNT tops at 128 | `--vcounttop 128` | `rid-antic` | `ANTIC` `BAD`, `GTIA` `--` |
 
 Both slots with RAM: RAM stuck at 0, bank 2, D4 with POKEY out is
 `spk-nopokey-b2d4` (the RAM code on the speaker).
+
+With a sample faults file loaded (each has "Empty reads" Like hardware).
+GTIA out had no model in v0.16's sim.py, so these rows are the findings'
+scratch models and first looks (D3's sim.py has `--nogtia`; on a 400/800
+add `--emptyread noise --floatnoise`, for the 130XE `--xe`):
+
+| File | sim.py (D3's) | The dead test should show |
+|---|---|---|
+| `overvolt.flt` (PIA out, GTIA out, the $E000 part's D0 flaky, RAM D3 stuck at 0 in every bank) | `--nopia --nogtia --stuck 0000-10000:4:0 --romflaky E000-F000:1` | a black picture (GTIA out) and no speaker. **XL/XE at 64K**: calm, never goes on, with or without a key; the no-RAM round's sound: doom, one long, one short, "c unknown", "d unknown", "pia bad". **400/800 or the 130XE configuration** (random): one doom note held (a buzz); it goes on to the suite with a key, or with none (GTIA's random console keys and trigger read as a press), the RAM bad, and the suite runs dark (until FX2 (D3): never on) |
+| `gtia-out.flt` | `--nogtia` | a black picture and no speaker. **XL/XE at 64K**: the round as usual in the dark: `GTIA BAD`, seven long, one short, "gtia bad". **400/800 or the 130XE configuration**: the dead test goes on to the suite by itself at about 2 s, before any word, and the suite runs blind to `ALL PASSED` (a scratch model's result, to look for on the MiSTer: `TEST-SCRIPT.txt` step 14; FX10 is planned, not built). With "RAM fault: Bank missing, All" too: on an XL/XE at 64K the no-RAM round, `GTIA BAD`; on a random bus one note held, nothing named (until D4) |
 
 ### 11.4 Comparing with sim.py
 

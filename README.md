@@ -48,17 +48,22 @@ README follows below, under "Upstream README".
 2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
    inside it such as `games/ATARI800/faults/`. "Load faults" opens its
    file browser in `games/ATARI800`.
-3. For the diag suite's dead test, use genuine Atari OS ROMs:
-   `games/ATARI800/boot2.rom` (400/800 OS-B, 10K) and
-   `games/ATARI800/boot0.rom` (XL/XE, 16K), with "Use bootX.rom" Enabled.
-   The core's built-in default is the Altirra OS, and the dead test names
-   chips by their checksum, so it reports a replacement OS as unknown.
-   These files are not included here.
+3. For the diag suite's dead test, use genuine Atari OS ROMs (they are
+   not included here). The core's built-in default is the Altirra OS, and
+   the dead test names chips by their checksum, so it reports a
+   replacement OS as unknown. The core runs the OS loaded last in the
+   OSD: Hardware & OS, "OS 16K" for an XL/XE and "OS 10K (400/800)" for a
+   400/800, which the MiSTer loads again at every core load. With "Use
+   bootX.rom" Enabled, a `boot0.rom` (XL/XE, 16K) or `boot2.rom`
+   (400/800 OS-B, 10K) in the core's home folder (`games/ATARI800`, on a
+   USB drive or network share first if one has it) is loaded after it at
+   every core load and takes its place; one in any other folder is never
+   read. With no fault, the dead test's OS row names the OS that runs.
 
-The fault core shares `games/ATARI800` with the normal core, so the two
-use the same OS ROMs. It keeps its own settings file
-(`ATARI800_v90.CFG`), so it starts on default settings: set the machine,
-RAM and video once and use "Save settings".
+The fault core shares `games/ATARI800` and the OSD's remembered loads
+with the normal core, so the two use the same OS ROMs. It keeps its own
+settings file (`ATARI800_v90.CFG`), so it starts on default settings: set
+the machine, RAM and video once and use "Save settings".
 
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
@@ -229,6 +234,9 @@ else from `ghdl` on the PATH.
   to date with what was built: where each fault goes in the core, the
   menu, the faults file, the build and its timing results, testing, and
   how to keep in step with upstream.
+- [`docs/kit/README.txt`](docs/kit/README.txt): the test kit's README,
+  the copy that sits beside the core on the SD card: what to copy, and
+  which OS the core runs.
 - The plans, in [`docs/superpowers/plans/`](docs/superpowers/plans/):
   [`2026-11-27-atari800-faults.md`](docs/superpowers/plans/2026-11-27-atari800-faults.md)
   (the core and its Faults page) and
