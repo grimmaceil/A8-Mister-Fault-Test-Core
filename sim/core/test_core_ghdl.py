@@ -6,7 +6,9 @@ Needs: GHDL (as sim/run.py finds it), QUARTUS_SIMLIB, A8_CAR (the diag v0.16 8 M
 cartridge), A8_OS_800 (400/800 OS rev B), A8_OS_XL (XL/XE OS rev 3), A8_TEST_OUT (a
 folder for the runs' outputs, kept for inspection). Each run takes minutes: the
 preamble alone is fault_config's 2^20 clocks. The lean build's tests (TestLean) run
-each case on the lean build, then on the full one, and compare the two.
+each case on the lean build, then on the full one, and compare the two. The LLVM
+tests (TestLLVM) also need A8_GHDL_LLVM (GHDL's LLVM build in WSL: README, "GHDL's
+LLVM backend"); they run each case on LLVM, then (the identity tests) on mcode.
 """
 
 import os
@@ -85,6 +87,17 @@ def run_lean_then_full(name, args):
     return out
 
 
+def check_identity_trace(test, folder, log_text):
+    """The identity case's trace is the dead test's start: the entry at $BFE8, its writes, a frame of
+    ANTIC's fetches at the snap, the end; the screen TESTING THE RAM."""
+    log = [l.split() for l in log_text.splitlines()]
+    test.assertEqual(int(kinds(log, "E")[0][2]), 0xBFE8)
+    test.assertGreater(len(kinds(log, "W")), 40)
+    test.assertGreater(len(kinds(log, "A")), 500, "a frame of ANTIC's fetches at the snap")
+    test.assertEqual(len(kinds(log, "X")), 1)
+    test.assertIn("TESTING THE RAM", (folder / "screens.txt").read_text())
+
+
 def speed(folder):
     """(the preamble's wall s, wall s per Atari s between the first and the last heartbeat) from timing.txt."""
     marks = [l.split() for l in (folder / "timing.txt").read_text().splitlines()]
@@ -103,12 +116,7 @@ class TestLean(unittest.TestCase):
                                                                 + IDENTITY_CASE)
         self.assertIn("build lean", (lean / "inputs.txt").read_text())
         self.assertIn("build full", (full / "inputs.txt").read_text())
-        log = [l.split() for l in full_log.splitlines()]
-        self.assertEqual(int(kinds(log, "E")[0][2]), 0xBFE8)
-        self.assertGreater(len(kinds(log, "W")), 40)
-        self.assertGreater(len(kinds(log, "A")), 500, "a frame of ANTIC's fetches at the snap")
-        self.assertEqual(len(kinds(log, "X")), 1)
-        self.assertIn("TESTING THE RAM", (full / "screens.txt").read_text())
+        check_identity_trace(self, full, full_log)
         # event for event and byte for byte: the writes, ANTIC's fetches (the screen), the serial pin, all of it
         self.assertEqual(lean_log, full_log, f"the lean trace differs: compare {lean} with {full}")
         for r in REPORTS:
@@ -127,6 +135,52 @@ class TestLean(unittest.TestCase):
         (lean, lean_log), (full, full_log) = run_lean_then_full("lean-pokey-out", POKEY_OUT_CASE)
         check_pokey_out(self, [l.split() for l in lean_log.splitlines()])
         self.assertEqual(lean_log, full_log, f"the lean trace differs: compare {lean} with {full}")
+
+
+def run_llvm_then_mcode(name, args):
+    """The case on GHDL's LLVM backend, then (if that ran) on mcode: [(folder, the raw log's text)], LLVM first."""
+    out = []
+    for backend in ("llvm", "mcode"):
+        folder, _ = run_case(f"{name}-{backend}", ["--backend", backend] + args)
+        out.append((folder, (folder / "core.log").read_text()))
+    return out
+
+
+@unittest.skipIf(MISSING or not os.environ.get("A8_GHDL_LLVM"), SKIP or "needs A8_GHDL_LLVM")
+class TestLLVM(unittest.TestCase):
+    """GHDL's LLVM backend (run_core.py --backend llvm, in WSL) against mcode, the reference: identical traces."""
+
+    def check_identity(self, name, machine, ram):
+        (llvm, llvm_log), (mcode, mcode_log) = run_llvm_then_mcode(
+            name, ["--lean", "--machine", machine, "--ram", str(ram)] + IDENTITY_CASE)
+        for folder, backend in ((llvm, "backend llvm"), (mcode, "backend mcode")):
+            inputs = (folder / "inputs.txt").read_text()
+            self.assertIn("build lean", inputs)
+            self.assertIn(backend, inputs)
+        check_identity_trace(self, llvm, llvm_log)
+        # event for event and byte for byte, as TestLean compares the lean build with the full one; read as
+        # text, as there: the files' line ends differ (GHDL in WSL writes LF, mcode on Windows CR LF)
+        self.assertEqual(llvm_log, mcode_log, f"the LLVM trace differs: compare {llvm} with {mcode}")
+        self.assertEqual((llvm / "core.log").read_bytes(), (mcode / "core.log").read_bytes().replace(b"\r\n", b"\n"))
+        for r in REPORTS:
+            self.assertEqual((llvm / r).read_text(), (mcode / r).read_text(), r)
+        for backend, folder in (("llvm", llvm), ("mcode", mcode)):
+            pre, rate = speed(folder)
+            print(f"\n{name} {backend}: preamble {pre:.0f} s wall, {rate:.0f} s wall per Atari s", file=sys.stderr)
+
+    def test_llvm_identity_800(self):
+        self.check_identity("llvm-id-800", "400800", 48)
+
+    def test_llvm_identity_xl(self):
+        self.check_identity("llvm-id-xl", "xl", 64)
+
+    def test_llvm_pokey_out(self):
+        """test_pokey_out's case, on the full build, on LLVM."""
+        out, log = run_case("llvm-pokey-out", ["--backend", "llvm"] + POKEY_OUT_CASE)
+        inputs = (out / "inputs.txt").read_text()
+        self.assertIn("build full", inputs)
+        self.assertIn("backend llvm", inputs)
+        check_pokey_out(self, log)
 
 
 @unittest.skipIf(MISSING, SKIP)

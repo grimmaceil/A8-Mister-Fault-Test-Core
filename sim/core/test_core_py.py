@@ -58,8 +58,8 @@ def entity_decl(text, name):
     """An entity's generics and ports, comments and case dropped, white space normalised:
     ([(generic, type, default)], [(port, mode, type, default)])."""
     t = re.sub(r"--[^\n]*", "", text).lower()
-    m = re.search(r"\bentity\s+" + name.lower() + r"\s+is\b(.*?)\bend\s+(?:entity\s+)?(?:" + name.lower() + r"\s*)?;",
-                  t, re.S)
+    m = re.search(r"\bentity\s+" + name.lower() + r"\s+is\b(.*?)\bend\s+(?:entity\b\s*)?(?:" + name.lower()
+                  + r"\s*)?;", t, re.S)
     assert m, f"entity {name} not found"
     body = m.group(1)
 
@@ -478,6 +478,20 @@ class TestQuestions(unittest.TestCase):
         self.assertEqual(smoke[smoke.index("--seconds") + 1], "0.01")
         self.assertTrue(all(cc.run_seconds >= max(cc.snaps) + 262 * 114 / 1789772.5 for cc in questions.CASES))
 
+    def test_question_backend(self):
+        """--backend llvm reaches each run and the build before them; mcode's commands stay as they were."""
+        import questions
+        c = questions.CASES[0]
+        self.assertNotIn("--backend", c.args())
+        self.assertEqual(c.args(backend="llvm"), c.args()[:1] + ["--backend", "llvm"] + c.args()[1:])
+        cmd = questions.command(c, "OUT", backend="llvm")
+        self.assertEqual(cmd[cmd.index("--backend") + 1], "llvm")
+        self.assertEqual(questions.build_command("mcode")[-4:], ["build", "--lean", "--tops", "tb_core"])
+        self.assertEqual(questions.build_command("llvm")[-6:], ["build", "--lean", "--tops", "tb_core",
+                                                                "--backend", "llvm"])
+        self.assertEqual(questions.SPEEDS["mcode"], (questions.LEAN_RATE, questions.LEAN_PREAMBLE))
+        self.assertLess(questions.SPEEDS["llvm"][0], questions.LEAN_RATE)
+
     def test_launch_limit(self):
         """At most `limit` at once; every job started once and waited for."""
         import questions
@@ -541,6 +555,193 @@ class TestQuestions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             text = questions.summary(self.summary_folder(tmp, False), questions.CASES[0])
         self.assertIn("hand-over: no", text, text)
+
+
+def fake_llvm(root_win):
+    """An LLVM backend (WSL distribution Ubuntu, root /home/u/a8bench) whose GHDL and WSL calls are recorded."""
+    import run_core
+    b = run_core.Llvm("/opt/ghdl/bin/ghdl", "/home/u/a8bench", Path(root_win), "Ubuntu")
+    b.calls = []
+
+    def call(argv, timeout=3600, log=None):
+        b.calls.append(argv)
+        return 0, ""
+    b.call = call
+    return b
+
+
+WSL = ["wsl.exe", "-d", "Ubuntu", "--cd", "/home/u/a8bench", "--exec"]
+
+
+def wsl_in_root():
+    """wsl.exe for an LLVM run: in the repo's root, as mcode runs (vbxe.vhdl:673-697 name rtl/vbxe/pal_*.mif)."""
+    import run_core
+    return ["wsl.exe", "-d", "Ubuntu", "--cd", run_core.wsl_path(ROOT), "--exec"]
+
+
+LINES = ["stdbuf", "-oL", "-eL"]     # GHDL's reports to stdout, a line at a time through the pipe
+
+
+class TestBackends(unittest.TestCase):
+    def test_wsl_path(self):
+        import run_core
+        self.assertEqual(run_core.wsl_path("C:\\work\\a b\\c.txt"), "/mnt/c/work/a b/c.txt")
+        self.assertEqual(run_core.wsl_path("D:/x/y"), "/mnt/d/x/y")
+        self.assertEqual(run_core.wsl_path("\\\\wsl.localhost\\Ubuntu\\home\\u\\w"), "/home/u/w")
+        self.assertEqual(run_core.wsl_path("\\\\wsl$\\Ubuntu\\home"), "/home")
+        self.assertRaises(ValueError, run_core.wsl_path, "\\\\server\\share\\x")
+
+    def test_work_dirs_separate(self):
+        """Each backend's libraries, patched copies, Altera copy and lock are its own; lean and full apart."""
+        import run_core
+        with tempfile.TemporaryDirectory() as tmp:
+            m, l = run_core.MCODE, fake_llvm(tmp)
+            libs = [m.win(m.workdir(False)), m.win(m.workdir(True)), l.win(l.workdir(False)), l.win(l.workdir(True))]
+            self.assertEqual(len(set(libs)), 4)
+            self.assertEqual(m.win(m.workdir(False)), ROOT / core_files.WORKDIR)   # mcode's as before
+            self.assertEqual(m.win(m.workdir(True)), ROOT / core_files.LEAN_WORKDIR)
+            for a, b in ((m.patchdir, l.patchdir), (m.altera_src, l.altera_src), (m.lock, l.lock)):
+                self.assertNotEqual(a, b)
+                self.assertTrue(b.is_relative_to(Path(tmp)), b)
+            self.assertTrue(all(d.is_relative_to(Path(tmp)) for d in libs[2:]))
+
+    def test_llvm_run_as_mcode(self):
+        """The LLVM executable gets the generics and options mcode's --elab-run gets, its paths in WSL."""
+        import run_core
+        out = Path("C:\\runs\\x")
+        with tempfile.TemporaryDirectory() as tmp:
+            l = fake_llvm(tmp)
+            for lean in (False, True):
+                m = run_core.tb_core_argv(run_core.MCODE, out, lean)
+                k = m.index("tb_core")
+                self.assertEqual(m[1:k], ["--elab-run"] + run_core.MCODE.wflags(lean))
+                v = run_core.tb_core_argv(l, out, lean)
+                exe = "/home/u/a8bench/" + ("work_lean" if lean else "work") + "/tb_core"
+                self.assertEqual(v[:v.index(exe) + 1], wsl_in_root() + LINES + [exe])
+                tail = v[v.index(exe) + 1:]
+                self.assertEqual(tail, [a.replace("C:/runs/x/", "/mnt/c/runs/x/") for a in m[k + 1:]])
+                self.assertIn("-gLOG_FILE=/mnt/c/runs/x/core.log", tail)
+
+    def test_llvm_build_commands(self):
+        """The LLVM build: altera_mf and every source named by its WSL path, the patched copies under the
+        backend's root; each top made and linked into its library, then elaborated with --no-run."""
+        import run_core
+        with tempfile.TemporaryDirectory() as tmp:
+            simlib = Path(tmp) / "simlib"
+            simlib.mkdir()
+            (simlib / "altera_mf_components.vhd").write_text("-- components\n")
+            (simlib / "altera_mf.vhd").write_text(
+                'if (init_file = "UNUSED" or init_file = "NONE" or init_file = "") then\n')
+            root = Path(tmp) / "root"
+            l = fake_llvm(root)
+            self.assertEqual(run_core.build(simlib, ["tb_core"], quiet=True, lean=True, backend=l), 0)
+            self.assertTrue((root / "altera_src" / "altera_mf.vhd").is_file())
+            self.assertTrue((root / "work_lean" / run_core.STAMP).is_file())
+            self.assertFalse((root / "build.lock").exists())
+            alt, imp, make, elab = l.calls
+            self.assertTrue(all(c[:6] == WSL for c in (alt, imp, make)), l.calls)
+            self.assertEqual(elab[:6], wsl_in_root())
+            self.assertEqual(alt[6:8], ["/opt/ghdl/bin/ghdl", "-a"])
+            self.assertEqual(alt[-2:], [run_core.wsl_path(simlib / "altera_mf_components.vhd"),
+                                        "/home/u/a8bench/altera_src/altera_mf.vhd"])
+            self.assertIn("--workdir=work_lean/altera_mf", alt)
+            self.assertEqual(imp[6:8], ["/opt/ghdl/bin/ghdl", "-i"])
+            srcs = [a for a in imp if a.endswith((".vhd", ".vhdl"))]
+            self.assertEqual(len(srcs), len(core_files.qip_sources()) + len(core_files.BENCH_FILES))
+            self.assertIn("/home/u/a8bench/patched/rtl/atari800top.vhd", srcs)
+            self.assertIn(run_core.wsl_path(ROOT / "sim/core/lean/vbxe.vhd"), srcs)
+            bram = (root / "patched" / "rtl" / "bram.vhd").read_text(encoding="latin-1")
+            self.assertIn("fsim_spram_sz : spram_sz", bram)   # rule (e2), the LLVM build's copies only
+            self.assertNotIn("entity work.spram_sz", bram)
+            self.assertTrue(all(s.startswith(("/home/u/a8bench/patched/", "/home/u/a8bench/unique/", "/mnt/"))
+                                for s in srcs), srcs)
+            self.assertEqual(make[6:8], ["/opt/ghdl/bin/ghdl", "-m"])
+            self.assertEqual(make[-3:], ["-o", "work_lean/tb_core", "tb_core"])
+            for flag in core_files.FLAGS + run_core.LLVM_OPT + ["--workdir=work_lean", "-Pwork_lean/altera_mf"]:
+                self.assertIn(flag, make)
+            self.assertEqual(elab[6:], LINES + ["/home/u/a8bench/work_lean/tb_core", "--no-run"])
+            # the same sources again, altera_mf made: up to date, no GHDL call
+            (root / "work_lean" / "altera_mf" / "altera_mf-obj93.cf").write_text("")
+            l.calls.clear()
+            self.assertEqual(run_core.build(simlib, ["tb_core"], quiet=True, lean=True, backend=l), 0)
+            self.assertEqual(l.calls, [])
+
+    def test_llvm_unique_object_names(self):
+        """LLVM names each unit's object after its file: the three top.vhdl, two mixer.vhdl and two envelope.vhdl
+        are analysed from copies named by their paths, so no two sources share a name; mcode's are as given."""
+        import run_core
+        with tempfile.TemporaryDirectory() as tmp:
+            simlib = Path(tmp) / "simlib"
+            simlib.mkdir()
+            (simlib / "altera_mf_components.vhd").write_text("-- components\n")
+            (simlib / "altera_mf.vhd").write_text(
+                'if (init_file = "UNUSED" or init_file = "NONE" or init_file = "") then\n')
+            root = Path(tmp) / "root"
+            l = fake_llvm(root)
+            self.assertEqual(run_core.build(simlib, ["tb_core"], quiet=True, backend=l), 0)
+            imp = l.calls[1]
+            srcs = [a for a in imp if a.endswith((".vhd", ".vhdl"))]
+            names = [s.rsplit("/", 1)[1].lower() for s in srcs]
+            self.assertEqual(len(set(names)), len(names), sorted(names))
+            sid = "/home/u/a8bench/unique/rtl__common__a8core__pokeymax__sid__top.vhdl"
+            self.assertIn(sid, srcs)
+            self.assertEqual((root / "unique" / sid.rsplit("/", 1)[1]).read_bytes(),
+                             (root / "patched" / "rtl/common/a8core/pokeymax/sid/top.vhdl").read_bytes())
+            psg = "/home/u/a8bench/unique/rtl__common__a8core__pokeymax__psg__top.vhdl"
+            self.assertEqual((root / "unique" / psg.rsplit("/", 1)[1]).read_bytes(),
+                             (ROOT / "rtl/common/a8core/pokeymax/psg/top.vhdl").read_bytes())
+            self.assertEqual(sum("/unique/" in s for s in srcs), 7)
+        self.assertEqual(run_core.MCODE.unique([Path("a/top.vhdl"), Path("b/top.vhdl")]),
+                         [Path("a/top.vhdl"), Path("b/top.vhdl")])
+
+    def test_llvm_patches(self):
+        """Rule (e2), the LLVM build's copies only: each hunk applies once after all_patches(), keeping the
+        line count; each component is declared as its entity (bram.vhd); mcode's copies keep rule (e)."""
+        self.assertEqual(set(core_files.LLVM_PATCHES), {"rtl/bram.vhd"})
+        for rel, hunks in core_files.all_patches(core_files.LLVM_PATCHES).items():
+            text = (ROOT / rel).read_text(encoding="latin-1")
+            out = run.apply_patches(text, hunks, rel)
+            self.assertEqual(out.count("\n"), text.replace("\r\n", "\n").count("\n"), rel)
+        bram = (ROOT / "rtl/bram.vhd").read_text(encoding="latin-1")
+        for name in ("spram_sz", "dpram_dif"):
+            decl = [n for _, _, new in core_files.LLVM_PATCHES["rtl/bram.vhd"] for n in new
+                    if "component " + name in n][0]
+            comp = re.search(r"component " + name + r"\b(.*)end component;", decl).group(1)
+            self.assertEqual(entity_decl(f"entity {name} is{comp}end {name};", name), entity_decl(bram, name))
+        with tempfile.TemporaryDirectory() as tmp:
+            core_files.patched_sources(Path(tmp))
+            self.assertIn("spram_sz : entity work.spram_sz",
+                          (Path(tmp) / "rtl" / "bram.vhd").read_text(encoding="latin-1"))
+        import run_core
+        self.assertFalse(run_core.MCODE.patches)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIs(fake_llvm(tmp).patches, core_files.LLVM_PATCHES)
+
+    def test_llvm_needs_its_ghdl(self):
+        import run_core
+        with self.assertRaises(SystemExit) as e:
+            run_core.Llvm.from_env({})
+        self.assertIn(run_core.GHDL_LLVM_VAR, str(e.exception))
+
+    def test_backend_option(self):
+        """--backend: mcode by default, llvm on request, for build and run; inputs.txt names it."""
+        import run_core
+        self.assertIs(run_core.backend_for("mcode"), run_core.MCODE)
+        self.assertEqual(run_core.MCODE.describe(), "mcode")
+        with tempfile.TemporaryDirectory() as tmp:
+            l = fake_llvm(tmp)
+            self.assertEqual(l.describe(), " ".join(["llvm"] + run_core.LLVM_OPT))
+            os_rom, car = Path(tmp) / "os.rom", Path(tmp) / "c.car"
+            os_rom.write_bytes(b"\x01")
+            car.write_bytes(b"\x02")
+            for lean, b, want in ((True, l, "build lean\nbackend " + l.describe()), (False, run_core.MCODE,
+                                                                                     "build full\nbackend mcode")):
+                text = run_core.inputs_text(os_rom, car, lean, b)
+                self.assertEqual(text, "os A505DF1B\ncar 3C0C8EA1\n" + want + "\n")
+        for cmd in (["build"], ["run", "--out", "o", "--machine", "xl", "--seconds", "1"]):
+            ap = run_core.parser()
+            self.assertEqual(ap.parse_args(cmd).backend, "mcode")
+            self.assertEqual(ap.parse_args(cmd + ["--backend", "llvm"]).backend, "llvm")
 
 
 class TestTaps(unittest.TestCase):

@@ -2,7 +2,7 @@
 """The question runs (ruling B13): the MiSTer findings' open cases on the lean build.
 
     python sim/core/questions.py --out DIR [--smoke] [--plan] [--only NAME,...] [--jobs N]
-        [--rate S] [--preamble S] [--simlib DIR]
+        [--backend mcode|llvm] [--rate S] [--preamble S] [--simlib DIR]
 
 Each case runs `run_core.py run --lean` into its own folder, DIR/<case>, at most --jobs
 (10, the most) at once; when every one has finished, each folder gets summary.txt and
@@ -16,6 +16,9 @@ case's command, the command for the whole set and an estimate of its wall time f
 the lean build's speed (--rate, wall seconds per Atari second, and --preamble, wall
 seconds before the release: by default as measured with ten runs at once), and runs
 nothing.
+
+--backend llvm runs them on GHDL's LLVM backend in WSL (run_core.py's --backend:
+A8_GHDL_LLVM, A8_WSL_DISTRO, A8_LLVM_WORK); --plan's defaults are then its speed.
 
 The inputs come from the environment, as run_core.py takes them: A8_CAR, A8_OS_800
 (the 400/800 OS rev B), A8_OS_XL (the XL/XE OS rev 3), QUARTUS_SIMLIB; A8_DIAG_REPO,
@@ -48,6 +51,12 @@ FRAME_S = FRAME_CYCLES / CPS        # a snap's window, one NTSC frame
 # the defaults of --rate and --preamble.
 LEAN_RATE = 13000.0                 # wall s per Atari s
 LEAN_PREAMBLE = 300.0               # wall s from the start to the release
+# The same on GHDL's LLVM backend (run_core.py --backend llvm, WSL, -O2), four lean runs at once beside
+# four or five mcode runs, 2026-11-29: 8,300-8,500 s per Atari second, preambles 174-179 s (the README's
+# "GHDL's LLVM backend"): --backend llvm's defaults.
+LLVM_LEAN_RATE = 8400.0
+LLVM_LEAN_PREAMBLE = 180.0
+SPEEDS = {"mcode": (LEAN_RATE, LEAN_PREAMBLE), "llvm": (LLVM_LEAN_RATE, LLVM_LEAN_PREAMBLE)}
 
 COLBK, AUDF1, AUDC1, BANK0 = 0xD01A, 0xD200, 0xD201, 0xD500
 CHIP_NAMES = {v: k for k, v in CHIPS.items()}
@@ -70,11 +79,12 @@ class Case:
         """The run's length: the case's, or one frame past the last snap, rounded up to a millisecond."""
         return math.ceil(max(self.seconds, max(self.snaps) + FRAME_S) * 1000 - 1e-9) / 1000
 
-    def args(self, smoke=False):
-        """run_core.py run's arguments for the case, but --out: the lean build, no key."""
-        a = ["--lean", "--machine", self.machine, "--ram", str(self.ram), "--fault", str(self.code), "--t0", "cart",
-             "--seconds", str(SMOKE_SECONDS if smoke else self.run_seconds),
-             "--snap", ",".join(str(s) for s in self.snaps)]
+    def args(self, smoke=False, backend="mcode"):
+        """run_core.py run's arguments for the case, but --out: the lean build, no key; --backend unless mcode."""
+        a = (["--lean"] + (["--backend", backend] if backend != "mcode" else [])
+             + ["--machine", self.machine, "--ram", str(self.ram), "--fault", str(self.code), "--t0", "cart",
+                "--seconds", str(SMOKE_SECONDS if smoke else self.run_seconds),
+                "--snap", ",".join(str(s) for s in self.snaps)])
         if self.empty:
             a += ["--empty", self.empty]
         if smoke:
@@ -93,21 +103,27 @@ CASES = ([Case(f"q1-xl64-c{c}", "Q1", "xl", 64, c, 3.2, Q1_SNAPS) for c in (13, 
          + [Case(f"q3-800-16k-c{c}", "Q3", "400800", 16, c, 2.5, Q3_SNAPS, "hw") for c in (11, 12)])
 
 
-def command(case, out, smoke=False):
+def command(case, out, smoke=False, backend="mcode"):
     """The run's command line, from the repo's root."""
     return ([sys.executable, "-B", str(HERE / "run_core.py"), "run", "--out", str(Path(out) / case.name)]
-            + case.args(smoke))
+            + case.args(smoke, backend))
+
+
+def build_command(backend="mcode"):
+    """The lean build's command, run once before the runs (each run's own build then finds it up to date)."""
+    return ([sys.executable, "-B", str(HERE / "run_core.py"), "build", "--lean", "--tops", "tb_core"]
+            + (["--backend", backend] if backend != "mcode" else []))
 
 
 class Run:
     """A case's run_core.py, its output in the folder's runner.txt."""
 
-    def __init__(self, case, out, smoke):
+    def __init__(self, case, out, smoke, backend="mcode"):
         folder = Path(out) / case.name
         folder.mkdir(parents=True, exist_ok=True)
         self.log = open(folder / "runner.txt", "wb")
-        self.p = subprocess.Popen(command(case, out, smoke), cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        self.p = subprocess.Popen(command(case, out, smoke, backend), cwd=ROOT, stdout=self.log,
+                                  stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
 
     def poll(self):
         rc = self.p.poll()
@@ -238,16 +254,21 @@ def summary(folder, case):
     return "\n".join(lines) + "\n"
 
 
-def plan(cases, out, jobs, rate, preamble):
+def plan(cases, out, jobs, rate, preamble, backend="mcode"):
     out = str(out).replace("\\", "/")
-    print(f"The question runs (ruling B13): {len(cases)} cases on the lean build, at most {jobs} at once:")
+    print(f"The question runs (ruling B13): {len(cases)} cases on the lean build ({backend}), "
+          f"at most {jobs} at once:")
     for c in cases:
-        print(f"  {c.name:16s} python sim/core/run_core.py run --out {out}/{c.name} " + " ".join(c.args()))
-    print(f"To launch them: python sim/core/questions.py --out {out}")
+        print(f"  {c.name:16s} python sim/core/run_core.py run --out {out}/{c.name} "
+              + " ".join(c.args(backend=backend)))
+    print(f"To launch them: python sim/core/questions.py --out {out}"
+          + (f" --backend {backend}" if backend != "mcode" else ""))
     wall = estimate(cases, jobs, rate, preamble)
     longest = max(c.run_seconds for c in cases)
+    measured = (f"the lean build's speed with {MAX_JOBS} at once" if backend == "mcode"
+                else "the lean build's speed on LLVM with four at once")
     print(f"Estimate: about {wall / 3600:.1f} h of wall time ({preamble:.0f} s of preamble, then up to {longest} s "
-          f"at {rate:.0f} s of wall time per Atari second, the lean build's speed with {MAX_JOBS} at once)")
+          f"at {rate:.0f} s of wall time per Atari second, {measured}, unless --rate and --preamble say otherwise)")
 
 
 def needs_inputs(cases):
@@ -264,8 +285,9 @@ def main(argv):
     ap.add_argument("--plan", action="store_true", help="print the commands and the estimate; run nothing")
     ap.add_argument("--only", default="", help="the cases to run, by name, comma-separated")
     ap.add_argument("--jobs", type=int, default=MAX_JOBS, help=f"runs at once (1-{MAX_JOBS})")
-    ap.add_argument("--rate", type=float, default=LEAN_RATE, help="--plan: wall s per Atari s")
-    ap.add_argument("--preamble", type=float, default=LEAN_PREAMBLE, help="--plan: wall s before the release")
+    ap.add_argument("--backend", choices=sorted(SPEEDS), default="mcode", help="run_core.py's --backend")
+    ap.add_argument("--rate", type=float, help="--plan: wall s per Atari s (default: the backend's, measured)")
+    ap.add_argument("--preamble", type=float, help="--plan: wall s before the release (default: the backend's)")
     ap.add_argument("--simlib")
     a = ap.parse_args(argv)
     if not 1 <= a.jobs <= MAX_JOBS:
@@ -277,7 +299,8 @@ def main(argv):
     cases = [c for c in CASES if not names or c.name in names]
     out = Path(a.out)
     if a.plan:
-        plan(cases, out, a.jobs, a.rate, a.preamble)
+        rate, preamble = SPEEDS[a.backend]
+        plan(cases, out, a.jobs, a.rate or rate, a.preamble or preamble, a.backend)
         return 0
     if a.simlib:
         os.environ["QUARTUS_SIMLIB"] = a.simlib      # for the runs too
@@ -286,11 +309,11 @@ def main(argv):
         raise SystemExit(f"set {', '.join(missing)} (the inputs: see sim/core/README.md)")
     out.mkdir(parents=True, exist_ok=True)
     # the lean build once, before the runs start (each run's own build then finds it up to date)
-    rc = subprocess.run([sys.executable, "-B", str(HERE / "run_core.py"), "build", "--lean", "--tops", "tb_core"],
-                        cwd=ROOT, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).returncode
+    rc = subprocess.run(build_command(a.backend), cwd=ROOT,
+                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1")).returncode
     if rc:
         return rc
-    rcs = launch(cases, a.jobs, lambda c: Run(c, out, a.smoke))
+    rcs = launch(cases, a.jobs, lambda c: Run(c, out, a.smoke, a.backend))
     texts = []
     for c in cases:
         text = summary(out / c.name, c)

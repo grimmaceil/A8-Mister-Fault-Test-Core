@@ -24,7 +24,10 @@ The rules (the plan's Task 1):
       subtype fsim_slv<N> declared on the ARCHITECTURE line;
   (d) an indexed or sliced type conversion: resize() to the bits taken
       (resize of an unsigned keeps its low bits);
-  (e) 'label : work.X' (an entity named as a component): 'label : entity work.X'.
+  (e) 'label : work.X' (an entity named as a component): 'label : entity work.X';
+  (e2) in the LLVM build's copies only (LLVM_PATCHES), where X is declared further
+      down the same file: a component instantiation of X, its component declared
+      on the ARCHITECTURE line;
   (f) the probe taps (Task 5): TAP_PATCHES, assignments to core_probe_pkg's
       signals only, never a new driver of a design signal.
 """
@@ -303,6 +306,46 @@ CORE_PATCHES = {
     ],
 }
 
+# The LLVM build's copies only (run_core.py --backend llvm), after all_patches(): rule (e2).
+# GHDL's LLVM backend analyses a file's units in their order: rule (e)'s 'entity work.X' at
+# bram.vhd:34 and :143 names an entity declared further down the same file (spram_sz at :50,
+# dpram_dif at :156), which mcode's make finds (it loads a unit when it is needed) and the LLVM
+# backend's analysis does not ('unit "spram_sz" not found in library "work"'). There X is
+# instantiated as a component instead, declared on the ARCHITECTURE line as its entity declares
+# it, and bound to entity work.X by default at elaboration. spram's instance is labelled
+# fsim_spram_sz: a label spram_sz and the component spram_sz in one region would clash. The
+# mcode build, the reference, keeps rule (e).
+LLVM_PATCHES = {
+    "rtl/bram.vhd": [
+        ("(e2) bram.vhd:34: spram_sz's component (bram.vhd:50-69)",
+         ["ARCHITECTURE SYN OF spram IS"],
+         ["ARCHITECTURE SYN OF spram IS component spram_sz generic (addr_width : integer := 8; "
+          "data_width : integer := 8; numwords : integer := 2**8; mem_init_file : string := \" \"; "
+          "mem_depth : integer := 8192; mem_name : string := \"MEM\"); port (clock : in STD_LOGIC; "
+          "address : in STD_LOGIC_VECTOR (addr_width-1 DOWNTO 0); "
+          "data : in STD_LOGIC_VECTOR (data_width-1 DOWNTO 0) := (others => '0'); enable : in STD_LOGIC := '1'; "
+          "wren : in STD_LOGIC := '0'; q : out STD_LOGIC_VECTOR (data_width-1 DOWNTO 0); "
+          "cs : in std_logic := '1'); end component;"]),
+        ("(e2) bram.vhd:34", ["spram_sz : entity work.spram_sz"], ["fsim_spram_sz : spram_sz"]),
+        ("(e2) bram.vhd:143: dpram_dif's component (bram.vhd:156-180)",
+         ["ARCHITECTURE SYN OF dpram IS"],
+         ["ARCHITECTURE SYN OF dpram IS component dpram_dif generic (addr_width_a : integer := 8; "
+          "data_width_a : integer := 8; addr_width_b : integer := 8; data_width_b : integer := 8; "
+          "mem_init_file : string := \" \"); port (clock : in STD_LOGIC; "
+          "address_a : in STD_LOGIC_VECTOR (addr_width_a-1 DOWNTO 0); "
+          "data_a : in STD_LOGIC_VECTOR (data_width_a-1 DOWNTO 0) := (others => '0'); "
+          "enable_a : in STD_LOGIC := '1'; wren_a : in STD_LOGIC := '0'; "
+          "q_a : out STD_LOGIC_VECTOR (data_width_a-1 DOWNTO 0); cs_a : in std_logic := '1'; "
+          "address_b : in STD_LOGIC_VECTOR (addr_width_b-1 DOWNTO 0) := (others => '0'); "
+          "data_b : in STD_LOGIC_VECTOR (data_width_b-1 DOWNTO 0) := (others => '0'); "
+          "enable_b : in STD_LOGIC := '1'; wren_b : in STD_LOGIC := '0'; "
+          "q_b : out STD_LOGIC_VECTOR (data_width_b-1 DOWNTO 0); cs_b : in std_logic := '1'); end component;"]),
+        ("(e2) bram.vhd:143",
+         ["ram : entity work.dpram_dif generic map(addr_width,data_width,addr_width,data_width,mem_init_file)"],
+         ["ram : dpram_dif generic map(addr_width,data_width,addr_width,data_width,mem_init_file)"]),
+    ],
+}
+
 # Altera's own simulation model (Quartus's eda/sim_lib/altera_mf.vhd, never in this repo):
 # analysed from a sim-only copy under sim/core_sim/altera_src, made with this hunk. The core's
 # block RAMs have no init file: rtl/bram.vhd:15, :55, :118, :162 default mem_init_file to " ",
@@ -384,10 +427,11 @@ def qip_sources(root=ROOT):
     return out
 
 
-def all_patches():
-    """run.PATCHES, then CORE_PATCHES, then TAP_PATCHES; one hunk list per file."""
+def all_patches(extra=None):
+    """run.PATCHES, then CORE_PATCHES, then TAP_PATCHES, then extra (LLVM_PATCHES for the LLVM
+    build) if given; one hunk list per file."""
     out = {}
-    for table in (run.PATCHES, CORE_PATCHES, TAP_PATCHES):
+    for table in (run.PATCHES, CORE_PATCHES, TAP_PATCHES, extra or {}):
         for rel, hunks in table.items():
             out.setdefault(rel, []).extend(hunks)
     return out
@@ -403,11 +447,11 @@ def write_if_changed(path, text):
     return True
 
 
-def patched_sources(outdir, root=ROOT):
-    """The files to analyse: qip_sources() then BENCH_FILES. A file with patches is
-    written to outdir/<its path relative to root> (only when its text changed, so
-    GHDL's make sees no new file) and that copy is named instead."""
-    patches = all_patches()
+def patched_sources(outdir, root=ROOT, extra=None):
+    """The files to analyse: qip_sources() then BENCH_FILES. A file with patches
+    (all_patches(extra)) is written to outdir/<its path relative to root> (only when its
+    text changed, so GHDL's make sees no new file) and that copy is named instead."""
+    patches = all_patches(extra)
     out = []
     for rel in qip_sources(root) + BENCH_FILES:
         if rel in patches:
@@ -420,8 +464,8 @@ def patched_sources(outdir, root=ROOT):
     return out
 
 
-def lean_sources(outdir, root=ROOT):
+def lean_sources(outdir, root=ROOT, extra=None):
     """The lean build's files: patched_sources(), each LEAN_STANDINS file's stand-in in its place."""
     rels = qip_sources(root) + BENCH_FILES
     return [root / LEAN_STANDINS[rel][1] if rel in LEAN_STANDINS else path
-            for rel, path in zip(rels, patched_sources(outdir, root))]
+            for rel, path in zip(rels, patched_sources(outdir, root, extra))]
