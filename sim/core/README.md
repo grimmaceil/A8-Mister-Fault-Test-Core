@@ -13,7 +13,9 @@ The plan is `docs/superpowers/plans/2026-11-30-ghdl-whole-core-bench.md`.
 
 - GHDL 6.0.0 (the mcode backend is enough). `run_core.py` finds it as
   `sim/run.py` does: the `GHDL` environment variable, else the first line of the
-  local file `sim/ghdl.path` (never committed), else `ghdl` on the PATH.
+  local file `sim/ghdl.path` (never committed), else `ghdl` on the PATH. For
+  `--backend llvm`, GHDL 6.0.0's LLVM build in WSL (below, "GHDL's LLVM
+  backend").
 - Altera's simulation library from a Quartus install: the folder
   `quartus/eda/sim_lib`, holding `altera_mf.vhd` and `altera_mf_components.vhd`.
   Give it with `--simlib` or the `QUARTUS_SIMLIB` environment variable.
@@ -26,7 +28,7 @@ The plan is `docs/superpowers/plans/2026-11-30-ghdl-whole-core-bench.md`.
 ## Build
 
 ```
-python sim/core/run_core.py build [--lean] [--tops atari800top ...] [--simlib DIR]
+python sim/core/run_core.py build [--lean] [--backend mcode|llvm] [--tops atari800top ...] [--simlib DIR]
 ```
 
 It analyses `altera_mf` once into `sim/core_sim/work/altera_mf`, imports every
@@ -40,7 +42,9 @@ not touched. Every file is analysed with
 `--std=93c -fsynopsys -fexplicit -frelaxed`: `-fexplicit` because
 `pokeymax.vhdl`, `sid_data.vhdl` and `sid/top.vhdl` compare
 `std_logic_vector`s with `std_logic_unsigned` in scope, where the explicitly
-declared `=` is the one Quartus takes.
+declared `=` is the one Quartus takes. With `--backend llvm` it builds on
+GHDL's LLVM backend in WSL instead, in that build's own folder there (below,
+"GHDL's LLVM backend").
 
 ### What is patched, and why
 
@@ -66,7 +70,9 @@ these rules:
   `ARCHITECTURE` line;
 - (d) an indexed or sliced type conversion (`vbxe.vhdl:1770-1774`): `resize()`
   to the bits taken;
-- (e) `label : work.X` (an entity named as a component): `label : entity work.X`.
+- (e) `label : work.X` (an entity named as a component): `label : entity work.X`
+  (the LLVM build's copies add rule (e2) to two of them: below, "GHDL's LLVM
+  backend").
 
 Altera's model needs one more: the core's block RAMs default their init file
 to `" "` (`rtl/bram.vhd:15`, `:55`, `:118`, `:162`), which Quartus builds as a
@@ -115,7 +121,8 @@ Disabled, SIO to Emu, no joystick or paddle. `--machine 400800` (RAM 8, 16, 32,
 ## Run
 
 ```
-python sim/core/run_core.py run [--lean] --out DIR --machine 400800|xl|xe [--ram K] [--os FILE] [--car FILE]
+python sim/core/run_core.py run [--lean] [--backend mcode|llvm] --out DIR --machine 400800|xl|xe [--ram K]
+    [--os FILE] [--car FILE]
     [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault none|stuck0|stuck1|missing]
     [--bank all|1|2|3|4] [--dbit N] [--empty hw|last|ff|random] [--flt FILE]
     --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...] [--snap T,...]
@@ -134,8 +141,8 @@ logs every opcode fetch in the windows, `--reads 0xD000-0xD0FF` every CPU read
 there (the bus byte and the byte the CPU got through `fault_inject`).
 
 A run writes into `--out`: `case.txt` and `mem.txt` (the bench's inputs),
-`inputs.txt` (the OS's and the cartridge's CRC32s, and `build full` or
-`build lean`), `core.log` (the raw
+`inputs.txt` (the OS's and the cartridge's CRC32s, `build full` or
+`build lean`, and `backend mcode` or `backend llvm -O2`), `core.log` (the raw
 trace), `ghdl.txt` (GHDL's output), `timing.txt` (wall times of the
 elaboration, the release, each heartbeat) and the reports below. It prints a
 progress line at each heartbeat with the rate in wall seconds per Atari
@@ -198,7 +205,8 @@ both edges of clk_sys.
 That is above the plan's gate (3,600 s per Atari second), so the first
 validation's two 5-s runs (about 24 to 43 hours each) were not started. The
 coordinator's ruling (B13): the lean build, below, for the question runs; the
-full build stays the reference.
+full build stays the reference. GHDL's LLVM backend (below) runs about four
+times as fast as mcode.
 
 ## The lean build
 
@@ -260,6 +268,152 @@ The lean build's speed on the development PC (GHDL 6.0.0 mcode):
 | five (the identity tests, two scratch runs), other work on the PC | 0.04 s, both machines | 324-334 s | 14,970-15,300; the full build beside it 449-597 s, 21,370-21,830 |
 | ten (the question runs' smoke run) | its first 0.01 s | 279-314 s | 12,100-13,500 |
 
+## GHDL's LLVM backend
+
+`--backend llvm` (for `run_core.py build` and `run`, and `questions.py`) runs
+the same bench on GHDL's LLVM backend, which compiles the design to machine
+code, in WSL; mcode, on Windows, stays the default and the reference.
+
+What it needs, beside the mcode build's inputs (`QUARTUS_SIMLIB`, `A8_OS_800`,
+`A8_OS_XL`, `A8_CAR`, given as Windows paths as before):
+
+- WSL with Ubuntu 24.04, and in it GHDL 6.0.0's LLVM build for that
+  release, `ghdl-llvm-6.0.0-ubuntu24.04-x86_64.tar.gz` from GHDL's v6.0.0
+  release on GitHub, unpacked anywhere in WSL, with the packages its
+  `ubuntu.requirements` names (libgnat-13, libllvm18, gcc, libc-dev,
+  zlib1g-dev).
+- `A8_GHDL_LLVM`: that build's `bin/ghdl`, as a WSL path (`~/` for the WSL
+  home), e.g. `~/ghdl-llvm/ghdl-llvm-6.0.0-ubuntu24.04-x86_64/bin/ghdl`.
+- `A8_WSL_DISTRO`: the distribution's name, as `wsl -l` lists it, when it is
+  not WSL's default.
+- `A8_LLVM_WORK` (optional): the LLVM build's own folder in WSL, a path
+  relative to the WSL home or absolute; by default `a8bench` in the home.
+  WSL's own file system is faster than a Windows drive's `/mnt/...` for the
+  libraries.
+
+```
+python sim/core/run_core.py build --backend llvm [--lean] [--tops tb_core ...]
+python sim/core/run_core.py run --backend llvm [--lean] --out DIR --machine ...   (as for mcode)
+python sim/core/questions.py --backend llvm --out DIR [...]
+```
+
+How it differs from the mcode build, and nothing else:
+
+- Its own folder, `A8_LLVM_WORK`: the work libraries `work` and `work_lean`
+  (with `altera_mf` in each), the sim-only copies `patched` and `altera_src`
+  (made by `core_files` from the same hunks as mcode's), `unique` (below) and
+  its own `build.lock`. Neither backend reads or writes the other's.
+- GHDL runs in WSL (`wsl.exe --exec`), and every file it reads or writes is
+  named by its WSL path: the repo's sources, the simulation library, the case,
+  the memory image and the log under `/mnt/<drive>/...`, its copies in its
+  folder. The runs' outputs land in `--out` on Windows, as with mcode.
+- `-m` analyses each top and links it into an executable in its library
+  (`work/tb_core`, `work_lean/tb_core`); a run starts that executable with the
+  generics and options mcode's `--elab-run` gets (`-gCASE_FILE`, `-gMEM_FILE`,
+  `-gLOG_FILE`, `--ieee-asserts=disable`, `--assert-level=error`), in the repo's
+  root as mcode's runs are (VBXE's palette RAMs name their init files from
+  there, `rtl/vbxe/pal_r.mif` and the rest: `vbxe.vhdl:29`, `:673-697`), under
+  `stdbuf -oL -eL`: GHDL writes its reports to stdout, which the pipe would
+  otherwise hold until the end, so the heartbeats' progress lines come as they
+  are written.
+- The LLVM code generator's `-O2` (`run_core.LLVM_OPT`; the speeds below).
+- Two things the LLVM backend needs that mcode does not, both in how the
+  sources are given, not in what they say. (1) It analyses a file's units in
+  their order, strictly: rule (e)'s `entity work.spram_sz` at `bram.vhd:34`
+  and `entity work.dpram_dif` at `:143` name entities declared further down
+  the same file, which mcode's make finds when it needs them and the LLVM
+  analysis does not (`unit "spram_sz" not found in library "work"`). Its
+  copies alone add rule (e2) (`core_files.LLVM_PATCHES`): there the entity is
+  instantiated as a component, declared on the `ARCHITECTURE` line as the
+  entity declares it, bound to the entity by default at elaboration (spram's
+  instance is labelled `fsim_spram_sz`: a label and a component both called
+  `spram_sz` would clash). (2) It writes each file's object as `<its
+  name>.o`, so files sharing a name (pokeymax's three `top.vhdl`, the two
+  `mixer.vhdl`, the two `envelope.vhdl`) would overwrite each other's (the
+  link fails: `multiple definition of work__psg_top__...`): those seven are
+  analysed from copies in `unique`, named by their paths.
+- A run's `inputs.txt` says `backend llvm -O2` (mcode's: `backend mcode`).
+
+The identity proof (`TestLLVM` in `test_core_ghdl.py`): the identity case of
+the lean build's tests, 0.04 s from the cartridge's entry with a snap at
+0.02 s, on the lean build, on the 400/800 48K (OS rev B) and the XL 64K (OS
+rev 3), on LLVM and then on mcode: the raw traces are the same line for line
+and, but for their line ends, byte for byte (every write, ANTIC's fetches for
+the screen, the serial pin), and so are
+their events, screens and serial lines (`test_llvm_identity_800`,
+`test_llvm_identity_xl`). `test_llvm_pokey_out` runs `test_pokey_out`'s case
+(the full build) on LLVM with its checks. The two backends' logs differ only
+in their line ends (GHDL in WSL writes LF, mcode on Windows CR LF): the tests
+read them as text, as `TestLean` does, and also compare the bytes with mcode's
+CR LF made LF. Checked also outside the tests, on every run measured below:
+each trace is mcode's (the earlier tests' logs), line for line: the lean build
+at `-O2`, `-O3` and with no `-O`, the full build at `-O2` and `-O3`, on the
+400/800 48K and (at `-O2`) the XL 64K, and the full build's `pokey-out` case.
+
+### Its speed
+
+Measured on the development PC (an AMD Ryzen AI 9 HX 370: 4 Zen 5 and 8 Zen 5c
+cores, 24 threads; Windows' Balanced plan; WSL 2 with Ubuntu 24.04) with the
+identity case (0.04 s from the cartridge's entry, a snap at 0.02 s, a heartbeat
+every 0.01 s; the rate between the first and the last heartbeat), on
+2026-11-29, with other work on the PC throughout: until 21:24 the bench's mcode
+question runs (eight, then fewer), the diag project's `sim.py` runs (up to
+four), a Quartus window busy on one core and the antivirus agent; after 21:24
+Quartus, one to eight node processes of other sessions and the antivirus agent;
+from about 22:10 other sessions' test suites (some fifteen Python and eight node
+processes).
+
+| Build | Runs at once (of the bench's) | Beside them | Preamble (wall) | Running: wall s per Atari s |
+|---|---|---|---|---|
+| lean, LLVM `-O2` | one | seven mcode runs, four `sim.py`, Quartus | 150 s | 3,273 |
+| lean, LLVM `-O2` | one | Quartus, node | 63 s | 4,260 |
+| full, LLVM `-O2` | one | Quartus, node | 117 s | 4,533 |
+| lean, LLVM `-O2`; `-O3`; mcode | three, at the same time | four to three mcode runs | 75 s; 75 s; 235 s | 3,377; 3,410; 13,696 |
+| lean, LLVM `-O2` | four (two 400/800, two XL) | five to four mcode runs | 174-179 s | 8,300-8,513 |
+| full, LLVM `-O2` | four (two 400/800, two XL) | four mcode runs | 224-236 s | 7,693-7,907 |
+| lean, LLVM `-O2` | four (two 400/800, two XL) | other sessions' suites, Quartus | 295-518 s | 13,426-19,650 |
+| lean, LLVM `-O3` | one | six mcode runs, one `sim.py` | 62 s | 2,427 |
+| lean, LLVM `-O3` | one | Quartus, node | 89 s | 3,693 |
+| full, LLVM `-O3` | one | Quartus, node | 99 s | 5,287 |
+| lean, LLVM, no `-O` | one | six mcode runs, one `sim.py` | 103 s | 3,847 |
+| lean, LLVM, no `-O` | one | Quartus, node | 130 s | 4,780 |
+| lean, mcode | one | Quartus, node, then other sessions' suites | 264 s | 22,490 |
+
+- LLVM runs about four times as fast as mcode at the same moment (the row with
+  three at once: 3,377 against 13,696 s per Atari second; the preamble 75 s
+  against 235 s). mcode's own best, alone on a quiet PC (the lean build's
+  table above), was 5,120.
+- One run's rate moves with the PC's state more than with the option (2,427 to
+  4,260 for the lean build alone): which kind of core a run lands on is not
+  controlled. Four at once cost each run about twice an alone run's rate,
+  three to four times with the PC busy with other work.
+- `-O2` and `-O3` were equal at the same moment (3,377 and 3,410), and
+  otherwise within that spread (`-O3` ahead twice, behind once on the full
+  build); both traces are mcode's. No `-O` (the default) was 12-18% slower
+  than `-O2` under like loads. `-O2` is used. GHDL's run options are mcode's;
+  the one its help lists for speed, `--activity=none`, it marks unsafe: not
+  used, not measured.
+- The full build ran at about the lean build's speed on LLVM (4,533 against
+  4,260 alone, 7,700-7,900 against 8,300-8,500 four at once), where on mcode
+  it was about 1.4 times slower.
+
+### The long question cases: estimates (not run)
+
+From the lean build's LLVM rates above: one run alone, 63-150 s of preamble
+then 3,270-4,260 s per Atari second; four at once, about 180 s then about
+8,400 s per Atari second each (with mcode, about four times as long):
+
+| Case | Atari seconds | One run alone | Each of four at once |
+|---|---|---|---|
+| Q1 and Q2: the first spoken word (eight cases) | about 12 | 11-14 h | about 28 h |
+| `overvolt.flt`'s self hand-over, the 400/800 and the 130XE setting (two cases) | 60-98 | 2.3-4.8 days | 5.8-9.5 days |
+| VCOUNT stuck at 0, no key | 120 | 4.5-5.9 days | about 11.7 days |
+
+The eight word cases four at once are two rounds, about 2.3 days; one at a
+time, 3.6-4.7 days. `questions.py --plan --backend llvm` estimates its ten
+cases with the four-at-once rate (`--rate`, `--preamble` to change it); more
+than four at once was not measured.
+
 ## First validation
 
 Not run (gate G1, above). A first check instead: 0.04 s from the cartridge's
@@ -284,7 +438,7 @@ with `A8_OS_800`, `A8_OS_XL` and `A8_CAR` set, `--machine xl` for the XL, and
 ## The question runs
 
 ```
-python sim/core/questions.py --out DIR [--smoke] [--plan] [--only NAME,...] [--jobs N]
+python sim/core/questions.py --out DIR [--smoke] [--plan] [--only NAME,...] [--jobs N] [--backend mcode|llvm]
 ```
 
 `questions.py` runs the MiSTer findings' open cases (ruling B13: the first
@@ -312,6 +466,9 @@ set and an estimate of its wall time; `--smoke` runs every case for 0.01 s
 finished (exit 0) in 7.5 minutes. The whole set, ten at once at the smoke
 run's speed (above), is about 12 hours of wall time: a preamble of about 5
 minutes, then 3.2 Atari seconds at about 13,000 s each (`--plan`; not run).
+The ten ran so, ten at once, in about 14 hours. `--backend llvm` runs them on
+GHDL's LLVM backend (below); `--plan` then estimates with its speed four at
+once.
 
 ## Tests
 
@@ -329,3 +486,8 @@ minutes each (most of it the preamble) and can run at once; the lean build's
 three (`TestLean`: `test_lean_identity_800`, `test_lean_identity_xl`,
 `test_lean_fault_pokey_out`) run the lean build, then the full one, 23 to 42
 minutes each.
+The LLVM tests (`TestLLVM`: `test_llvm_identity_800`, `test_llvm_identity_xl`,
+`test_llvm_pokey_out`) also need `A8_GHDL_LLVM` (and `A8_WSL_DISTRO` when it is
+not WSL's default; above, "GHDL's LLVM backend"); the identity tests run the
+lean build on LLVM, then on mcode: 12 to 26 minutes each, five at once with
+other work on the PC.
