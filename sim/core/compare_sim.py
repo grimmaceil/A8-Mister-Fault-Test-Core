@@ -257,7 +257,7 @@ def main(argv):
     out.mkdir(parents=True, exist_ok=True)
     inputs = Path(a.core) / "inputs.txt"
     if inputs.is_file():
-        want = dict(l.split() for l in inputs.read_text().splitlines() if l.strip())
+        want = dict(l.split(None, 1) for l in inputs.read_text().splitlines() if l.strip())
         for k, p in (("os", os_rom), ("car", car)):
             if want.get(k) and want[k] != crc32(p):
                 raise SystemExit(f"the run's {k} had CRC32 {want[k]}, this one {crc32(p)}")
