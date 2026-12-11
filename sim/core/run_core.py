@@ -36,7 +36,8 @@ lean build"), in its own work library, sim/core_sim/work_lean. The full build
 stays the reference; a run's inputs.txt says which build made it.
 
 --backend (build, run): GHDL's mcode backend on Windows (the default), or its
-LLVM backend in WSL (llvm; the README's "GHDL's LLVM backend"): A8_GHDL_LLVM
+LLVM backend (llvm; on Linux called directly: NativeLlvm, Debian's ghdl-llvm;
+on Windows in WSL, the README's "GHDL's LLVM backend"): A8_GHDL_LLVM
 names GHDL's LLVM build there (its bin/ghdl, a WSL path; ~/ for the home),
 A8_WSL_DISTRO the distribution (unset: WSL's default), A8_LLVM_WORK the LLVM
 build's own folder in WSL (unset: a8bench in the home), which holds its work
@@ -53,6 +54,7 @@ sim/ghdl.path, or the PATH). The work library is sim/core_sim/work (ignored by
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -130,10 +132,11 @@ class Backend:
     def wflags(self, lean=False):
         return self.flags + ["--workdir=" + self.workdir(lean), "-P" + self.altera_dir(lean)]
 
-    def call(self, argv, timeout=3600, log=None):
-        """Run argv from the repo root; (exit code, output)."""
+    def call(self, argv, timeout=3600, log=None, cwd=None):
+        """Run argv from the repo root (or cwd); (exit code, output)."""
         try:
-            p = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+            p = subprocess.run(argv, cwd=cwd or ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=timeout)
             out = p.stdout.decode("utf-8", "replace")
             rc = p.returncode
         except subprocess.TimeoutExpired as e:
@@ -304,9 +307,48 @@ class Llvm(Backend):
         return " ".join([self.name] + self.opt)
 
 
+class NativeLlvm(Llvm):
+    """GHDL's LLVM backend run natively on Linux (a bench server, 2026-12-11): the same patches,
+    copies, flags and work libraries as Llvm, but GHDL is called directly (no wsl.exe), its own
+    calls in the backend's folder, and every file named by the path this Python uses. GHDL:
+    A8_GHDL_LLVM, else ghdl-llvm on the PATH (Debian's ghdl-llvm package); the folder: A8_LLVM_WORK,
+    else sim/core_llvm_sim in the repo (ignored by .gitignore's *_sim)."""
+
+    def __init__(self, exe, root):
+        super().__init__(exe, str(root), root)
+
+    def wsl_in(self, folder):
+        return []
+
+    def ghdl(self, args, timeout=3600, log=None):
+        return self.call(self.ghdl_argv() + args, timeout, log, cwd=self.root)
+
+    def src(self, p):
+        return Path(p).as_posix()
+
+    file = src
+
+    def run_argv(self, top, lean):
+        return ["stdbuf", "-oL", "-eL", self.root + "/" + self.executable(top, lean)]
+
+    @classmethod
+    def from_env(cls, env=None):
+        env = os.environ if env is None else env
+        exe = env.get(GHDL_LLVM_VAR, "").strip() or shutil.which("ghdl-llvm") or ""
+        if not exe or not os.access(exe, os.X_OK):
+            raise SystemExit("--backend llvm: no GHDL LLVM build: install ghdl-llvm (Debian) or set "
+                             f"{GHDL_LLVM_VAR} to its bin/ghdl")
+        root = Path(os.path.expanduser(env.get(LLVM_WORK_VAR, "").strip() or str(ROOT / "sim" / "core_llvm_sim")))
+        root.mkdir(parents=True, exist_ok=True)
+        return cls(exe, root.resolve())
+
+
 def backend_for(name):
-    """--backend's value: MCODE, or the LLVM backend the environment names."""
-    return MCODE if name == "mcode" else Llvm.from_env()
+    """--backend's value: MCODE, or the LLVM backend: through WSL on Windows (the environment
+    names it), called directly elsewhere (NativeLlvm)."""
+    if name == "mcode":
+        return MCODE
+    return Llvm.from_env() if os.name == "nt" else NativeLlvm.from_env()
 
 
 def simlib_dir(arg):
