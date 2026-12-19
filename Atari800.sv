@@ -210,7 +210,7 @@ localparam CONF_STR = {
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
-	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
+	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 `endif
@@ -329,8 +329,8 @@ wire [127:0] status;
 wire   [2:0] fmask;       // the Faults page's menu masks F, E, D (fault_config)
 wire [127:0] fstatus_in;  // the status with the fault fields cleared, at core load
 wire         fstatus_set;
-wire [223:0] fault_cfg;   // the latched fault vector, to atari800top
-wire [223:0] ffile_faults; // the loaded faults file's 28 field bytes, or 0 (fault_file); only here: nothing outside the ifdef reads it
+wire [319:0] fault_cfg;   // the latched fault vector, to atari800top
+wire [319:0] ffile_faults; // the loaded faults file's 40 body bytes, or 0 (fault_file); only here: nothing outside the ifdef reads it
 wire         finfo_req;   // an info popup: one clock, with its number on finfo (CONF_STR's "I" entry)
 wire   [7:0] finfo;
 wire         faudio_mute; // the latched "audio mute" fault (N8)
@@ -338,7 +338,7 @@ wire         faudio_mute; // the latched "audio mute" fault (N8)
 wire   [2:0] fmask = 3'd0;
 wire [127:0] fstatus_in = 128'd0;
 wire         fstatus_set = 1'b0;
-wire [223:0] fault_cfg = 224'd0;
+wire [319:0] fault_cfg = 320'd0;
 wire         finfo_req = 1'b0;
 wire   [7:0] finfo = 8'd0;
 wire         faudio_mute = 1'b0;

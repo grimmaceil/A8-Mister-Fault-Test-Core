@@ -194,7 +194,7 @@ class TestCoreRuns(unittest.TestCase):
         self.assertEqual(int(e[0][2]), 0xBFE8)
         f = kinds(log, "F")
         self.assertEqual(len(f), 1)
-        self.assertEqual(f[0][1:], ["0"] * 28)
+        self.assertEqual(f[0][1:], ["0"] * 40)
         at = log.index(e[0])
         w = [(int(l[1]), int(l[2]), int(l[3]), int(l[4])) for l in log[at:] if l[0] == "W"]
         self.assertEqual([(a, d) for _, a, d, _ in w[:len(ENTRY_WRITES)]], ENTRY_WRITES)
@@ -228,7 +228,7 @@ class TestCoreRuns(unittest.TestCase):
         i = [l for l in log if l[0] == "I"]
         self.assertEqual([l[2] for l in i], ["3"])
         self.assertLess(kind.index("I"), kind.index("R"))
-        self.assertEqual(kinds(log, "F")[0][1:], ["0"] * 28)
+        self.assertEqual(kinds(log, "F")[0][1:], ["0"] * 40)
 
     @unittest.skipUnless(os.environ.get("A8_RUN_LONG") and os.environ.get("A8_DIAG_REPO"),
                          "needs A8_RUN_LONG and A8_DIAG_REPO: a day of GHDL at the measured speed")

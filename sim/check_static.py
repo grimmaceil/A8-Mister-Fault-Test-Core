@@ -49,7 +49,8 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
         until someone decides which side of the block it belongs on.
       - PBI_SNOOP_DATA has no other driver.
       - Part B's Task 6, the taps of Task 5. fault1's port map names every
-        port of the entity fault_inject, read from fault_inject.vhd (36):
+        port of the entity fault_inject, read from fault_inject.vhd (45
+        since the scout's part 1, the four input taps):
         a port the instance leaves out fails here, not at elaboration.
         The entity's whole port list is read and split on ';' (Part B's
         Task 7), so two ports on one line are two ports, and a piece that
@@ -59,6 +60,12 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
         GTIA_WRITE_ENABLE_F (gtia1 WR_EN), ANTIC_RDY_F (cpu6502 RDY),
         COLOUR_RAW (gtia1 COLOUR_out), SIO_TXD_RAW (pokeym SIO_OUT1),
         GTIA_SOUND_RAW ("GTIA_SOUND_RAW <= not(CONSOL_OUT(3));").
+        The scout's part 1: the inputs reach their chips only through the
+        block. KEYBOARD_RESPONSE and PORTA_IN (the core's in ports),
+        CONSOL_IN and GTIA_TRIG_MERGED (made in the core) go into fault1
+        alone; KEYBOARD_RESPONSE_F, PORTA_IN_F, CONSOL_IN_F and GTIA_TRIG_F
+        go from fault1 to pokeym, pia1 and gtia1 alone; pokeym's scan is
+        KEYBOARD_SCAN_INT, read by fault1 and driven out as KEYBOARD_SCAN.
         PORTB_OUT_F is in three (ruling PB12): the block, "PORTB_OPTIONS
         <= PORTB_OUT_F;" and that process's sensitivity list. COLOUR,
         GTIA_SOUND and SIO_TXD have one driver each, the block.
@@ -71,17 +78,17 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
         change.
       - In Atari800.sv, ".CONFIG(fault_cfg)" and ".FAULT_CONFIG(fault_cfg)"
         are each there exactly once, and ".FAULT_CONFIG(" nowhere else.
-      - FAULT_CONFIG : in std_logic_vector(223 downto 0) := (others => '0')
+      - FAULT_CONFIG : in std_logic_vector(319 downto 0) := (others => '0')
         is a port of atari800core, atari800core_simple_sdram and
         atari800top, and each wrapper passes it straight down
         (FAULT_CONFIG => FAULT_CONFIG). The default would otherwise hide a
         missing link: the faults would silently stay off.
-      - The fault vector is 224 bits at every step of the way (Part B's
-        Task 1): fault_inject_pkg's fault_vec, fault_inject's FAULTS port,
-        fault_config's CONFIG port and Atari800.sv's fault_cfg wire, on
-        both sides of its `ifdef. The ports Atari800.sv touches are plain
-        std_logic_vector(223 downto 0), not the package's subtype (ruling
-        PB11).
+      - The fault vector is 320 bits (224 until the scout's part 1) at
+        every step of the way (Part B's Task 1): fault_inject_pkg's
+        fault_vec, fault_inject's FAULTS port, fault_config's CONFIG port
+        and Atari800.sv's fault_cfg wire, on both sides of its `ifdef. The
+        ports Atari800.sv touches are plain std_logic_vector(319 downto 0),
+        not the package's subtype (ruling PB11).
 
 confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       `ifdef ATARI800_FAULTS blocks: with the macro (the Atari800_Faults
@@ -128,8 +135,9 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         hF, hE and hD expect. A swapped or moved mask would pass Quartus and
         every other check, and show the wrong lines.
       - The values after the label in the P6O[127:123] line (CHIP_HEAD)
-        are CHIP_ORDER: None, spec 6's 21 faults, then the two "from 30s"
-        entries (answer 6).
+        are CHIP_ORDER: None, spec 6's 21 faults, the two "from 30s"
+        entries (answer 6), then ANTIC and GTIA not there (the scout's
+        part 1).
       - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
         names, through CHIP_LABELS, the label at index n, and every name in
         CHIP_LABELS has its constant. So the menu and the block agree on
@@ -220,12 +228,13 @@ flt  (Part B's Task 2; ruling PB7) The faults file's format has three
       - Each "constant F_<NAME> : natural := <n>;" in fault_inject.vhd is
         a flt.py FIELDS entry <NAME> with idx n, and each FIELDS entry has
         its constant: none missing on either side, none twice.
-      - FIELDS is in idx order and tiles bytes 0 to 27 with no gap or
-        overlap, and each field ends where the package's next F_ constant
-        starts: that is its length.
-      - FLT_VERSION, FLT_BODY_LEN and FLT_FILE_LEN equal flt.py's VERSION,
-        BODY_LEN and FILE_LEN, and FLT_MAGIC (first byte in bits 7:0) is
-        flt.py's MAGIC.
+      - FIELDS is in idx order and, with flt.py's RESERVED bytes, tiles
+        the body's 40 bytes with no gap or overlap; each field ends where
+        the package's next F_ constant or a reserved byte starts: that is
+        its length.
+      - FLT_VERSION, FLT_V1_BYTES, FLT_BODY_LEN and FLT_FILE_LEN equal
+        flt.py's VERSION, V1_BYTES, BODY_LEN and FILE_LEN, and FLT_MAGIC
+        (first byte in bits 7:0) is flt.py's MAGIC.
       - The 40 body bytes' "may set" masks, flt.py's body_masks(), equal
         tb_fault_inject.vhd's MAY_SET table, the one its masks_kat case
         holds byte_mask to. So flt.py writes no bit the core refuses, and
@@ -233,7 +242,7 @@ flt  (Part B's Task 2; ruling PB7) The faults file's format has three
       - tb_fault_file.vhd's REF and NONE_FILE, the two files the core is
         tested with, are flt.py's REFERENCE_BYTES and NONE_BYTES, and
         flt.py packs and accepts both.
-      The summary is "<field bytes> bytes, <fields> fields".
+      The summary is "<body bytes> bytes, <fields> fields, <reserved> reserved".
 
 loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
       reach fault_file and never the HPS DMA or the SDRAM, and the Atari800
@@ -370,20 +379,20 @@ INSTANCE = re.compile(r"^[ \t]*(\w+)[ \t]*:[ \t]*entity[ \t]+work\.(\w+)", re.I 
 PORT_MAP = re.compile(r"\bport\s+map\s*\(", re.I)
 GENERIC_MAP = re.compile(r"\bgeneric\s+map\b", re.I)
 DECL = re.compile(r"^\s*(signal\b|[\w\s,]+:\s*(in|out|inout|buffer)\b)", re.I)
-FAULT_CONFIG_PORT = re.compile(r"^\s*FAULT_CONFIG\s*:\s*in\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)"
+FAULT_CONFIG_PORT = re.compile(r"^\s*FAULT_CONFIG\s*:\s*in\s+std_logic_vector\s*\(\s*319\s+downto\s+0\s*\)"
                                r"\s*:=\s*\(\s*others\s*=>\s*'0'\s*\)\s*;?\s*$", re.I)
 # the vector's width along the way: (file, what the message calls it, the one line it must have)
 VECTOR_WIDTHS = [
-    ("rtl/common/a8core/fault_inject.vhd", "subtype fault_vec is std_logic_vector(223 downto 0);",
-     re.compile(r"^\s*subtype\s+fault_vec\s+is\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)\s*;\s*$", re.I)),
+    ("rtl/common/a8core/fault_inject.vhd", "subtype fault_vec is std_logic_vector(319 downto 0);",
+     re.compile(r"^\s*subtype\s+fault_vec\s+is\s+std_logic_vector\s*\(\s*319\s+downto\s+0\s*\)\s*;\s*$", re.I)),
     ("rtl/common/a8core/fault_inject.vhd", "FAULTS : in fault_vec;",
      re.compile(r"^\s*FAULTS\s*:\s*in\s+fault_vec\s*;\s*$", re.I)),
-    ("rtl/fault_config.vhd", "CONFIG : out std_logic_vector(223 downto 0);",
-     re.compile(r"^\s*CONFIG\s*:\s*out\s+std_logic_vector\s*\(\s*223\s+downto\s+0\s*\)\s*;\s*$", re.I)),
-    ("Atari800.sv", "wire [223:0] fault_cfg;",
-     re.compile(r"^\s*wire\s*\[\s*223\s*:\s*0\s*\]\s*fault_cfg\s*;\s*$")),
-    ("Atari800.sv", "wire [223:0] fault_cfg = 224'd0;",
-     re.compile(r"^\s*wire\s*\[\s*223\s*:\s*0\s*\]\s*fault_cfg\s*=\s*224'd0\s*;\s*$")),
+    ("rtl/fault_config.vhd", "CONFIG : out std_logic_vector(319 downto 0);",
+     re.compile(r"^\s*CONFIG\s*:\s*out\s+std_logic_vector\s*\(\s*319\s+downto\s+0\s*\)\s*;\s*$", re.I)),
+    ("Atari800.sv", "wire [319:0] fault_cfg;",
+     re.compile(r"^\s*wire\s*\[\s*319\s*:\s*0\s*\]\s*fault_cfg\s*;\s*$")),
+    ("Atari800.sv", "wire [319:0] fault_cfg = 320'd0;",
+     re.compile(r"^\s*wire\s*\[\s*319\s*:\s*0\s*\]\s*fault_cfg\s*=\s*320'd0\s*;\s*$")),
 ]
 ENTITY_PORT = re.compile(r"^\s*(\w+(?:\s*,\s*\w+)*)\s*:\s*(in|out|inout|buffer)\b", re.I)
 SV_COMMENT = re.compile(r"//.*$")
@@ -408,8 +417,13 @@ FAULT1_MAP = {
     "COLOUR_IN": "COLOUR_RAW", "COLOUR_OUT": "COLOUR",
     "SPEAKER_IN": "GTIA_SOUND_RAW", "SPEAKER_OUT": "GTIA_SOUND",
     "SEROUT_IN": "SIO_TXD_RAW", "SEROUT_OUT": "SIO_TXD",
+    # the scout's part 1: the inputs on their way into POKEY, the PIA and GTIA
+    "KBD_SCAN": "KEYBOARD_SCAN_INT", "KBD_IN": "KEYBOARD_RESPONSE", "KBD_OUT": "KEYBOARD_RESPONSE_F",
+    "STICK_IN": "PORTA_IN", "STICK_OUT": "PORTA_IN_F",
+    "CONSOL_IN": "CONSOL_IN", "CONSOL_OUT": "CONSOL_IN_F",
+    "TRIG_IN": "GTIA_TRIG_MERGED", "TRIG_OUT": "GTIA_TRIG_F",
 }
-FAULT1_PORTS = 36  # the brief's count: 22 before Part B's Task 6, and its 14
+FAULT1_PORTS = 45  # the brief's count: 22 before Part B's Task 6, its 14, and the scout's part 1's 9
 
 # The lines that stay raw (ruling PB12: seven). Each is also one of its signal's uses in USES.
 RDY_RAW = "rdy_out <= antic_rdy;"
@@ -496,6 +510,27 @@ USES = {
     "SIO_TXD_RAW": [("pokeym", "SIO_OUT1", "SIO_TXD_RAW"),
                     ("fault1", "SEROUT_IN", "SIO_TXD_RAW")],
     "SIO_TXD": [("fault1", "SEROUT_OUT", "SIO_TXD")],
+    # the scout's part 1: each input into its chip through the block only
+    "KEYBOARD_SCAN_INT": [("pokeym", "KEYBOARD_SCAN", "KEYBOARD_SCAN_INT"),
+                          ("fault1", "KBD_SCAN", "KEYBOARD_SCAN_INT"),
+                          (None, None, "KEYBOARD_SCAN <= KEYBOARD_SCAN_INT;")],
+    "KEYBOARD_SCAN": [(None, None, "KEYBOARD_SCAN <= KEYBOARD_SCAN_INT;")],
+    "KEYBOARD_RESPONSE": [("fault1", "KBD_IN", "KEYBOARD_RESPONSE")],
+    "KEYBOARD_RESPONSE_F": [("fault1", "KBD_OUT", "KEYBOARD_RESPONSE_F"),
+                            ("pokeym", "KEYBOARD_RESPONSE", "KEYBOARD_RESPONSE_F")],
+    "PORTA_IN": [("fault1", "STICK_IN", "PORTA_IN")],
+    "PORTA_IN_F": [("fault1", "STICK_OUT", "PORTA_IN_F"),
+                   ("pia1", "PORTA_IN", "PORTA_IN_F")],
+    "CONSOL_IN": [(None, None, "CONSOL_IN <= '1'&CONSOL_OPTION&CONSOL_SELECT&CONSOL_START;"),
+                  ("fault1", "CONSOL_IN", "CONSOL_IN")],
+    "CONSOL_IN_F": [("fault1", "CONSOL_OUT", "CONSOL_IN_F"),
+                    ("gtia1", "CONSOL_IN", "CONSOL_IN_F")],
+    "GTIA_TRIG_MERGED": [(None, None, "GTIA_TRIG_MERGED <= (others=>'0');"),
+                         (None, None, "GTIA_TRIG_MERGED <= (cart_trig3_out and GTIA_TRIG(3)) & GTIA_TRIG(2 downto 0);"),
+                         (None, None, "GTIA_TRIG_MERGED <= GTIA_TRIG(3 downto 0);"),
+                         ("fault1", "TRIG_IN", "GTIA_TRIG_MERGED")],
+    "GTIA_TRIG_F": [("fault1", "TRIG_OUT", "GTIA_TRIG_F"),
+                    ("gtia1", "TRIG", "GTIA_TRIG_F")],
 }
 # Atari800.sv: the vector's two ends, each on exactly one line (the pattern), and the formal nowhere else
 SV_ONCE = [
@@ -784,6 +819,7 @@ CHIP_ORDER = [
     "GTIA collisions dead", "VCOUNT stuck at 0", "VCOUNT stuck at 200", "VCOUNT tops at 128",
     "Cart byte varies",
     "PIA A1 at 0 from 30s", "PIA A1 at 1 from 30s",
+    "ANTIC not there", "GTIA not there",
 ]
 
 # fault_inject.vhd's CHIP_<NAME> -> the label its code must have.
@@ -812,6 +848,8 @@ CHIP_LABELS = {
     "CHIP_CART_BYTE": "Cart byte varies",
     "CHIP_PIA_A1_0_LATE": "PIA A1 at 0 from 30s",
     "CHIP_PIA_A1_1_LATE": "PIA A1 at 1 from 30s",
+    "CHIP_ANTIC_OUT": "ANTIC not there",
+    "CHIP_GTIA_OUT": "GTIA not there",
 }
 
 # The Faults page, spec 6's lines as fixed copy (CONF_STR entries, in order).
@@ -1205,7 +1243,7 @@ FLT_PY = "sim/flt.py"
 TB_INJECT = "sim/tb_fault_inject.vhd"
 TB_FILE = "sim/tb_fault_file.vhd"
 F_CONST = re.compile(r"^\s*constant\s+F_(\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
-FLT_CONST = re.compile(r"^\s*constant\s+(FLT_(?:VERSION|BODY_LEN|FILE_LEN))\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
+FLT_CONST = re.compile(r"^\s*constant\s+(FLT_(?:VERSION|V1_BYTES|BODY_LEN|FILE_LEN))\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
 FLT_MAGIC = re.compile(r'^\s*constant\s+FLT_MAGIC\s*:\s*std_logic_vector\s*\(\s*31\s+downto\s+0\s*\)\s*:=\s*'
                        r'x"([0-9A-F]{8})"\s*;', re.I)
 VHDL_NUMBER = re.compile(r"16#([0-9A-F]+)#|\b(\d+)\b", re.I)
@@ -1274,25 +1312,30 @@ def check_flt():
         if cname not in names:
             problems.append(f"{name}:{n}: F_{cname} = {value} has no entry in {FLT_PY}'s FIELDS")
 
-    # FIELDS tiles the field bytes, in order; a field ends where the core's next one starts
+    # FIELDS and RESERVED tile the body, in order; a field ends where the core's next one or a reserved byte starts
     at = 0
     for fname, idx, length, mask in flt.FIELDS:
+        while at in flt.RESERVED:
+            at += 1
         if idx != at or length < 1:
-            problems.append(f"{FLT_PY}: {fname} is at {idx} with {length} byte(s); the fields before it end at {at}")
+            problems.append(f"{FLT_PY}: {fname} is at {idx} with {length} byte(s); the bytes before it end at {at}")
         if not 0 < mask < 1 << (8 * max(length, 1)):
             problems.append(f"{FLT_PY}: {fname}'s mask ${mask:X} doesn't fit {length} byte(s), or is 0")
         at = idx + length
-    if at != flt.FIELD_BYTES:
-        problems.append(f"{FLT_PY}: FIELDS ends at byte {at}, not FIELD_BYTES = {flt.FIELD_BYTES}")
-    by_idx = sorted(v[0] for v in consts.values())
+    while at in flt.RESERVED:
+        at += 1
+    if at != flt.BODY_LEN:
+        problems.append(f"{FLT_PY}: FIELDS and RESERVED end at byte {at}, not BODY_LEN = {flt.BODY_LEN}")
+    stops = sorted([v[0] for v in consts.values()] + list(flt.RESERVED))
     for fname, idx, length, mask in flt.FIELDS:
-        later = [i for i in by_idx if i > idx]
-        end = later[0] if later else flt.FIELD_BYTES
+        later = [i for i in stops if i > idx]
+        end = later[0] if later else flt.BODY_LEN
         if fname in consts and consts[fname][0] == idx and idx + length != end:
-            problems.append(f"{FLT_PY}: {fname} has {length} byte(s), but {name}'s next field starts at {end}")
+            problems.append(f"{FLT_PY}: {fname} has {length} byte(s), but the next field or reserved byte starts at {end}")
 
     # the header's constants
-    for cname, mine in (("FLT_VERSION", flt.VERSION), ("FLT_BODY_LEN", flt.BODY_LEN), ("FLT_FILE_LEN", flt.FILE_LEN)):
+    for cname, mine in (("FLT_VERSION", flt.VERSION), ("FLT_V1_BYTES", flt.V1_BYTES), ("FLT_BODY_LEN", flt.BODY_LEN),
+                        ("FLT_FILE_LEN", flt.FILE_LEN)):
         if cname not in seen:
             problems.append(f"{name}: no 'constant {cname} : natural := <n>;'")
         elif seen[cname][0] != mine:
@@ -1301,8 +1344,8 @@ def check_flt():
         problems.append(f"{name}: no 'constant FLT_MAGIC : std_logic_vector(31 downto 0) := x\"........\";'")
     elif magic[0] != flt.MAGIC:
         problems.append(f"{name}:{magic[1]}: FLT_MAGIC's bytes are {magic[0]!r}, {FLT_PY}'s MAGIC is {flt.MAGIC!r}")
-    if flt.FILE_LEN - flt.BODY_LEN != flt.HEADER_LEN or flt.FIELD_BYTES > flt.BODY_LEN:
-        problems.append(f"{FLT_PY}: FILE_LEN, BODY_LEN, HEADER_LEN and FIELD_BYTES don't fit together")
+    if flt.FILE_LEN - flt.BODY_LEN != flt.HEADER_LEN or flt.V1_BYTES > flt.BODY_LEN:
+        problems.append(f"{FLT_PY}: FILE_LEN, BODY_LEN, HEADER_LEN and V1_BYTES don't fit together")
 
     # all 40 masks against the table byte_mask is held to
     may_set = vhdl_table(TB_INJECT, "MAY_SET", 40, problems)
@@ -1331,7 +1374,7 @@ def check_flt():
         if not flt.check(mine)[0]:
             problems.append(f"{FLT_PY}: check() refuses its own {table}: {flt.check(mine)[1]}")
 
-    return not problems, f"{flt.FIELD_BYTES} bytes, {len(flt.FIELDS)} fields", problems
+    return not problems, f"{flt.BODY_LEN} bytes, {len(flt.FIELDS)} fields, {len(flt.RESERVED)} reserved", problems
 
 
 QIP = "files800.qip"
@@ -1351,7 +1394,7 @@ FAULT_CONFIG_MAP = {
 # `else: the wire is declared inside the `ifdef only, and any line of an `else that names it fails
 LOAD_WIRES = [
     ("fault_file_sel", "wire fault_file_sel = ioctl_index == 8'd1;", "wire fault_file_sel = 1'b0;"),
-    ("ffile_faults", "wire [223:0] ffile_faults;", None),
+    ("ffile_faults", "wire [319:0] ffile_faults;", None),
     ("finfo_req", "wire finfo_req;", "wire finfo_req = 1'b0;"),
     ("finfo", "wire [7:0] finfo;", "wire [7:0] finfo = 8'd0;"),
     ("faudio_mute", "wire faudio_mute;", "wire faudio_mute = 1'b0;"),

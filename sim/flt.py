@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The reference writer and reader of a faults file (.flt, version 1) for
-the Atari800_Faults test core.
+"""The reference writer and reader of a faults file (.flt, version 1 or 2)
+for the Atari800_Faults test core.
 
     python sim/flt.py make <out.flt> [NAME=value ...] [--raw offset=value ...]
     python sim/flt.py show <file>
@@ -14,7 +14,7 @@ make  writes a file with the named fields set and every other field 0. A
       canonical (see why_not_canonical()). Each --raw then sets one byte of
       the finished file, at a file offset 0-47, to a value 0-255, with no
       check and without changing the sum: it is how a wrong file is made
-      on purpose (bad-version.flt is "--raw 4=2"; ruling PB18). A field or
+      on purpose (bad-version.flt is "--raw 4=3"; ruling PB18). A field or
       a --raw offset given twice is refused. If --raw makes a file the
       core takes that is not canonical, make prints the "not canonical:
       ..." line after the file's own. Its exit code: 0 for a file written;
@@ -28,15 +28,20 @@ show  prints what the core would do with the file (check()) and the fields
 
 The format (the table is in rtl/common/a8core/fault_inject.vhd, and
 sim/check_static.py's flt check holds this file to it): 48 bytes. An
-8-byte header: "A8FL", the version (1), the body length (40), and the
-16-bit sum of the 40 body bytes, low byte first. Then the body: the 28
-field bytes of FIELDS, which are the core's 224-bit fault vector byte for
-byte, and 12 reserved bytes that must be 0. Every field's 0 is "no fault".
+8-byte header: "A8FL", the version (1 or 2), the body length (40), and the
+16-bit sum of the 40 body bytes, low byte first. Then the body, the core's
+320-bit fault vector byte for byte: the fields of FIELDS and the RESERVED
+bytes, which must be 0. Version 1 has the fields in bytes 0-27 alone (its
+28-39 must be 0); version 2 adds the inputs (bytes 28-32 and 34, the fault
+scout's part 1). pack() writes version 1 when bytes 28-39 are all 0, so an
+older core reads the file too, and version 2 otherwise. Every field's 0 is
+"no fault".
 
 check() applies the core's own rules (rtl/fault_file.vhd): the core
-refuses a file whole unless it is 48 bytes with the right magic, version,
-body length and sum and with no bit outside a byte's mask. A file of no
-bytes is not refused: it means "no faults".
+refuses a file whole unless it is 48 bytes with the right magic, version
+(1 or 2), body length and sum, with no bit outside a byte's mask and, in
+version 1, bytes 28-39 all 0. A file of no bytes is not refused: it means
+"no faults".
 
 The writer is stricter than the core (rulings PB24, PB25, PB26). The core
 takes any file that passes check(), and applies whatever it says. pack()
@@ -50,11 +55,12 @@ mkfaults.py copies these rules.
 import sys
 
 MAGIC = b"A8FL"
-VERSION = 1
+VERSION = 2                        # the newest; the core reads 1 too
+V1_BYTES = 28                      # a version-1 file's field bytes; its 28-39 must be 0
 BODY_LEN = 40
 FILE_LEN = 48
 HEADER_LEN = FILE_LEN - BODY_LEN   # the body's file offset
-FIELD_BYTES = 28                   # the body's field bytes; the rest are reserved
+RESERVED = (33, 35, 36, 37, 38, 39)  # body bytes that must be 0 (the scout's part 2)
 
 # (name, idx, length, mask): the body byte it starts at, its bytes, and the
 # bits it may set (a field of more than one byte: low byte first). In the
@@ -85,6 +91,13 @@ FIELDS = [
     ("RAM_FLAKY_AT",   24, 1, 0x0F),
     ("RAM_FLAKY",      25, 1, 0xFF),
     ("RAM_FLAKY_START", 26, 2, 0xFFFF),
+    # version 2: the inputs
+    ("STICK_HELD",     28, 1, 0xFF),     # PORTA's lines held: 0-3 stick 1 up, down, left, right; 4-7 stick 2
+    ("STICK_WORN",     29, 1, 0xFF),     # those lines' contacts open at random while pressed
+    ("GTIA_IN",        30, 1, 0x3F),     # 0-2 START, SELECT, OPTION held; 3 console keys dead; 4-5 fire 1, 2 held
+    ("KEY_HELD",       31, 1, 0xBF),     # bit 7 on, bits 5:0 the KBCODE held
+    ("KEY_KR2",        32, 1, 0x0F),     # 0-2 SHIFT, CONTROL, BREAK held; 3 the keyboard dead
+    ("WORN_MS",        34, 1, 0xFF),     # a worn contact's level lasts n ms (0, 1: 1 ms)
 ]
 BY_NAME = {name: (idx, length, mask) for name, idx, length, mask in FIELDS}
 
@@ -102,6 +115,7 @@ NEEDS = [
     ("PIA_LATE", "PIA_SEL", 0x08),          # A1 held
     ("CART_BYTE", "FLAGS1", 0x40),          # B_CART_BYTE
     ("RAM_FLAKY_START", "RAM_FLAKY_AT", 0x0F),
+    ("WORN_MS", "STICK_WORN", 0xFF),
 ]
 # Ruling PB26: a data bit can't be stuck at 0 and at 1.
 STUCK_PAIRS = [
@@ -113,7 +127,7 @@ STUCK_PAIRS = [
 
 
 def body_masks():
-    """The 40 body bytes' masks: FIELDS byte by byte, then 0 for the reserved ones."""
+    """The 40 body bytes' masks (version 2): FIELDS byte by byte, 0 for the reserved ones."""
     masks = [0] * BODY_LEN
     for _, idx, length, mask in FIELDS:
         for k in range(length):
@@ -141,6 +155,10 @@ def why_not_canonical(fields):
       of the four pairs: tb_fault_inject's vector_direct and stuck_pairs.
       Across pairs the bus's is applied last, so the bus's "at 0" beats a
       source's "at 1"; that is no conflict and is legal.)
+    - version 2: KEY_HELD's code without its on bit (bit 7) holds nothing;
+      WORN_MS without STICK_WORN; a key, SHIFT, CONTROL or BREAK held with
+      the keyboard dead, or a console key held with the console keys dead:
+      dead wins in the core, so the held part does nothing.
     """
     sel = fields.get("PIA_SEL", 0)
     if sel & 0x03 == 0x01 or sel & 0x0C == 0x04:
@@ -159,6 +177,13 @@ def why_not_canonical(fields):
         both = fields.get(low, 0) & fields.get(high, 0)
         if both:
             return f"{low} and {high} share bit(s) ${both:02X}: stuck at 0 and at 1"
+    key, kr2, gin = fields.get("KEY_HELD", 0), fields.get("KEY_KR2", 0), fields.get("GTIA_IN", 0)
+    if key and not key & 0x80:
+        return f"KEY_HELD = ${key:02X} without bit 7: no key held"
+    if kr2 & 0x08 and (kr2 & 0x07 or key):
+        return "the keyboard dead with a key, SHIFT, CONTROL or BREAK held: dead wins"
+    if gin & 0x08 and gin & 0x07:
+        return "the console keys dead with START, SELECT or OPTION held: dead wins"
     return None
 
 
@@ -180,7 +205,8 @@ def pack(fields, raw=None):
     why = why_not_canonical(fields)
     if why:
         raise ValueError(f"not canonical: {why}")
-    data = bytearray(MAGIC + bytes([VERSION, BODY_LEN]) + (sum(body) & 0xFFFF).to_bytes(2, "little") + body)
+    version = 2 if any(body[V1_BYTES:]) else 1
+    data = bytearray(MAGIC + bytes([version, BODY_LEN]) + (sum(body) & 0xFFFF).to_bytes(2, "little") + body)
     for offset, value in (raw or {}).items():
         if not 0 <= offset < FILE_LEN or not 0 <= value <= 0xFF:
             raise ValueError(f"raw {offset}={value}: the offset is 0-{FILE_LEN - 1} and the value 0-255")
@@ -196,19 +222,21 @@ def check(data):
         return False, f"refused: {len(data)} bytes, not {FILE_LEN}"
     if data[0:4] != MAGIC:
         return False, f"refused: the magic is {data[0:4].hex(' ').upper()}, not {MAGIC.hex(' ').upper()} (A8FL)"
-    if data[4] != VERSION:
-        return False, f"refused: version {data[4]}, not {VERSION}"
+    if data[4] not in (1, VERSION):
+        return False, f"refused: version {data[4]}, not 1 or {VERSION}"
     if data[5] != BODY_LEN:
         return False, f"refused: body length {data[5]}, not {BODY_LEN}"
     body = data[HEADER_LEN:]
     for i, (b, mask) in enumerate(zip(body, body_masks())):
+        if b and data[4] == 1 and i >= V1_BYTES:
+            return False, f"refused: file offset {HEADER_LEN + i} (body byte {i}) is ${b:02X}: reserved in version 1"
         if b & ~mask:
-            what = "a reserved byte" if i >= FIELD_BYTES else f"may set ${mask:02X}"
+            what = "a reserved byte" if not mask else f"may set ${mask:02X}"
             return False, f"refused: file offset {HEADER_LEN + i} (body byte {i}) is ${b:02X}: {what}"
     want = int.from_bytes(data[6:8], "little")
     if sum(body) & 0xFFFF != want:
         return False, f"refused: the body's sum is ${sum(body) & 0xFFFF:04X}, the header says ${want:04X}"
-    if not any(body[:FIELD_BYTES]):
+    if not any(body):
         return True, "accepted: no faults"
     return True, "accepted"
 
@@ -307,7 +335,7 @@ def wrong_files():
     again = pack(REFERENCE, {6: 0x58, 7: 0x01})   # the sum of two bodies
     return [
         ("refused_magic", pack(REFERENCE, {0: 0x40}), "magic"),
-        ("refused_version", pack(REFERENCE, {4: 2}), "version"),
+        ("refused_version", pack(REFERENCE, {4: 3}), "version"),
         ("refused_length", pack(REFERENCE, {5: 39}), "body length"),
         ("refused_short", ref[:47], "47 bytes"),
         ("refused_long", ref + b"\x00", "49 bytes"),
@@ -330,15 +358,20 @@ def selftest():
             return
         raise AssertionError(f"pack({fields}) wasn't refused")
 
-    # the fields tile the 28 bytes, in order
+    # the fields and the reserved bytes tile the 40 bytes, in order; version 1's end at 28
     at = 0
     for name, idx, length, mask in FIELDS:
+        while at in RESERVED:
+            at += 1
         assert idx == at, f"{name} starts at {idx}, expected {at}"
         assert 0 < mask < 1 << (8 * length), f"{name}'s mask doesn't fit its {length} byte(s)"
         at += length
-    assert at == FIELD_BYTES and len(FIELDS) == 25 and len(BY_NAME) == 25
-    assert len(body_masks()) == BODY_LEN and not any(body_masks()[FIELD_BYTES:])
-    assert HEADER_LEN == 8 and len(MAGIC) == 4
+        assert at != V1_BYTES or name == "RAM_FLAKY_START"
+    while at in RESERVED:
+        at += 1
+    assert at == BODY_LEN and len(FIELDS) == 31 and len(BY_NAME) == 31
+    assert len(body_masks()) == BODY_LEN and not any(body_masks()[i] for i in RESERVED)
+    assert HEADER_LEN == 8 and len(MAGIC) == 4 and VERSION == 2
 
     # the two files of the plan, byte for byte
     assert len(REFERENCE_BYTES) == FILE_LEN and len(NONE_BYTES) == FILE_LEN
@@ -359,16 +392,19 @@ def selftest():
     ok, why = check(pack(REFERENCE, {7: 0x01}))   # the sum's high byte alone
     assert not ok and "sum" in why, why
 
-    # every bit of the body alone, the sum right: accepted if the mask has it
+    # every bit of the body alone, the sum right: accepted if the mask has it (version 2);
+    # in version 1, refused in bytes 28-39 whatever the mask
     masks = body_masks()
     for i in range(BODY_LEN):
         for bit in range(8):
-            data = pack({}, {HEADER_LEN + i: 1 << bit, 6: 1 << bit})
+            data = pack({}, {HEADER_LEN + i: 1 << bit, 6: 1 << bit, 4: 2})
             assert check(data)[0] == bool(masks[i] & (1 << bit)), f"body byte {i} bit {bit}"
+            data = pack({}, {HEADER_LEN + i: 1 << bit, 6: 1 << bit})
+            assert check(data)[0] == (bool(masks[i] & (1 << bit)) and i < V1_BYTES), f"version 1: body byte {i} bit {bit}"
     # every mask at once (made raw: it isn't canonical): the sum needs its high byte
     full = {name: mask for name, _, _, mask in FIELDS}
     raw = {HEADER_LEN + i: m for i, m in enumerate(masks)}
-    raw.update({6: sum(masks) & 0xFF, 7: sum(masks) >> 8})
+    raw.update({6: sum(masks) & 0xFF, 7: sum(masks) >> 8, 4: 2})
     data = pack({}, raw)
     assert sum(masks) > 0xFF and check(data) == (True, "accepted")
     assert unpack(data) == full and why_not_canonical(full)
@@ -428,6 +464,29 @@ def selftest():
     assert check(data) == (True, "accepted") and "BUS_STUCK0" in why_not_canonical(unpack(data))
     assert why_not_canonical(unpack(REFERENCE_BYTES)) is None and why_not_canonical(unpack(NONE_BYTES)) is None
 
+    # version 2 (the inputs): pack writes 2 only when a byte 28-39 is set; the same body as
+    # version 1 is the same file but for its version byte; the new rules
+    data = pack({"STICK_HELD": 0x01})
+    assert data[4] == 2 and data[8 + 28] == 1 and check(data) == (True, "accepted")
+    assert pack(REFERENCE)[4] == 1 and pack({})[4] == 1
+    assert check(pack(REFERENCE, {4: 2})) == (True, "accepted")
+    ok, why = check(pack({"STICK_HELD": 0x01}, {4: 1}))
+    assert not ok and "reserved in version 1" in why, why
+    ok, why = check(pack({}, {8 + 33: 1, 6: 1, 4: 2}))
+    assert not ok and why.endswith("a reserved byte"), why
+    for name, value in (("GTIA_IN", 0x37), ("KEY_HELD", 0xBF), ("KEY_KR2", 0x07), ("STICK_HELD", 0xFF)):
+        assert check(pack({name: value}))[0], name
+    pack({"KEY_KR2": 0x08})
+    pack({"GTIA_IN": 0x08 | 0x30})                        # the console keys dead, fire held: no conflict
+    pack({"STICK_WORN": 0x0F, "WORN_MS": 20, "STICK_HELD": 0x01})
+    refuses({"GTIA_IN": 0x40}, "outside its mask")
+    refuses({"KEY_HELD": 0x40}, "outside its mask")
+    refuses({"KEY_HELD": 0x21}, "without bit 7")
+    refuses({"WORN_MS": 20}, "WORN_MS set without STICK_WORN")
+    refuses({"KEY_KR2": 0x09}, "the keyboard dead")
+    refuses({"KEY_KR2": 0x08, "KEY_HELD": 0xA1}, "the keyboard dead")
+    refuses({"GTIA_IN": 0x09}, "the console keys dead")
+
     # the commands' exit codes: show 0, 1, 2, 3; make refuses a field or a --raw offset given twice
     import contextlib
     import io
@@ -439,7 +498,7 @@ def selftest():
         with open(name, "rb") as f:
             assert f.read() == REFERENCE_BYTES
         assert cmd_show([name]) == 0
-        assert cmd_make([name, "FLAGS0=0x90", "--raw", "4=2"]) == 0 and cmd_show([name]) == 1
+        assert cmd_make([name, "FLAGS0=0x90", "--raw", "4=3"]) == 0 and cmd_show([name]) == 1
         # make --raw says so when the file it was told to write is not canonical; still exit 0
         assert cmd_make([name, "--raw", "11=30", "--raw", "6=30"]) == 0
         assert out.getvalue().endswith("accepted\n    not canonical: PIA_LATE set without PIA_SEL & $08: nothing uses it\n")
@@ -463,8 +522,8 @@ def selftest():
         assert cmd_make([name, "PIA_LATE=30"]) == 2 and not os.path.exists(name)
 
     # raw: no check, no new sum
-    bad = pack(REFERENCE, {4: 2})
-    assert bad[:4] + bad[5:] == REFERENCE_BYTES[:4] + REFERENCE_BYTES[5:] and bad[4] == 2
+    bad = pack(REFERENCE, {4: 3})
+    assert bad[:4] + bad[5:] == REFERENCE_BYTES[:4] + REFERENCE_BYTES[5:] and bad[4] == 3
     refuses_raw = [{48: 0}, {-1: 0}, {0: 256}]
     for raw in refuses_raw:
         try:

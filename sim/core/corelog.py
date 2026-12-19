@@ -3,7 +3,7 @@ from ANTIC's fetches, serial lines from the SIO_OUT pin and from SEROUT, and rep
 
 The raw log, one event a line, decimal fields; c is the Atari cycle from the reset's release:
     R k                    the reset released at clk_sys count k
-    F b0 ... b27           the latched fault vector's 28 bytes (fault_config's CONFIG)
+    F b0 ... b39           the latched fault vector's 40 bytes (fault_config's CONFIG; 28 before .flt v2)
     E c pc                 the cartridge's entry: the first opcode fetch in $A000-$BFFF
     W c addr data taken    a CPU write to $D000-$D7FF; taken: the chip's faulted write enable
     D c addr raw seen      a CPU read in the reads range: the bus byte and what the CPU got

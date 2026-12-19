@@ -34,7 +34,8 @@
 --   no_popup       none since the last check
 --   faults(v)      FILE_FAULTS = v (NONE is all zero)
 --   REF            the plan's reference file, 48 bytes; REF_VEC its vector
---   file_of(v)     the 48 bytes of a right file whose 28 field bytes are v
+--   file_of(v)     the 48 bytes of a right file whose 40 body bytes are v:
+--                  version 1 if its bytes 28-39 are 0, else version 2
 --   patch(b, at, val), fix_sum(b)   b with byte at = val; b with bytes 6-7
 --                  the sum of bytes 8-47
 -- Cases marked "(addition)" go beyond the brief. other_traffic is ruling
@@ -69,7 +70,7 @@ architecture sim of tb_fault_file is
 	signal download    : std_logic := '0';
 	signal wr          : std_logic := '0';
 	signal data        : std_logic_vector(7 downto 0) := x"00";
-	signal file_faults : std_logic_vector(223 downto 0);
+	signal file_faults : std_logic_vector(319 downto 0);
 	signal info_req    : std_logic;
 	signal info        : std_logic_vector(7 downto 0);
 
@@ -144,8 +145,11 @@ architecture sim of tb_fault_file is
 	function file_of(v : fault_vec) return bytes is
 		variable r : bytes(0 to 47) := NONE_FILE;
 	begin
-		for i in 0 to 27 loop
+		for i in 0 to 39 loop
 			r(8 + i) := to_integer(unsigned(fbyte(v, i)));
+			if i >= FLT_V1_BYTES and r(8 + i) /= 0 then
+				r(4) := 2;
+			end if;
 		end loop;
 		return fix_sum(r);
 	end file_of;
@@ -158,7 +162,7 @@ architecture sim of tb_fault_file is
 	function all_masks return fault_vec is
 		variable v : fault_vec;
 	begin
-		for i in 0 to 27 loop
+		for i in 0 to 39 loop
 			v(8 * i + 7 downto 8 * i) := byte_mask(i);
 		end loop;
 		return v;
@@ -343,8 +347,8 @@ begin
 		-- the helpers against the plan's two files
 		assert file_of(NONE) = NONE_FILE report "file_of(NONE) is not none.flt" severity failure;
 		assert file_of(REF_VEC) = REF report "file_of(the reference vector) is not the reference file" severity failure;
-		assert FLT_FILE_LEN = 48 and FLT_BODY_LEN = 40 and FLT_VERSION = 1
-			report "the FLT_ constants are not 48, 40 and 1" severity failure;
+		assert FLT_FILE_LEN = 48 and FLT_BODY_LEN = 40 and FLT_VERSION = 2 and FLT_V1_BYTES = 28
+			report "the FLT_ constants are not 48, 40, 2 and 28" severity failure;
 		for i in 0 to 3 loop
 			assert REF(i) = to_integer(unsigned(FLT_MAGIC(8 * i + 7 downto 8 * i)))
 				report "REF's magic is not FLT_MAGIC" severity failure;
@@ -461,8 +465,9 @@ begin
 
 		---------------------------------------------------------------
 		start_case("refused_version");
-		refused_file(patch(REF, 4, 2));
+		refused_file(patch(REF, 4, 3));   -- (version 2 is read since the scout's part 1)
 		refused_file(patch(REF, 4, 0));   -- (addition)
+		refused_file(patch(REF, 4, 16#82#));
 
 		---------------------------------------------------------------
 		start_case("refused_length");
@@ -493,6 +498,12 @@ begin
 		refused_file(patch(patch(patch(REF, 9, 16#80#), 6, 16#2C#), 7, 16#01#));
 		refused_file(patch(patch(REF, 36, 16#01#), 6, 16#AD#));
 		refused_file(fix_sum(patch(REF, 47, 16#80#)));   -- (addition) the last reserved byte
+		-- version 2's reserved bytes: 33 (file offset 41) and 35-39 (43-47)
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 41, 16#01#)));
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 43, 16#01#)));
+		-- a version-2 bit outside its mask: F_GTIA_IN's bit 6, F_KEY_HELD's bit 6
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 8 + F_GTIA_IN, 16#40#)));
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 8 + F_KEY_HELD, 16#40#)));
 
 		---------------------------------------------------------------
 		-- ruling PB5. The reference file, zero bytes up to a wrap, and
@@ -535,7 +546,7 @@ begin
 		for i in 0 to 39 loop
 			m := byte_mask(i);
 			for b in 0 to 7 loop
-				send(fix_sum(patch(NONE_FILE, 8 + i, 2 ** b)), 0);
+				send(fix_sum(patch(patch(NONE_FILE, 4, 2), 8 + i, 2 ** b)), 0);
 				if m(b) = '1' then
 					popup(LOADED);
 					v := NONE;
@@ -547,6 +558,29 @@ begin
 				end if;
 			end loop;
 		end loop;
+
+		---------------------------------------------------------------
+		-- the scout's part 1: a version-1 file's bytes 28-39 are reserved,
+		-- whatever version 2 lets them hold; version 1 and 2 headers both
+		-- load the same version-1 body
+		start_case("versions");
+		for i in FLT_V1_BYTES to 39 loop
+			refused_file(fix_sum(patch(NONE_FILE, 8 + i, 1)), 0);
+		end loop;
+		send(patch(REF, 4, 2));
+		popup(LOADED);
+		faults(REF_VEC);
+		send(REF);
+		popup(LOADED);
+		faults(REF_VEC);
+		-- the inputs: a version-2 file, and its fields arrive in place
+		v := with_byte(with_byte(with_byte(NONE, F_STICK_HELD, 16#0F#), F_KEY_HELD, 16#A1#), F_WORN_MS, 20);
+		assert file_of(v)(4) = 2 report "versions: file_of(the inputs) is not version 2" severity failure;
+		send(file_of(v));
+		popup(LOADED);
+		faults(v);
+		areset_pulse;
+		popup(ACTIVE);
 
 		---------------------------------------------------------------
 		-- (addition) every bit a file may set, at once: the sum is over 255
@@ -658,7 +692,7 @@ begin
 		areset <= '1';
 		download <= '1';
 		load_tick;
-		send_bytes(patch(REF, 4, 2), 0);
+		send_bytes(patch(REF, 4, 3), 0);
 		no_popup;
 		download <= '0';
 		areset <= '0';
@@ -699,7 +733,7 @@ begin
 		areset <= '1';
 		download <= '1';
 		load_tick;
-		send_bytes(patch(REF, 4, 2), 0);
+		send_bytes(patch(REF, 4, 3), 0);
 		no_popup;
 		download <= '0';
 		tick;
@@ -742,7 +776,7 @@ begin
 		faults(NONE);
 		areset_pulse;
 		no_popup;
-		refused_file(patch(REF, 4, 2));
+		refused_file(patch(REF, 4, 3));
 		download <= '1';
 		load_tick;
 		end_download;

@@ -11,9 +11,11 @@
 -- or bundled with anything sold.
 ---------------------------------------------------------------------------
 -- The file (fault_inject_pkg has the table; sim/flt.py writes one): 48
--- bytes. "A8FL", the version (1), the body length (40), the 16-bit sum of
--- the body, low byte first; then the 40 body bytes: the 28 field bytes of
--- the fault vector, and 12 reserved bytes that must be 0.
+-- bytes. "A8FL", the version (1 or 2), the body length (40), the 16-bit
+-- sum of the body, low byte first; then the 40 body bytes: the fault
+-- vector, byte for byte. Version 1 has 28 field bytes and 12 reserved
+-- ones that must be 0; version 2 adds the inputs in 28-32 and 34 (33 and
+-- 35-39 still reserved), so this core reads both.
 --
 -- A download is the time DOWNLOAD is '1': Atari800.sv gives ioctl_download
 -- while ioctl_index is 1, so no other file's bytes are taken (WR is raw
@@ -24,17 +26,19 @@
 -- up, and stops at 63, so a long file can't wrap back into byte 0. The
 -- block counts the bytes itself and doesn't read ioctl_addr.
 --
--- A byte is bad if: at 0-3 it isn't the magic's byte; at 4 it isn't the
--- version; at 5 it isn't the body length; at 8-47 it has a bit outside
--- byte_mask(position - 8), which is 0 for the reserved bytes. Bytes 6-7
--- are kept as the expected sum, bytes 8-47 are added up, and bytes 8-35
--- go into the staging registers.
+-- A byte is bad if: at 0-3 it isn't the magic's byte; at 4 it isn't 1
+-- or 2 (the version); at 5 it isn't the body length; at 8-47 it has a bit
+-- outside byte_mask(position - 8), which is 0 for the reserved bytes; at
+-- 36-47 of a version-1 file it isn't 0. Bytes 6-7 are kept as the
+-- expected sum, bytes 8-47 are added up and go into the staging
+-- registers, ANDed with their mask (a reserved byte's registers are
+-- constant 0, and synthesis drops them).
 --
 -- At DOWNLOAD's fall:
 --   no byte came         an empty file: no faults. valid stays '0'.
 --                        Popup 3.
---   48 bytes, none bad,  accepted: valid <= '1'. Popup 1, or 3 if all 28
---   the sums agree       field bytes are 0.
+--   48 bytes, none bad,  accepted: valid <= '1'. Popup 1, or 3 if all 40
+--   the sums agree       body bytes are 0.
 --   anything else        refused <= '1'. Popup 2.
 -- FILE_FAULTS is the staging registers while valid is '1' and all 0
 -- otherwise: 0 from the first clock of a download until that download is
@@ -73,7 +77,7 @@ port (
 	DOWNLOAD    : in  std_logic;                        -- ioctl_download while ioctl_index = 1
 	WR          : in  std_logic;                        -- ioctl_wr
 	DATA        : in  std_logic_vector(7 downto 0);     -- ioctl_dout
-	FILE_FAULTS : out std_logic_vector(223 downto 0);   -- the accepted file's 28 field bytes; else all 0
+	FILE_FAULTS : out std_logic_vector(319 downto 0);   -- the accepted file's 40 body bytes; else all 0
 	INFO_REQ    : out std_logic;                        -- one clock; hps_io acts on its rising edge
 	INFO        : out std_logic_vector(7 downto 0)      -- 1 loaded, 2 refused, 3 no faults, 4 active
 );
@@ -95,9 +99,10 @@ architecture rtl of fault_file is
 	signal sum          : unsigned(15 downto 0) := (others => '0');  -- of bytes 8-47
 	signal sum_want     : unsigned(15 downto 0) := (others => '0');  -- bytes 6-7
 	signal bad          : std_logic := '0';                          -- a byte of this download was bad
+	signal v1           : std_logic := '0';                          -- this download is a version-1 file
 	signal valid        : std_logic := '0';                          -- the last download was accepted
 	signal refused      : std_logic := '0';                          -- the last download was refused
-	signal stage        : fault_vec := (others => '0');              -- bytes 8-35
+	signal stage        : fault_vec := (others => '0');              -- bytes 8-47, masked
 	signal req_reg      : std_logic := '0';
 	signal info_reg     : std_logic_vector(7 downto 0) := (others => '0');
 begin
@@ -144,8 +149,11 @@ begin
 						b := '1';
 					end if;
 				end loop;
-				if pos = 4 and unsigned(DATA) /= FLT_VERSION then
-					b := '1';
+				if pos = 4 then
+					if unsigned(DATA) = 0 or unsigned(DATA) > FLT_VERSION then
+						b := '1';
+					end if;
+					v1 <= not DATA(1);   -- 1 or 2 (any other refuses the file): bit 1 tells them apart
 				end if;
 				if pos = 5 and unsigned(DATA) /= FLT_BODY_LEN then
 					b := '1';
@@ -157,14 +165,15 @@ begin
 					sum_want(15 downto 8) <= unsigned(DATA);
 				end if;
 				if pos >= BODY_AT and pos < FLT_FILE_LEN then
-					if (DATA and not byte_mask(pos - BODY_AT)) /= x"00" then
+					if (DATA and not byte_mask(pos - BODY_AT)) /= x"00"
+					   or (v1 = '1' and pos >= BODY_AT + FLT_V1_BYTES and DATA /= x"00") then
 						b := '1';
 					end if;
 					s := s + unsigned(DATA);
 				end if;
-				for k in 0 to 27 loop
+				for k in 0 to FLT_BODY_LEN - 1 loop
 					if pos = BODY_AT + k then
-						stage(8 * k + 7 downto 8 * k) <= DATA;
+						stage(8 * k + 7 downto 8 * k) <= DATA and byte_mask(k);
 					end if;
 				end loop;
 				if c /= COUNT_MAX then

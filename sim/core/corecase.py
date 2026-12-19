@@ -12,15 +12,16 @@ CPS = 1789772.5                     # NTSC machine cycles a second (3.579545 MHz
 FRAME_CYCLES = 262 * 114            # one NTSC frame
 REC = dict(STATUS=1, CART=2, FLT=3, T0=4, KEY=5, SNAP=6, PC=7, READS=8, STOP=9, DMATEST=10, HEARTBEAT=11)
 
-# fault_inject.vhd:42-65: CHIP_<NAME>, lowercased, "_" as "-"
+# fault_inject.vhd:42-67: CHIP_<NAME>, lowercased, "_" as "-"
 CHIPS = {
     "none": 0, "os-d800-out": 1, "os-e000-out": 2, "os-f000-out": 3, "os-c000-flaky": 4,
     "os-d800-flaky": 5, "os-e000-flaky": 6, "os-f000-flaky": 7, "pokey-out": 8,
     "pokey-random-t1": 9, "pokey-t4": 10, "pia-ddr-ff": 11, "pia-out": 12, "pia-a0-0": 13,
     "pia-a0-1": 14, "pia-a1-0": 15, "pia-a1-1": 16, "gtia-coll": 17, "vcount-0": 18,
     "vcount-200": 19, "vcount-top128": 20, "cart-byte": 21, "pia-a1-0-late": 22, "pia-a1-1-late": 23,
+    "antic-out": 24, "gtia-out": 25,
 }
-CHIP_MAX = 23
+CHIP_MAX = 25
 
 # PS/2 set 2 codes (code, extended), as ps2_to_atari800.vhdl maps them: the console
 # keys F6 F7 F8 (:227-229), SPACE, RETURN, ESC and the letters and digits (:158-213).
@@ -98,7 +99,7 @@ def _code(table, name, what):
 
 def fault_status(fault=None, ramfault=None, bank=None, dbit=None, empty=None):
     """The Faults page's status bits: 127:123 chip, 122:121 RAM fault, 120:118 bank,
-    109:107 data bit, 117:116 empty reads. fault is None, a chip code "0"-"23", a CHIPS
+    109:107 data bit, 117:116 empty reads. fault is None, a chip code "0"-"25", a CHIPS
     name, or "0x" and a 16-bit CONFIG word (then the other four must be None)."""
     fields = {F_CHIP: 0, F_RAM: 0, F_BANK: 0, F_DBIT: 0, F_EMPTY: 0}
     if fault is not None and str(fault).lower().startswith("0x"):

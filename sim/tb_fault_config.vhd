@@ -22,7 +22,7 @@
 --                  the model keeps STATUS_IN (hps_io's status_req) and the
 --                  STATUS of that clock.
 --   chk_a(c, n)    at the next falling edge: dut_a's CONFIG = c (the
---                  224-bit fault vector; NO_FAULTS is all zero), n edges
+--                  320-bit fault vector; NO_FAULTS is all zero), n edges
 --                  so far, and STATUS_SET '1' for n clocks so far (one
 --                  per edge); chk_b, chk_c, chk_d the same
 --   SETTLE         every instance's SETTLE_CLKS: fault_ok rises once the
@@ -70,7 +70,7 @@ architecture sim of tb_fault_config is
 	-- dut_a: the load sequence
 	signal areset_a     : std_logic := '0';
 	signal status_a     : std_logic_vector(127 downto 0) := (others => '0');
-	signal config_a     : std_logic_vector(223 downto 0);
+	signal config_a     : std_logic_vector(319 downto 0);
 	signal status_in_a  : std_logic_vector(127 downto 0);
 	signal status_set_a : std_logic;
 	signal mask_a       : std_logic_vector(2 downto 0);
@@ -78,7 +78,7 @@ architecture sim of tb_fault_config is
 	-- dut_b: no_saved_fault
 	signal areset_b     : std_logic := '0';
 	signal status_b     : std_logic_vector(127 downto 0) := (others => '0');
-	signal config_b     : std_logic_vector(223 downto 0);
+	signal config_b     : std_logic_vector(319 downto 0);
 	signal status_in_b  : std_logic_vector(127 downto 0);
 	signal status_set_b : std_logic;
 	signal mask_b       : std_logic_vector(2 downto 0);
@@ -86,7 +86,7 @@ architecture sim of tb_fault_config is
 	-- dut_c: hps_send_order
 	signal areset_c     : std_logic := '0';
 	signal status_c     : std_logic_vector(127 downto 0) := (others => '0');
-	signal config_c     : std_logic_vector(223 downto 0);
+	signal config_c     : std_logic_vector(319 downto 0);
 	signal status_in_c  : std_logic_vector(127 downto 0);
 	signal status_set_c : std_logic;
 	signal mask_c       : std_logic_vector(2 downto 0);
@@ -94,7 +94,7 @@ architecture sim of tb_fault_config is
 	-- dut_d: mgl_stale_fall
 	signal areset_d     : std_logic := '0';
 	signal status_d     : std_logic_vector(127 downto 0) := (others => '0');
-	signal config_d     : std_logic_vector(223 downto 0);
+	signal config_d     : std_logic_vector(319 downto 0);
 	signal status_in_d  : std_logic_vector(127 downto 0);
 	signal status_set_d : std_logic;
 	signal mask_d       : std_logic_vector(2 downto 0);
@@ -102,11 +102,11 @@ architecture sim of tb_fault_config is
 	-- dut_e: the file and the menu together
 	signal areset_e     : std_logic := '0';
 	signal status_e     : std_logic_vector(127 downto 0) := (others => '0');
-	signal config_e     : std_logic_vector(223 downto 0);
+	signal config_e     : std_logic_vector(319 downto 0);
 	signal status_in_e  : std_logic_vector(127 downto 0);
 	signal status_set_e : std_logic;
 	signal mask_e       : std_logic_vector(2 downto 0);
-	signal file_e       : std_logic_vector(223 downto 0) := (others => '0');
+	signal file_e       : std_logic_vector(319 downto 0) := (others => '0');
 	signal xe_e         : std_logic := '0';
 	signal mute_e       : std_logic;
 	signal old_set_e    : std_logic := '0';
@@ -118,10 +118,10 @@ architecture sim of tb_fault_config is
 	signal download_f   : std_logic := '0';
 	signal wr_f         : std_logic := '0';
 	signal data_f       : std_logic_vector(7 downto 0) := (others => '0');
-	signal file_f       : std_logic_vector(223 downto 0);
+	signal file_f       : std_logic_vector(319 downto 0);
 	signal info_req_f   : std_logic;
 	signal info_f       : std_logic_vector(7 downto 0);
-	signal config_f     : std_logic_vector(223 downto 0);
+	signal config_f     : std_logic_vector(319 downto 0);
 	signal mute_f       : std_logic;
 	signal old_req_f    : std_logic := '0';
 	signal popups_f     : natural := 0;                                    -- INFO_REQ's rising edges
@@ -183,14 +183,14 @@ architecture sim of tb_fault_config is
 	-- a file with the audio mute alone
 	constant MUTE_VEC : fault_vec := with_byte(NO_FAULTS, F_FLAGS1, 2**B_AUDIO_MUTE);
 
-	-- byte i (0-47) of the .flt file that holds v: "A8FL", version 1,
-	-- body length 40, the body's 16-bit sum low byte first, the 28 field
-	-- bytes, 12 reserved zeros
+	-- byte i (0-47) of the .flt file that holds v: "A8FL", version 2,
+	-- body length 40, the body's 16-bit sum low byte first, the 40 body
+	-- bytes
 	function file_byte(v : fault_vec; i : natural) return std_logic_vector is
 		variable sum : natural := 0;
 		variable r   : natural := 0;
 	begin
-		for k in 0 to 27 loop
+		for k in 0 to 39 loop
 			sum := sum + to_integer(unsigned(fbyte(v, k)));
 		end loop;
 		if i < 4 then
@@ -203,7 +203,7 @@ architecture sim of tb_fault_config is
 			r := sum mod 256;
 		elsif i = 7 then
 			r := sum / 256;
-		elsif i < 36 then
+		else
 			return fbyte(v, i - 8);
 		end if;
 		return std_logic_vector(to_unsigned(r, 8));
@@ -657,13 +657,16 @@ begin
 		chk_mask(0, 8, "100");
 		chk_mask(0, 21, "100");
 		chk_mask(0, 23, "100");
+		chk_mask(0, 24, "100");       -- ANTIC not there (the scout's part 1)
+		chk_mask(0, 25, "100");       -- GTIA not there
+		chk_mask(0, 26, "000");       -- spare
 		-- (addition) every (ram, chip) pair against the three rules; F's
-		-- chip slot is "not None" as fault_inject reads it, codes 1-23 (FR10)
+		-- chip slot is "not None" as fault_inject reads it, codes 1-25 (FR10)
 		for ram in 0 to 3 loop
 			for chip in 0 to 31 loop
 				if ram /= 0 then want_d := '1'; else want_d := '0'; end if;
 				if ram = 1 or ram = 2 or (chip >= 4 and chip <= 7) then want_e := '1'; else want_e := '0'; end if;
-				if ram /= 0 or (chip >= 1 and chip <= 23) then want_f := '1'; else want_f := '0'; end if;
+				if ram /= 0 or (chip >= 1 and chip <= 25) then want_f := '1'; else want_f := '0'; end if;
 				chk_mask(ram, chip, want_f & want_e & want_d);
 			end loop;
 		end loop;

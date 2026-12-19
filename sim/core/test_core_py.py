@@ -160,7 +160,7 @@ class TestCaseInputs(unittest.TestCase):
         self.assertEqual(fault_status(None, empty="ff"), 2 << 116)
 
     def test_fault_refused(self):
-        for bad in (("0x0001",), ("0xC000",), ("24",)):
+        for bad in (("0x0001",), ("0xD000",), ("26",)):   # 24, 25: ANTIC, GTIA not there (the scout's part 1)
             self.assertRaises(ValueError, fault_status, *bad)
         self.assertRaises(ValueError, fault_status, "0x6000", "stuck0")
 

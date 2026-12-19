@@ -16,13 +16,13 @@
 -- no fault: 127:123 chip fault, 122:121 RAM fault, 120:118 RAM bank,
 -- 117:116 empty reads, 109:107 data bit.
 --
--- The latch: on each clock with ARESET '1', CONFIG takes a 224-bit fault
+-- The latch: on each clock with ARESET '1', CONFIG takes a 320-bit fault
 -- vector (fault_inject_pkg's fault_vec), made in three steps.
 --   1. The menu's part: menu_to_wide of the fields in make_config's order
 --      (15:11 chip, 10:9 RAM, 8:6 bank, 5:3 data bit, 2:1 empty reads, 0
 --      spare '0'), or all zero while fault_ok is '0'.
 --   2. merge_faults(FILE_FAULTS, the menu's part). FILE_FAULTS is
---      fault_file's: the loaded .flt file's 28 field bytes, or all zero
+--      fault_file's: the loaded .flt file's 40 body bytes, or all zero
 --      (no file, a refused one, or one still loading). The two are ORed
 --      (ruling PB19), but where the file sets a RAM stuck or an OS flaky
 --      group the menu's is ignored (PB20), and a file with any byte set
@@ -79,7 +79,7 @@
 --   D (RAM bank)    the RAM slot is not None
 --   E (data bit)    a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7)
 --   F (empty reads) either slot is not None, as fault_inject reads it: the
---                   RAM slot not 0, or the chip slot 1-23 (24-31 are spare
+--                   RAM slot not 0, or the chip slot 1-25 (26-31 are spare
 --                   codes, no fault; ruling FR10)
 --
 -- Every register has its power-up value in its declaration; there is no
@@ -97,11 +97,11 @@ port (
 	CLK        : in  std_logic;                        -- clk_sys
 	ARESET     : in  std_logic;                        -- atari800top ARESET: latch while high
 	STATUS     : in  std_logic_vector(127 downto 0);   -- hps_io status
-	CONFIG     : out std_logic_vector(223 downto 0);   -- the fault vector, to atari800top FAULT_CONFIG
+	CONFIG     : out std_logic_vector(319 downto 0);   -- the fault vector, to atari800top FAULT_CONFIG
 	STATUS_IN  : out std_logic_vector(127 downto 0);   -- to hps_io status_in
 	STATUS_SET : out std_logic;                        -- to hps_io status_set (hps_io acts on its rising edge)
 	MENU_MASK  : out std_logic_vector(2 downto 0);     -- 2: F empty reads, 1: E data bit, 0: D bank
-	FILE_FAULTS : in std_logic_vector(223 downto 0);   -- from fault_file: the loaded file's faults, or all 0
+	FILE_FAULTS : in std_logic_vector(319 downto 0);   -- from fault_file: the loaded file's faults, or all 0
 	XE         : in  std_logic;                        -- '1': XL/XE with RAM XL 128K (the 130XE)
 	AUDIO_MUTE : out std_logic                         -- the latched B_AUDIO_MUTE (N8)
 );
@@ -179,5 +179,5 @@ begin
 	MENU_MASK(1) <= '1' when unsigned(ram) = 1 or unsigned(ram) = 2
 	                      or (unsigned(chip) >= 4 and unsigned(chip) <= 7) else '0';           -- E
 	MENU_MASK(2) <= '1' when unsigned(ram) /= 0
-	                      or (unsigned(chip) >= 1 and unsigned(chip) <= 23) else '0';          -- F
+	                      or (unsigned(chip) >= 1 and unsigned(chip) <= 25) else '0';          -- F
 end rtl;

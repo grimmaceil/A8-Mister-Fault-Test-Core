@@ -163,7 +163,7 @@ architecture sim of tb_core is
 	signal cart1_select : std_logic_vector(7 downto 0) := std_logic_vector(to_unsigned(CS.cart, 8));
 
 	-- fault_config and fault_file
-	signal fault_cfg, ffile_faults : std_logic_vector(223 downto 0);
+	signal fault_cfg, ffile_faults : std_logic_vector(319 downto 0);
 	signal fstatus_in : std_logic_vector(127 downto 0);
 	signal fstatus_set, finfo_req, xe : std_logic;
 	signal finfo : std_logic_vector(7 downto 0);
@@ -288,7 +288,7 @@ begin
 		variable old_sio, old_cmd : std_logic := 'U';
 		variable flt_i : natural := 0;
 		variable toggle : std_logic := '0';
-		variable fv : std_logic_vector(223 downto 0);
+		variable fv : std_logic_vector(319 downto 0);
 		variable hb_next : natural;
 		variable stop_cap : natural;
 
@@ -422,7 +422,7 @@ begin
 						report "R " & integer'image(k);
 						fv := fault_cfg;
 						write(l, string'("F"));
-						for i in 0 to 27 loop
+						for i in 0 to 39 loop
 							write(l, ' '); write(l, slv_nat(fv(8 * i + 7 downto 8 * i)));
 						end loop;
 						emit(l);

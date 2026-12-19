@@ -81,6 +81,15 @@ architecture sim of tb_fault_inject is
 	signal SPEAKER_OUT    : std_logic;
 	signal SEROUT_IN      : std_logic := '1';
 	signal SEROUT_OUT     : std_logic;
+	signal KBD_SCAN       : std_logic_vector(5 downto 0) := "000000";
+	signal KBD_IN         : std_logic_vector(1 downto 0) := "11";
+	signal KBD_OUT        : std_logic_vector(1 downto 0);
+	signal STICK_IN       : std_logic_vector(7 downto 0) := x"FF";
+	signal STICK_OUT      : std_logic_vector(7 downto 0);
+	signal CONSOL_IN      : std_logic_vector(3 downto 0) := "1000";
+	signal CONSOL_OUT     : std_logic_vector(3 downto 0);
+	signal TRIG_IN        : std_logic_vector(3 downto 0) := x"F";
+	signal TRIG_OUT       : std_logic_vector(3 downto 0);
 
 	-- "$" + hex digits, X for a nibble with a metavalue
 	function hex(v : std_logic_vector) return string is
@@ -132,7 +141,8 @@ architecture sim of tb_fault_inject is
 		16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#,   -- OS flaky, stuck 0, 1; cart stuck 0, 1; open; cart byte
 		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#0F#, 16#0F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at, 0, 1
 		16#0F#, 16#FF#, 16#FF#, 16#FF#,                                   -- RAM flaky at, flaky, start
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);                              -- reserved
+		16#FF#, 16#FF#, 16#3F#, 16#BF#, 16#0F#, 0, 16#FF#,                -- v2: sticks held, worn; GTIA in; key; KR2; -; worn ms
+		0, 0, 0, 0, 0);                                                   -- reserved (part 2)
 
 	-- pia_ddr_ff: PIA_RD_OUT = PIA_RD_IN and PIA_WR_OUT = PIA_WR_IN on every clock
 	signal pia_pass_chk : boolean := false;
@@ -144,7 +154,7 @@ architecture sim of tb_fault_inject is
 begin
 
 	dut : entity work.fault_inject
-	generic map (CYCLES_PER_SECOND => 4)
+	generic map (CYCLES_PER_SECOND => 4, CYCLES_PER_MS => 2)
 	port map (
 		CLK            => clk,
 		RESET_N        => RESET_N,
@@ -181,7 +191,16 @@ begin
 		SPEAKER_IN     => SPEAKER_IN,
 		SPEAKER_OUT    => SPEAKER_OUT,
 		SEROUT_IN      => SEROUT_IN,
-		SEROUT_OUT     => SEROUT_OUT
+		SEROUT_OUT     => SEROUT_OUT,
+		KBD_SCAN       => KBD_SCAN,
+		KBD_IN         => KBD_IN,
+		KBD_OUT        => KBD_OUT,
+		STICK_IN       => STICK_IN,
+		STICK_OUT      => STICK_OUT,
+		CONSOL_IN      => CONSOL_IN,
+		CONSOL_OUT     => CONSOL_OUT,
+		TRIG_IN        => TRIG_IN,
+		TRIG_OUT       => TRIG_OUT
 	);
 
 	clkgen : process
@@ -333,6 +352,27 @@ begin
 				       & " gave SEROUT_OUT " & std_logic'image(SEROUT_OUT) severity error;
 		end taps_equal;
 
+		-- the input taps' inputs at rest: no key, no console key, no fire, the sticks centred
+		procedure inputs_idle is
+		begin
+			KBD_SCAN <= "000000";
+			KBD_IN <= "11";
+			STICK_IN <= x"FF";
+			CONSOL_IN <= "1000";
+			TRIG_IN <= x"F";
+		end inputs_idle;
+
+		-- at a falling edge: each input tap's output equals its input
+		procedure inputs_equal(what : string) is
+		begin
+			assert KBD_OUT = KBD_IN and STICK_OUT = STICK_IN and CONSOL_OUT = CONSOL_IN and TRIG_OUT = TRIG_IN
+				report cname.all & ": " & what & ": KBD_SCAN " & bin(KBD_SCAN) & ", KBD_IN " & bin(KBD_IN)
+				       & " gave " & bin(KBD_OUT) & "; STICK_IN " & hex(STICK_IN) & " gave " & hex(STICK_OUT)
+				       & "; CONSOL_IN " & bin(CONSOL_IN) & " gave " & bin(CONSOL_OUT) & "; TRIG_IN " & bin(TRIG_IN)
+				       & " gave " & bin(TRIG_OUT)
+				severity error;
+		end inputs_equal;
+
 		-- n clocks of random inputs, with FAULTS as it stands: every clock,
 		-- every output equals its input. A quarter of the clocks have
 		-- CART_OFFSET = CART_BYTE. Ends with the bus idle, the older taps'
@@ -366,7 +406,11 @@ begin
 				rnd(r8);   COLOUR_IN <= r8;
 				rnd(r1);   SPEAKER_IN <= r1(0);
 				rnd(r1);   SEROUT_IN <= r1(0);
+				rnd(r8);   KBD_SCAN <= r8(5 downto 0);  KBD_IN <= r8(7 downto 6);
+				rnd(r8);   STICK_IN <= r8;
+				rnd(r8);   CONSOL_IN <= r8(3 downto 0);  TRIG_IN <= r8(7 downto 4);
 				wait until falling_edge(clk);
+				inputs_equal("FAULTS " & hex(FAULTS) & ", clock " & integer'image(i));
 				taps_equal("FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR " & hex(ADDR), 0);
 				assert DATA_OUT = DATA_IN
 					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i) & ", ADDR "
@@ -400,6 +444,7 @@ begin
 			CART_OFFSET <= (others => '0');
 			ATARI800MODE <= '1';
 			taps_idle;
+			inputs_idle;
 		end identity_check;
 
 		procedure clocks(n : natural) is
@@ -827,6 +872,128 @@ begin
 		end ones_in;
 
 		variable acc1, acc0 : std_logic_vector(7 downto 0);
+		-- the inputs (.flt version 2)
+		variable k2, w2 : std_logic_vector(1 downto 0);
+		variable k4, w4 : std_logic_vector(3 downto 0);
+		variable worn_m : std_logic_vector(31 downto 0);   -- the worn contacts' LFSR, as the block's
+		variable ms_left, ms_div, draws : natural;
+
+		-- the input taps (I_ bits name them): one clock with these inputs;
+		-- each output equals its input, but those in skip
+		constant I_KBD    : natural := 1;
+		constant I_STICK  : natural := 2;
+		constant I_CONSOL : natural := 4;
+		constant I_TRIG   : natural := 8;
+		procedure in_taps(what : string; skip : natural) is
+			constant m : std_logic_vector(3 downto 0) := std_logic_vector(to_unsigned(skip, 4));
+		begin
+			wait until falling_edge(clk);
+			assert m(0) = '1' or KBD_OUT = KBD_IN
+				report cname.all & ": " & what & ": KBD_SCAN " & bin(KBD_SCAN) & ", KBD_IN " & bin(KBD_IN) & " gave "
+				       & bin(KBD_OUT) severity error;
+			assert m(1) = '1' or STICK_OUT = STICK_IN
+				report cname.all & ": " & what & ": STICK_IN " & hex(STICK_IN) & " gave " & hex(STICK_OUT) severity error;
+			assert m(2) = '1' or CONSOL_OUT = CONSOL_IN
+				report cname.all & ": " & what & ": CONSOL_IN " & bin(CONSOL_IN) & " gave " & bin(CONSOL_OUT) severity error;
+			assert m(3) = '1' or TRIG_OUT = TRIG_IN
+				report cname.all & ": " & what & ": TRIG_IN " & bin(TRIG_IN) & " gave " & bin(TRIG_OUT) severity error;
+			wait until rising_edge(clk);
+		end in_taps;
+
+		-- 256 clocks of random inputs on the four input taps: each output
+		-- equals its input, but those in skip; then the inputs at rest
+		procedure in_rand(what : string; skip : natural) is
+		begin
+			for i in 1 to 256 loop
+				rnd(r8);  KBD_SCAN <= r8(5 downto 0);  KBD_IN <= r8(7 downto 6);
+				rnd(r8);  STICK_IN <= r8;
+				rnd(r8);  CONSOL_IN <= r8(3 downto 0);  TRIG_IN <= r8(7 downto 4);
+				in_taps(what, skip);
+			end loop;
+			inputs_idle;
+		end in_rand;
+
+		-- one clock: KBD_OUT for this scan and KBD_IN is want
+		procedure kbd(scan : natural; kin, want : std_logic_vector(1 downto 0)) is
+		begin
+			KBD_SCAN <= std_logic_vector(to_unsigned(scan, 6));
+			KBD_IN <= kin;
+			wait until falling_edge(clk);
+			assert KBD_OUT = want
+				report cname.all & ": KBD_SCAN " & bin(std_logic_vector(to_unsigned(scan, 6))) & ", KBD_IN " & bin(kin)
+				       & ": expected KBD_OUT " & bin(want) & ", saw " & bin(KBD_OUT)
+				severity error;
+			wait until rising_edge(clk);
+		end kbd;
+
+		-- every scan and every KBD_IN: KR1 low where the scan is key's (0-63;
+		-- 64 none), KR2 low in the scan groups of grp (bit 0 "10" SHIFT, 1 "11"
+		-- CONTROL, 2 "00" BREAK); dead: both high throughout
+		procedure kbd_sweep(key, grp : natural; dead : boolean) is
+			constant g : std_logic_vector(2 downto 0) := std_logic_vector(to_unsigned(grp, 3));
+			variable sg : std_logic_vector(5 downto 0);
+		begin
+			for sc in 0 to 63 loop
+				sg := std_logic_vector(to_unsigned(sc, 6));
+				for k in 0 to 3 loop
+					k2 := std_logic_vector(to_unsigned(k, 2));
+					w2 := k2;
+					if sc = 63 - key then              -- not KBD_SCAN = the KBCODE
+						w2(0) := '0';
+					end if;
+					if (g(0) = '1' and sg(5 downto 4) = "10") or (g(1) = '1' and sg(5 downto 4) = "11")
+					   or (g(2) = '1' and sg(5 downto 4) = "00") then
+						w2(1) := '0';
+					end if;
+					if dead then
+						w2 := "11";
+					end if;
+					kbd(sc, k2, w2);
+				end loop;
+			end loop;
+			inputs_idle;
+		end kbd_sweep;
+
+		-- one clock with every ENABLE_179 as given, the worn contacts' model
+		-- (worn_m, ms_div, ms_left, CYCLES_PER_MS 2, F_WORN_MS wms) stepped
+		-- as the block steps: STICK_OUT = (STICK_IN and not held) or (worn
+		-- and the model's bits 7:0), checked before the clock's edge
+		procedure worn_clock(en : std_logic; held, worn : std_logic_vector(7 downto 0); wms : natural) is
+		begin
+			ENABLE_179 <= en;
+			wait until falling_edge(clk);
+			assert STICK_OUT = ((STICK_IN and not held) or (worn and worn_m(7 downto 0)))
+				report cname.all & ": STICK_IN " & hex(STICK_IN) & " with the worn LFSR at " & hex(worn_m)
+				       & ": expected STICK_OUT " & hex((STICK_IN and not held) or (worn and worn_m(7 downto 0)))
+				       & ", saw " & hex(STICK_OUT)
+				severity error;
+			wait until rising_edge(clk);
+			if en = '1' then
+				if ms_div = 1 then
+					ms_div := 0;
+					if ms_left <= 1 then
+						ms_left := wms;
+						worn_m := lfsr_next(worn_m);
+						draws := draws + 1;
+					else
+						ms_left := ms_left - 1;
+					end if;
+				else
+					ms_div := ms_div + 1;
+				end if;
+			end if;
+		end worn_clock;
+
+		-- a reset, and the model with it: the seed, the counters 0
+		procedure worn_reset is
+		begin
+			ENABLE_179 <= '0';
+			reset;
+			worn_m := LFSR_SEED;
+			ms_div := 0;
+			ms_left := 0;
+			draws := 0;
+		end worn_reset;
 
 		-- one read clock, checked against the LFSR's own bits (lfsr_model):
 		-- kind 0: d with bit LFSR(11:9) inverted when LFSR(15 + n downto 16) is all 0 (the noise, F_NOISE = n)
@@ -891,22 +1058,28 @@ begin
 		---------------------------------------------------------------
 		-- the vector's layout: byte idx at bits 8*idx+7 downto 8*idx
 		start_case("vec_layout");
-		wv := with_byte(Z, 27, 16#A5#);
-		assert wv(223 downto 216) = x"A5" and wv(215 downto 0) = Z(215 downto 0)
-			report cname.all & ": with_byte(0, 27, $A5) = " & hex(wv) severity error;
+		assert fault_vec'length = 320 report cname.all & ": fault_vec is not 40 bytes" severity error;
+		wv := with_byte(Z, 39, 16#A5#);
+		assert wv(319 downto 312) = x"A5" and wv(311 downto 0) = Z(311 downto 0)
+			report cname.all & ": with_byte(0, 39, $A5) = " & hex(wv) severity error;
 		wv := with_byte(wv, 0, 16#3C#);
-		assert wv(7 downto 0) = x"3C" and wv(223 downto 216) = x"A5" and wv(215 downto 8) = Z(215 downto 8)
+		assert wv(7 downto 0) = x"3C" and wv(319 downto 312) = x"A5" and wv(311 downto 8) = Z(311 downto 8)
 			report cname.all & ": with_byte(.., 0, $3C) = " & hex(wv) severity error;
-		byte_is("fbyte(wv, 27)", fbyte(wv, 27), 16#A5#);
+		byte_is("fbyte(wv, 39)", fbyte(wv, 39), 16#A5#);
 		byte_is("fbyte(wv, 0)", fbyte(wv, 0), 16#3C#);
 		byte_is("fbyte(wv, 1)", fbyte(wv, 1), 0);
-		vec_is("with_byte(wv, 27, 0) then (wv, 0, 0)", with_byte(with_byte(wv, 27, 0), 0, 0), Z);
+		vec_is("with_byte(wv, 39, 0) then (wv, 0, 0)", with_byte(with_byte(wv, 39, 0), 0, 0), Z);
+		wv := with_byte(Z, 27, 16#A5#);
+		assert wv(223 downto 216) = x"A5" report cname.all & ": with_byte(0, 27, $A5) = " & hex(wv) severity error;
 		assert FLT_MAGIC(7 downto 0) = x"41" and FLT_MAGIC(15 downto 8) = x"38"
 		       and FLT_MAGIC(23 downto 16) = x"46" and FLT_MAGIC(31 downto 24) = x"4C"
 			report cname.all & ": FLT_MAGIC isn't A8FL with its first byte in bits 7:0: " & hex(FLT_MAGIC)
 			severity error;
-		assert FLT_VERSION = 1 and FLT_BODY_LEN = 40 and FLT_FILE_LEN = 48
-			report cname.all & ": FLT_VERSION, FLT_BODY_LEN or FLT_FILE_LEN" severity error;
+		assert FLT_VERSION = 2 and FLT_V1_BYTES = 28 and FLT_BODY_LEN = 40 and FLT_FILE_LEN = 48
+			report cname.all & ": FLT_VERSION, FLT_V1_BYTES, FLT_BODY_LEN or FLT_FILE_LEN" severity error;
+		assert F_STICK_HELD = 28 and F_STICK_WORN = 29 and F_GTIA_IN = 30 and F_KEY_HELD = 31 and F_KEY_KR2 = 32
+		       and F_WORN_MS = 34
+			report cname.all & ": version 2's field indexes" severity error;
 
 		---------------------------------------------------------------
 		start_case("vec_kat");
@@ -956,11 +1129,14 @@ begin
 		chip_kat(CHIP_VCOUNT_TOP128, F_VCOUNT, 3, F_VCOUNT, 3);
 		chip_kat(CHIP_PIA_A1_0_LATE, F_PIA_SEL, 16#08#, F_PIA_LATE, 16#1E#);
 		chip_kat(CHIP_PIA_A1_1_LATE, F_PIA_SEL, 16#0C#, F_PIA_LATE, 16#1E#);
+		chip_kat(CHIP_ANTIC_OUT, F_FLAGS1, 16#01#, F_FLAGS1, 16#01#);   -- the scout's part 1: N14 on the menu
+		chip_kat(CHIP_GTIA_OUT, F_FLAGS0, 16#80#, F_FLAGS0, 16#80#);    -- N6
+		assert CHIP_ANTIC_OUT = 24 and CHIP_GTIA_OUT = 25 report cname.all & ": chip codes 24, 25" severity error;
 		-- chip 4-7 take the data bit; with no RAM fault it goes nowhere else
 		vec_is("menu_to_wide(chip 6, D5)", menu_to_wide(make_config(6, 0, 0, 5, 0)),
 		       with_byte(with_byte(Z, F_OS_FLAKY_AT, 16#04#), F_OS_FLAKY, 16#20#));
 		-- spare codes, and both slots None with the other fields set: nothing but "Empty reads"
-		for c in 24 to 31 loop
+		for c in 26 to 31 loop
 			vec_is("menu_to_wide(chip " & integer'image(c) & ")", menu_to_wide(make_config(c, 0, 0, 0, 0)), Z);
 			vec_is("menu_to_wide(chip " & integer'image(c) & ", bank 7, D7, random)",
 			       menu_to_wide(make_config(c, 0, 7, 7, 3)), with_byte(Z, F_EMPTY, 3));
@@ -1117,7 +1293,7 @@ begin
 		byte_is("F_CART_BYTE + 2", fbyte(wv, F_CART_BYTE + 2), 16#02#);
 		byte_is("F_EMPTY", fbyte(wv, F_EMPTY), 0);        -- the file has a non-zero byte: its "Empty reads"
 		-- "Empty reads": the file's whenever the file has any non-zero byte, a "value only" one included
-		for i in 0 to 27 loop
+		for i in 0 to 39 loop
 			wv := merge_faults(with_byte(Z, i, 16#01#), with_byte(Z, F_EMPTY, 2));
 			if i = F_EMPTY then
 				byte_is("F_EMPTY, file byte " & integer'image(i), fbyte(wv, F_EMPTY), 1);
@@ -1141,20 +1317,20 @@ begin
 		assert any_fault(with_byte(Z, F_NOISE, 1)) report cname.all & ": any_fault(F_NOISE 1) is false" severity error;
 		assert any_fault(with_byte(Z, F_RAM_MISSING, 1))
 			report cname.all & ": any_fault(F_RAM_MISSING 1) is false" severity error;
-		-- each bit of each byte alone: false for the seven "value only" bytes, true for the other 21
-		for i in 0 to 27 loop
+		-- each bit of each byte alone: false for the eight "value only" bytes, true for the other 32
+		for i in 0 to 39 loop
 			for b in 0 to 7 loop
 				assert any_fault(with_byte(Z, i, 2 ** b))
 				       = not (i = F_EMPTY or i = F_PIA_LATE or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
-				              or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1)
+				              or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_MS)
 					report cname.all & ": any_fault with byte " & integer'image(i) & " bit " & integer'image(b)
 					severity error;
 			end loop;
 		end loop;
-		-- every menu pick: any_fault is "either slot is not None" (chip 1-23, or a RAM fault)
+		-- every menu pick: any_fault is "either slot is not None" (chip 1-25, or a RAM fault)
 		for c in 0 to 31 loop
 			for r in 0 to 3 loop
-				assert any_fault(menu_to_wide(make_config(c, r, 5, 3, 3))) = ((c >= 1 and c <= 23) or r /= RAM_NONE)
+				assert any_fault(menu_to_wide(make_config(c, r, 5, 3, 3))) = ((c >= 1 and c <= 25) or r /= RAM_NONE)
 					report cname.all & ": any_fault(menu_to_wide(chip " & integer'image(c) & ", RAM "
 					       & integer'image(r) & "))"
 					severity error;
@@ -1166,7 +1342,10 @@ begin
 		byte_is("byte_mask(F_FLAGS1)", byte_mask(F_FLAGS1), 16#7F#);
 		byte_is("byte_mask(F_PIA_SEL)", byte_mask(F_PIA_SEL), 16#0F#);
 		byte_is("byte_mask(16)", byte_mask(16), 16#7F#);
-		byte_is("byte_mask(28)", byte_mask(28), 16#00#);
+		byte_is("byte_mask(28)", byte_mask(28), 16#FF#);
+		byte_is("byte_mask(F_GTIA_IN)", byte_mask(F_GTIA_IN), 16#3F#);
+		byte_is("byte_mask(F_KEY_HELD)", byte_mask(F_KEY_HELD), 16#BF#);
+		byte_is("byte_mask(33)", byte_mask(33), 16#00#);
 		byte_is("byte_mask(39)", byte_mask(39), 16#00#);
 		-- all 40 body bytes, in the .flt table's order
 		for i in 0 to 39 loop
@@ -1176,7 +1355,7 @@ begin
 		for c in 0 to 31 loop
 			for r in 0 to 3 loop
 				wv := menu_to_wide(make_config(c, r, c mod 8, (c + r) mod 8, r));
-				for i in 0 to 27 loop
+				for i in 0 to 39 loop
 					assert (fbyte(wv, i) and not byte_mask(i)) = x"00"
 						report cname.all & ": menu_to_wide(chip " & integer'image(c) & ", RAM " & integer'image(r)
 						       & ") byte " & integer'image(i) & " = " & hex(fbyte(wv, i)) & " is outside byte_mask"
@@ -1297,7 +1476,9 @@ begin
 		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
 		cfg(CHIP_PIA_A1_1_LATE, RAM_NONE, 0, 0, EMPTY_FF);
 		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
-		cfg(24, RAM_NONE, 0, 0, EMPTY_FF);
+		cfg(CHIP_GTIA_OUT, RAM_NONE, 0, 0, EMPTY_FF);            -- 25: the last fault
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+		cfg(26, RAM_NONE, 0, 0, EMPTY_FF);                       -- 26-31 spare
 		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
 		cfg(31, RAM_NONE, 0, 0, EMPTY_FF);
 		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
@@ -1305,15 +1486,15 @@ begin
 		---------------------------------------------------------------
 		-- (Task 1 review, M1) both slots None, the other fields set: the
 		-- block is a wire whatever the bank, data bit and empty-reads fields
-		-- hold. Chip 0 or 24-31, RAM_NONE, the rest random; 128 settings of
+		-- hold. Chip 0 or 26-31, RAM_NONE, the rest random; 128 settings of
 		-- 32 clocks each.
 		start_case("both_slots_none");
 		for j in 1 to 128 loop
-			rnd_int(9, pick);
+			rnd_int(7, pick);
 			if pick = 0 then
 				code := CHIP_NONE;
 			else
-				code := 23 + pick;
+				code := 25 + pick;
 			end if;
 			rnd_int(8, bnk);
 			rnd_int(8, dbt);
@@ -1605,7 +1786,7 @@ begin
 
 		---------------------------------------------------------------
 		start_case("spare_codes");
-		for c in 24 to 31 loop
+		for c in 26 to 31 loop
 			cfg(c, RAM_NONE, 0, 0, EMPTY_FF);
 			identity_check(256);
 		end loop;
@@ -2287,12 +2468,220 @@ begin
 		wv := with_byte(wv, F_CART_BYTE + 1, 16#23#);
 		wv := with_byte(wv, F_CART_BYTE + 2, 16#01#);
 		wv := with_byte(wv, F_RAM_FLAKY_START, 5);
+		wv := with_byte(wv, F_WORN_MS, 7);
 		set_faults(wv);
 		identity_check(1024);
 		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
 		CART_OFFSET <= std_logic_vector(to_unsigned(16#012345#, 23));
 		rd(x"A345", SRC_CART, x"5A", x"5A");
 		CART_OFFSET <= (others => '0');
+
+		---------------------------------------------------------------
+		-- The scout's part 1: the inputs (.flt version 2), each tapped on
+		-- its way into the chip, the chip answering. A key held: KR1 low
+		-- exactly while POKEY scans its code (ps2_to_atari800.vhdl: a key
+		-- answers when not KEYBOARD_SCAN is its KBCODE); KR2 and every
+		-- other tap untouched
+		start_case("in_key_held");
+		for code in 0 to 63 loop
+			set_faults(f1(F_KEY_HELD, 16#80# + code));
+			kbd_sweep(code, 0, false);
+		end loop;
+		set_faults(f1(F_KEY_HELD, 16#80# + 16#21#));        -- SPACE
+		in_rand("SPACE held", I_KBD);
+		taps_both("SPACE held", 0);
+		rd(x"D209", SRC_OTHER, x"21", x"21");                   -- KBCODE: POKEY's own, untouched
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");                   -- (ruling PB16) a fault like any other
+		-- without B_KEY_ON nothing is held (code 0 is L, a key)
+		set_faults(f1(F_KEY_HELD, 16#21#));
+		kbd_sweep(64, 0, false);
+
+		---------------------------------------------------------------
+		-- SHIFT, CONTROL, BREAK held: KR2 low in their scan group
+		-- (KBD_SCAN(5:4) "10", "11", "00": ps2_to_atari800.vhdl's rule)
+		start_case("in_kr2_held");
+		for g in 1 to 7 loop
+			set_faults(f1(F_KEY_KR2, g));
+			kbd_sweep(64, g, false);
+		end loop;
+		set_faults(f2(F_KEY_HELD, 16#80# + 16#3F#, F_KEY_KR2, 16#01#));   -- SHIFT+A
+		kbd_sweep(16#3F#, 1, false);
+		set_faults(f1(F_KEY_KR2, 16#07#));
+		in_rand("SHIFT, CONTROL, BREAK held", I_KBD);
+
+		---------------------------------------------------------------
+		-- the keyboard dead, POKEY answering: KR1 and KR2 never low, a held
+		-- key or SHIFT with it or not (the cable out: nothing reaches POKEY)
+		start_case("in_kbd_dead");
+		set_faults(f1(F_KEY_KR2, 16#08#));
+		kbd_sweep(64, 0, true);
+		set_faults(f2(F_KEY_HELD, 16#80# + 16#21#, F_KEY_KR2, 16#0F#));
+		kbd_sweep(16#21#, 7, true);
+		in_rand("keyboard dead", I_KBD);
+		taps_both("keyboard dead", 0);
+		pokey_wr(x"D20E", x"C0", x"C0", '1');                   -- POKEY itself untouched
+
+		---------------------------------------------------------------
+		-- START, SELECT, OPTION held: CONSOL_IN '1' (pressed: gtia.vhdl
+		-- reads not CONSOL_IN); the console keys dead: "000", GTIA
+		-- answering; bit 3 untouched. Dead beats held
+		start_case("in_console");
+		for b in 0 to 15 loop
+			set_faults(f1(F_GTIA_IN, b));
+			for c in 0 to 15 loop
+				k4 := std_logic_vector(to_unsigned(c, 4));
+				w4 := k4 or ('0' & std_logic_vector(to_unsigned(b mod 8, 3)));
+				if b >= 8 then
+					w4(2 downto 0) := "000";
+				end if;
+				CONSOL_IN <= k4;
+				wait until falling_edge(clk);
+				assert CONSOL_OUT = w4
+					report cname.all & ": F_GTIA_IN " & integer'image(b) & ", CONSOL_IN " & bin(k4) & ": expected "
+					       & bin(w4) & ", saw " & bin(CONSOL_OUT)
+					severity error;
+				wait until rising_edge(clk);
+			end loop;
+			inputs_idle;
+			if b > 0 then
+				in_rand("F_GTIA_IN " & integer'image(b), I_CONSOL);   -- the triggers among them
+			end if;
+		end loop;
+		set_faults(f1(F_GTIA_IN, 16#0F#));
+		taps_both("console", 0);
+		rd(x"D01F", SRC_OTHER, x"07", x"07");                   -- CONSOL's read: GTIA's own
+
+		---------------------------------------------------------------
+		-- fire 1, fire 2 held: TRIG0, TRIG1 '0'; TRIG2-3 and the console untouched
+		start_case("in_trig");
+		for b in 0 to 3 loop
+			set_faults(f1(F_GTIA_IN, 16 * b));
+			for c in 0 to 15 loop
+				k4 := std_logic_vector(to_unsigned(c, 4));
+				w4 := k4 and not ("00" & std_logic_vector(to_unsigned(b, 2)));
+				TRIG_IN <= k4;
+				wait until falling_edge(clk);
+				assert TRIG_OUT = w4
+					report cname.all & ": F_GTIA_IN " & integer'image(16 * b) & ", TRIG_IN " & bin(k4) & ": expected "
+					       & bin(w4) & ", saw " & bin(TRIG_OUT)
+					severity error;
+				wait until rising_edge(clk);
+			end loop;
+			inputs_idle;
+			if b > 0 then
+				in_rand("F_GTIA_IN " & integer'image(16 * b), I_TRIG);
+			end if;
+		end loop;
+
+		---------------------------------------------------------------
+		-- a stick held: PORTA's line low (PA0-3 stick 1 up, down, left,
+		-- right; PA4-7 stick 2), every other line as it comes
+		start_case("in_stick_held");
+		for k in 0 to 7 loop
+			set_faults(f1(F_STICK_HELD, 2 ** k));
+			for i in 1 to 64 loop
+				rnd(r8);
+				if i = 1 then r8 := x"FF"; elsif i = 2 then r8 := x"00"; end if;
+				STICK_IN <= r8;
+				wait until falling_edge(clk);
+				assert STICK_OUT = (r8 and not std_logic_vector(to_unsigned(2 ** k, 8)))
+					report cname.all & ": PA" & integer'image(k) & " held, STICK_IN " & hex(r8) & ": saw " & hex(STICK_OUT)
+					severity error;
+				wait until rising_edge(clk);
+			end loop;
+			in_rand("PA" & integer'image(k) & " held", I_STICK);
+		end loop;
+		set_faults(f1(F_STICK_HELD, 16#0F#));                   -- stick 1, every way
+		STICK_IN <= x"FF";
+		wait until falling_edge(clk);
+		assert STICK_OUT = x"F0" report cname.all & ": stick 1 held: saw " & hex(STICK_OUT) severity error;
+		wait until rising_edge(clk);
+		inputs_idle;
+		taps_both("stick held", 0);
+		rd(x"D300", SRC_OTHER, x"FF", x"FF");                   -- PORTA's read: the PIA's own
+
+		---------------------------------------------------------------
+		-- a worn stick: a pressed line's contact opens ('1') at random, a
+		-- level drawn per line every F_WORN_MS ms of machine time (ms: CYCLES_PER_MS
+		-- ENABLE_179 pulses) from an LFSR of its own that starts at LFSR_SEED
+		-- at each reset: clock for clock against the model, so a run repeats
+		start_case("in_stick_worn");
+		set_faults(f2(F_STICK_WORN, 16#FF#, F_WORN_MS, 3));
+		worn_reset;
+		STICK_IN <= x"00";                                      -- every line pressed
+		acc1 := x"00";
+		acc0 := x"00";
+		for i in 1 to 400 loop
+			if i mod 3 = 0 then
+				worn_clock('0', x"00", x"FF", 3);
+			else
+				worn_clock('1', x"00", x"FF", 3);
+				acc1 := acc1 or STICK_OUT;
+				acc0 := acc0 or not STICK_OUT;
+			end if;
+		end loop;
+		assert acc1 = x"FF" and acc0 = x"FF" and draws >= 40
+			report cname.all & ": the contacts: never open " & hex(not acc1) & ", never closed " & hex(not acc0)
+			       & ", " & integer'image(draws) & " draws"
+			severity error;
+		-- again from a reset: the same sequence (the model starts at the seed again)
+		worn_reset;
+		for i in 1 to 100 loop
+			worn_clock('1', x"00", x"FF", 3);
+		end loop;
+		-- a line not pressed stays '1': a worn contact never presses
+		STICK_IN <= x"FF";
+		for i in 1 to 100 loop
+			worn_clock('1', x"00", x"FF", 3);
+		end loop;
+		-- worn on stick 2 only, held on stick 1's up and stick 2's up: stick 2's up comes and goes by itself
+		set_faults(f3(F_STICK_WORN, 16#F0#, F_WORN_MS, 1, F_STICK_HELD, 16#11#));
+		worn_reset;
+		for i in 1 to 100 loop
+			rnd(r8);
+			STICK_IN <= r8;
+			worn_clock('1', x"11", x"F0", 1);
+		end loop;
+		-- F_WORN_MS 0: every ms, as 1
+		set_faults(f1(F_STICK_WORN, 16#0F#));
+		worn_reset;
+		STICK_IN <= x"00";
+		for i in 1 to 100 loop
+			worn_clock('1', x"00", x"0F", 0);
+		end loop;
+		assert draws = 50 report cname.all & ": F_WORN_MS 0: " & integer'image(draws) & " draws in 100 pulses" severity error;
+		ENABLE_179 <= '0';
+		inputs_idle;
+		in_rand("stick 1 worn", I_STICK);
+		taps_both("stick worn", 0);
+
+		---------------------------------------------------------------
+		-- ANTIC and GTIA not there from the menu (chip codes 24, 25): the files' N14 and N6
+		start_case("in_menu_chips");
+		cfg(CHIP_ANTIC_OUT, RAM_NONE, 0, 0, EMPTY_FF);
+		rd(x"D40B", SRC_OTHER, x"37", x"FF");
+		antic_wr(x"D400", '1', '0', '1');
+		cfg(CHIP_GTIA_OUT, RAM_NONE, 0, 0, EMPTY_FF);
+		rd(x"D01F", SRC_OTHER, x"07", x"FF");
+		gtia_wr_tap('1', '0');
+		cfg(26, RAM_NONE, 0, 0, EMPTY_FF);
+		rd(x"D01F", SRC_OTHER, x"07", x"07");
+		rd(x"C000", SRC_EMPTY, x"C0", x"C0");                   -- spare: no fault
+
+		---------------------------------------------------------------
+		-- the inputs' bytes in a file join the menu's picks: the file's
+		start_case("in_merge");
+		wf := with_byte(Z, F_STICK_HELD, 16#01#);
+		wf := with_byte(wf, F_STICK_WORN, 16#10#);
+		wf := with_byte(wf, F_GTIA_IN, 16#3F#);
+		wf := with_byte(wf, F_KEY_HELD, 16#A1#);
+		wf := with_byte(wf, F_KEY_KR2, 16#0F#);
+		wf := with_byte(wf, F_WORN_MS, 20);
+		wm := menu_to_wide(make_config(CHIP_GTIA_OUT, RAM_STUCK0, 2, 4, EMPTY_RANDOM));
+		we := wf or wm;
+		we := with_byte(we, F_EMPTY, 0);                        -- (PB21) the file's "Empty reads"
+		vec_is("merge_faults(the inputs, GTIA out + RAM stuck)", merge_faults(wf, wm), we);
+		vec_is("merge_faults(the inputs, 0)", merge_faults(wf, Z), wf);
 
 		---------------------------------------------------------------
 		report "tb_fault_inject: PASS";

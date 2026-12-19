@@ -38,7 +38,7 @@ package fault_inject_pkg is
 	constant EMPTY_FF       : natural := 2;
 	constant EMPTY_RANDOM   : natural := 3;
 
-	-- chip fault, bits 15:11, in the OSD list's order; 24-31 spare = no fault
+	-- chip fault, bits 15:11, in the OSD list's order; 26-31 spare = no fault
 	constant CHIP_NONE : natural := 0;
 	constant CHIP_OS_D800_OUT : natural := 1;
 	constant CHIP_OS_E000_OUT : natural := 2;
@@ -63,6 +63,8 @@ package fault_inject_pkg is
 	constant CHIP_CART_BYTE : natural := 21;
 	constant CHIP_PIA_A1_0_LATE : natural := 22;
 	constant CHIP_PIA_A1_1_LATE : natural := 23;
+	constant CHIP_ANTIC_OUT : natural := 24;   -- B_ANTIC_OUT (N14), on the menu since the scout's part 1
+	constant CHIP_GTIA_OUT : natural := 25;    -- B_GTIA_OUT (N6)
 
 	-- the menu's "Cart byte varies": bank 21 $BEFF, padding that selfchk CRC-checks (diag 0.16's 8 Mbit .car)
 	constant CART_BYTE : natural := 16#2BEFF#;
@@ -72,15 +74,17 @@ package fault_inject_pkg is
 	constant LFSR_MASK : std_logic_vector(31 downto 0) := x"80200003";
 
 	-----------------------------------------------------------------------
-	-- The fault vector: 28 bytes, one independent field per fault, all 0 =
+	-- The fault vector: 40 bytes, one independent field per fault, all 0 =
 	-- no fault. Byte idx sits at bits 8*idx+7 downto 8*idx. It is also the
-	-- body of a faults file (.flt, version 1), byte for byte: body byte idx
-	-- is file offset 8 + idx.
+	-- body of a faults file (.flt), byte for byte: body byte idx is file
+	-- offset 8 + idx.
 	--
-	-- A .flt is 48 bytes, little-endian: "A8FL", the version (1), the body
-	-- length (40), the 16-bit sum of the 40 body bytes; then the body: these
-	-- 28 bytes and 12 reserved ones that must be 0. A bit outside a byte's
-	-- "may set" mask (byte_mask) refuses the whole file.
+	-- A .flt is 48 bytes, little-endian: "A8FL", the version (1 or 2), the
+	-- body length (40), the 16-bit sum of the 40 body bytes; then the body,
+	-- these 40 bytes. Version 1 has only bytes 0-27; its 28-39 must be 0.
+	-- Version 2 (the fault scout's part 1, 2026-12-19) adds the inputs,
+	-- bytes 28-32 and 34; 33 and 35-39 stay reserved (0) for part 2. A bit
+	-- outside a byte's "may set" mask (byte_mask) refuses the whole file.
 	--
 	-- idx, may set, meaning ("value only": the byte alone is no fault):
 	--   0  F_FLAGS0           FF  the B_ flags below, bits 0-7
@@ -115,8 +119,24 @@ package fault_inject_pkg is
 	--  25  F_RAM_FLAKY        FF  the flaky data bits
 	--  26  F_RAM_FLAKY_START  FF FF  2 bytes: seconds after a reset before
 	--                             they turn flaky. Value only
+	-- version 2, the inputs, each with its chip answering (the chip's own
+	-- page and logic untouched: only the lines into it):
+	--  28  F_STICK_HELD       FF  PORTA's lines held low (pressed): bit 0-3
+	--                             stick 1 up, down, left, right, bit 4-7
+	--                             stick 2 (PA0-PA7, PIA pins 2-9)
+	--  29  F_STICK_WORN       FF  those lines' contacts worn: each opens
+	--                             ('1', let go) at random while pressed
+	--  30  F_GTIA_IN          3F  the B_ bits below: START, SELECT, OPTION
+	--                             held; the console keys dead; fire 1, 2 held
+	--  31  F_KEY_HELD         BF  bit 7 on, bits 5:0 the key's KBCODE: held
+	--  32  F_KEY_KR2          0F  the B_ bits below: SHIFT, CONTROL, BREAK
+	--                             held; the keyboard dead
+	--  33                     00  reserved (part 2)
+	--  34  F_WORN_MS          FF  a worn contact's level lasts n ms of
+	--                             machine time (0, 1: 1 ms). Value only
+	--  35-39                  00  reserved (part 2)
 	-----------------------------------------------------------------------
-	subtype fault_vec is std_logic_vector(223 downto 0);
+	subtype fault_vec is std_logic_vector(319 downto 0);
 
 	constant F_FLAGS0 : natural := 0;
 	constant F_FLAGS1 : natural := 1;
@@ -143,6 +163,12 @@ package fault_inject_pkg is
 	constant F_RAM_FLAKY_AT : natural := 24;
 	constant F_RAM_FLAKY : natural := 25;
 	constant F_RAM_FLAKY_START : natural := 26;
+	constant F_STICK_HELD : natural := 28;
+	constant F_STICK_WORN : natural := 29;
+	constant F_GTIA_IN : natural := 30;
+	constant F_KEY_HELD : natural := 31;
+	constant F_KEY_KR2 : natural := 32;
+	constant F_WORN_MS : natural := 34;
 
 	-- F_FLAGS0's bits
 	constant B_POKEY_OUT : natural := 0;
@@ -161,9 +187,24 @@ package fault_inject_pkg is
 	constant B_AUDIO_MUTE : natural := 4;
 	constant B_VIDEO_OFF : natural := 5;
 	constant B_CART_BYTE : natural := 6;
+	-- F_GTIA_IN's bits: CONSOL_IN 0-2 (GTIA pins 12-14, S0-S2) and TRIG0-1 (pins 8, 9, T0-T1)
+	constant B_START_HELD : natural := 0;
+	constant B_SELECT_HELD : natural := 1;
+	constant B_OPTION_HELD : natural := 2;
+	constant B_CONSOL_DEAD : natural := 3;
+	constant B_TRIG0_HELD : natural := 4;
+	constant B_TRIG1_HELD : natural := 5;
+	-- F_KEY_HELD's on bit (bits 5:0 the KBCODE: $00 is L, so 0 alone can't mean "none")
+	constant B_KEY_ON : natural := 7;
+	-- F_KEY_KR2's bits: POKEY's KR2 (pin 16) low at their scan group, and the dead keyboard
+	constant B_SHIFT_HELD : natural := 0;
+	constant B_CONTROL_HELD : natural := 1;
+	constant B_BREAK_HELD : natural := 2;
+	constant B_KBD_DEAD : natural := 3;
 
 	constant FLT_MAGIC    : std_logic_vector(31 downto 0) := x"4C463841";  -- "A8FL", first byte in bits 7:0
-	constant FLT_VERSION  : natural := 1;
+	constant FLT_VERSION  : natural := 2;   -- the newest this core reads; it reads 1 too
+	constant FLT_V1_BYTES : natural := 28;  -- a version-1 file's field bytes; its 28-39 must be 0
 	constant FLT_BODY_LEN : natural := 40;
 	constant FLT_FILE_LEN : natural := 48;
 
@@ -176,7 +217,7 @@ package fault_inject_pkg is
 	function fbyte(v : fault_vec; idx : natural) return std_logic_vector;         -- 7 downto 0
 	-- v with byte idx = val (for testbenches)
 	function with_byte(v : fault_vec; idx, val : natural) return fault_vec;
-	-- the bits a .flt body byte 0..39 may set; x"00" for the reserved 28..39
+	-- the bits a version-2 .flt body byte 0..39 may set; x"00" for the reserved 33, 35..39
 	function byte_mask(idx : natural) return std_logic_vector;                    -- 7 downto 0
 	-- a byte is set, other than a "value only" one
 	function any_fault(v : fault_vec) return boolean;
@@ -249,24 +290,26 @@ package body fault_inject_pkg is
 
 	function with_byte(v : fault_vec; idx, val : natural) return fault_vec is
 	begin
-		assert idx < 28 and val < 256
+		assert idx < 40 and val < 256
 			report "with_byte: the index or the value is out of range" severity failure;
 		return put(v, idx, std_logic_vector(to_unsigned(val, 8)));
 	end with_byte;
 
 	-- bit by bit: bits 1:0 of every field byte but F_OS_OUT's bit 0; bits
-	-- 3:2 unless the byte is a 2-bit one; bits 6:4 unless it is a 2- or
-	-- 4-bit one or F_OS_OUT; bit 7 unless, besides, it is F_FLAGS1 or the
-	-- cartridge offset's top byte
+	-- 3:2 unless the byte is a 2-bit one; bits 5:4 unless it is a 2- or
+	-- 4-bit one or F_OS_OUT; bit 6 unless, besides, it is F_GTIA_IN or
+	-- F_KEY_HELD; bit 7 unless, besides, it is F_FLAGS1, the cartridge
+	-- offset's top byte or F_GTIA_IN. The reserved bytes are no field
 	function byte_mask(idx : natural) return std_logic_vector is
-		variable field, two, four, os_out, seven : boolean;
+		variable field, two, four, os_out, six, seven : boolean;
 		variable m : std_logic_vector(7 downto 0);
 	begin
-		field  := idx <= F_RAM_FLAKY_START + 1;
+		field  := idx <= F_KEY_KR2 or idx = F_WORN_MS;
 		two    := idx = F_VCOUNT or idx = F_EMPTY;
 		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_MISSING
-		          or idx = F_RAM_STUCK_AT or idx = F_RAM_FLAKY_AT;
+		          or idx = F_RAM_STUCK_AT or idx = F_RAM_FLAKY_AT or idx = F_KEY_KR2;
 		os_out := idx = F_OS_OUT;
+		six    := idx = F_GTIA_IN;
 		seven  := idx = F_FLAGS1 or idx = F_CART_BYTE + 2;
 		m(0) := to_sl(field and not os_out);
 		m(1) := to_sl(field);
@@ -274,17 +317,17 @@ package body fault_inject_pkg is
 		m(3) := to_sl(field and not two);
 		m(4) := to_sl(field and not two and not four and not os_out);
 		m(5) := to_sl(field and not two and not four and not os_out);
-		m(6) := to_sl(field and not two and not four and not os_out);
-		m(7) := to_sl(field and not two and not four and not os_out and not seven);
+		m(6) := to_sl(field and not two and not four and not os_out and not six and not (idx = F_KEY_HELD));
+		m(7) := to_sl(field and not two and not four and not os_out and not six and not seven);
 		return m;
 	end byte_mask;
 
 	function any_fault(v : fault_vec) return boolean is
 		variable hit : boolean := false;
 	begin
-		for i in 0 to 27 loop
+		for i in 0 to 39 loop
 			if not (i = F_PIA_LATE or i = F_EMPTY or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
-			        or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1) then
+			        or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_MS) then
 				if v(8 * i + 7 downto 8 * i) /= x"00" then
 					hit := true;
 				end if;
@@ -325,7 +368,7 @@ package body fault_inject_pkg is
 			v(8 * F_RAM_MISSING + 3 downto 8 * F_RAM_MISSING) := banks;
 		end if;
 
-		-- the chip slot (0 and 24-31: nothing)
+		-- the chip slot (0 and 26-31: nothing)
 		for k in 1 to 3 loop
 			v(8 * F_OS_OUT + k) := to_sl(chip = CHIP_OS_D800_OUT + k - 1);
 		end loop;
@@ -341,6 +384,8 @@ package body fault_inject_pkg is
 		v(8 * F_FLAGS0 + B_PIA_DDR_FF)      := to_sl(chip = CHIP_PIA_DDR_FF);
 		v(8 * F_FLAGS0 + B_PIA_OUT)         := to_sl(chip = CHIP_PIA_OUT);
 		v(8 * F_FLAGS0 + B_GTIA_COLL)       := to_sl(chip = CHIP_GTIA_COLL);
+		v(8 * F_FLAGS1 + B_ANTIC_OUT)       := to_sl(chip = CHIP_ANTIC_OUT);
+		v(8 * F_FLAGS0 + B_GTIA_OUT)        := to_sl(chip = CHIP_GTIA_OUT);
 		late := chip = CHIP_PIA_A1_0_LATE or chip = CHIP_PIA_A1_1_LATE;
 		v(8 * F_PIA_SEL + 1) := to_sl(chip = CHIP_PIA_A0_0 or chip = CHIP_PIA_A0_1);            -- A0 held
 		v(8 * F_PIA_SEL + 0) := to_sl(chip = CHIP_PIA_A0_1);                                    -- at 1
@@ -373,6 +418,7 @@ package body fault_inject_pkg is
 	--   F_CART_BYTE: the file's if the file has B_CART_BYTE, else the
 	--     menu's.
 	--   The file's: F_NOISE, F_RAM_FLAKY_START, which no menu pick sets.
+	--     So are the inputs (bytes 28-39): ORed with the menu's zeros.
 	--   F_EMPTY: the file's if the file has any byte set, else the menu's
 	--     (PB21).
 	function merge_faults(file_v, menu_v : fault_vec) return fault_vec is
@@ -442,7 +488,8 @@ use ieee.numeric_std.all;
 use work.fault_inject_pkg.all;
 
 entity fault_inject is
-generic (CYCLES_PER_SECOND : natural := 1789772);     -- ENABLE_179 pulses in a second (1.7897725 MHz)
+generic (CYCLES_PER_SECOND : natural := 1789772;      -- ENABLE_179 pulses in a second (1.7897725 MHz)
+         CYCLES_PER_MS     : natural := 1790);        -- ... in a millisecond (1.0001 ms on NTSC)
 port (
 	CLK, RESET_N   : in  std_logic;
 	FAULTS         : in  fault_vec;                     -- the fault vector; all 0: no fault
@@ -478,7 +525,16 @@ port (
 	SPEAKER_IN     : in  std_logic;                     -- GTIA_SOUND, the console speaker: '0' at rest
 	SPEAKER_OUT    : out std_logic;
 	SEROUT_IN      : in  std_logic;                     -- POKEY's serial out: '1' idle
-	SEROUT_OUT     : out std_logic
+	SEROUT_OUT     : out std_logic;
+	KBD_SCAN       : in  std_logic_vector(5 downto 0);  -- POKEY's KEYBOARD_SCAN (K0-K5 inverted): the key it scans
+	KBD_IN         : in  std_logic_vector(1 downto 0);  -- KEYBOARD_RESPONSE into POKEY: 0 KR1, 1 KR2; '0' pressed
+	KBD_OUT        : out std_logic_vector(1 downto 0);
+	STICK_IN       : in  std_logic_vector(7 downto 0);  -- PORTA_IN into the PIA: PA0-PA7; '0' pressed
+	STICK_OUT      : out std_logic_vector(7 downto 0);
+	CONSOL_IN      : in  std_logic_vector(3 downto 0);  -- CONSOL_IN into GTIA: 0 START, 1 SELECT, 2 OPTION; '1' pressed
+	CONSOL_OUT     : out std_logic_vector(3 downto 0);
+	TRIG_IN        : in  std_logic_vector(3 downto 0);  -- GTIA_TRIG_MERGED into GTIA: TRIG0-3; '0' pressed
+	TRIG_OUT       : out std_logic_vector(3 downto 0)
 );
 end fault_inject;
 
@@ -497,11 +553,22 @@ end fault_inject;
 -- Time is the seconds counter: ENABLE_179 pulses (machine cycles, whatever
 -- the CPU's speed) divided by CYCLES_PER_SECOND, in 16 bits that stop at
 -- 65535; 0 while RESET_N is low. F_PIA_LATE and F_RAM_FLAKY_START are
--- compared with it.
+-- compared with it. F_WORN_MS counts milliseconds of the same pulses
+-- (CYCLES_PER_MS).
 --
 -- The LFSR's bits, kept apart so the faults stay independent: a random
 -- byte is 7:0, a flaky bit inverts when bit 8 is 1, the noise's bit number
--- is 11:9 and its draw is 30:16.
+-- is 11:9 and its draw is 30:16. The worn sticks have an LFSR of their own
+-- (worn_lfsr), reset to LFSR_SEED with RESET_N and stepped once a draw in
+-- machine time, so a worn stick's run repeats from every reset.
+--
+-- The inputs (.flt version 2) are taps on the lines into the chips, the
+-- chips themselves untouched and answering: KR1/KR2 into POKEY (a key,
+-- SHIFT, CONTROL, BREAK held; the keyboard dead), port A into the PIA (a
+-- stick's line held low, or worn: open at random), CONSOL_IN and TRIG
+-- into GTIA (START, SELECT, OPTION held or dead; fire 1, 2 held). Each is
+-- one gate on registered flags but the held key's 6-bit compare with
+-- POKEY's own registered scan.
 --
 -- The order, where several fields act on one read:
 --   1. the whole byte: an empty read (a missing RAM bank, an OS chip out,
@@ -612,6 +679,17 @@ architecture vhdl of fault_inject is
 	signal pb0_r       : std_logic := '0'; -- B_PB0_LOW
 	signal blank_r     : std_logic := '0'; -- B_VIDEO_OFF, B_GTIA_OUT or B_ANTIC_OUT: no colour
 	signal rdy_held_r  : std_logic := '0'; -- B_RDY_HELD
+	-- the inputs (.flt version 2)
+	signal key_on_r    : std_logic := '0';                                -- B_KEY_ON
+	signal key_scan_r  : std_logic_vector(5 downto 0) := (others => '0'); -- not F_KEY_HELD(5:0): the scan that finds the key
+	signal kr2_r       : std_logic_vector(2 downto 0) := (others => '0'); -- F_KEY_KR2 2:0: BREAK, CONTROL, SHIFT held
+	signal kbd_dead_r  : std_logic := '0';                                -- B_KBD_DEAD
+	signal con_held_r  : std_logic_vector(2 downto 0) := (others => '0'); -- F_GTIA_IN 2:0: OPTION, SELECT, START held
+	signal con_dead_r  : std_logic := '0';                                -- B_CONSOL_DEAD
+	signal trig_held_r : std_logic_vector(1 downto 0) := (others => '0'); -- F_GTIA_IN 5:4: TRIG1, TRIG0 held
+	signal stick_held_r : std_logic_vector(7 downto 0) := (others => '0'); -- F_STICK_HELD: PA7-PA0 held low
+	signal stick_worn_r : std_logic_vector(7 downto 0) := (others => '0'); -- F_STICK_WORN: PA7-PA0's contacts worn
+	signal worn_ms_r   : unsigned(7 downto 0) := (others => '0');         -- F_WORN_MS
 
 	-- B_RDY_HELD: a WSYNC write has come since the reset
 	signal rdy_stop : std_logic := '0';
@@ -619,6 +697,13 @@ architecture vhdl of fault_inject is
 	-- seconds since RESET_N rose: sec_div counts ENABLE_179 pulses to a second
 	signal sec_div : natural range 0 to CYCLES_PER_SECOND - 1 := 0;
 	signal sec     : unsigned(15 downto 0) := (others => '0');
+
+	-- F_STICK_WORN: each line's level, worn_lfsr(7:0), drawn anew every
+	-- F_WORN_MS ms of machine time; the LFSR is its own and starts at
+	-- LFSR_SEED at each reset, so a run repeats (the read path's runs free)
+	signal ms_div    : natural range 0 to CYCLES_PER_MS - 1 := 0;
+	signal ms_left   : unsigned(7 downto 0) := (others => '0');  -- ms to the next draw; 0, 1: at this one
+	signal worn_lfsr : std_logic_vector(31 downto 0) := LFSR_SEED;
 
 	-- B_PIA_DDR_FF: the block's copies of PACTL bit 2 and PBCTL bit 2
 	signal pactl2 : std_logic := '0';
@@ -727,6 +812,18 @@ begin
 			vc_zero_r   <= to_sl(vc = "01");
 			vc_200_r    <= to_sl(vc = "10");
 			vc_top_r    <= to_sl(vc = "11");
+
+			-- the inputs
+			key_on_r     <= FAULTS(8 * F_KEY_HELD + B_KEY_ON);
+			key_scan_r   <= not FAULTS(8 * F_KEY_HELD + 5 downto 8 * F_KEY_HELD);
+			kr2_r        <= FAULTS(8 * F_KEY_KR2 + B_BREAK_HELD downto 8 * F_KEY_KR2 + B_SHIFT_HELD);
+			kbd_dead_r   <= FAULTS(8 * F_KEY_KR2 + B_KBD_DEAD);
+			con_held_r   <= FAULTS(8 * F_GTIA_IN + B_OPTION_HELD downto 8 * F_GTIA_IN + B_START_HELD);
+			con_dead_r   <= FAULTS(8 * F_GTIA_IN + B_CONSOL_DEAD);
+			trig_held_r  <= FAULTS(8 * F_GTIA_IN + B_TRIG1_HELD downto 8 * F_GTIA_IN + B_TRIG0_HELD);
+			stick_held_r <= FAULTS(8 * F_STICK_HELD + 7 downto 8 * F_STICK_HELD);
+			stick_worn_r <= FAULTS(8 * F_STICK_WORN + 7 downto 8 * F_STICK_WORN);
+			worn_ms_r    <= unsigned(FAULTS(8 * F_WORN_MS + 7 downto 8 * F_WORN_MS));
 		end if;
 	end process;
 
@@ -744,6 +841,32 @@ begin
 					sec <= sec + 1;
 				else
 					sec_div <= sec_div + 1;
+				end if;
+			end if;
+		end if;
+	end process;
+
+	-- F_STICK_WORN: a draw every F_WORN_MS ms (0 and 1: every ms) of
+	-- ENABLE_179 pulses, machine time at any CPU speed, the first 1 ms
+	-- after the reset
+	process(CLK, RESET_N)
+	begin
+		if RESET_N = '0' then
+			ms_div <= 0;
+			ms_left <= (others => '0');
+			worn_lfsr <= LFSR_SEED;
+		elsif rising_edge(CLK) then
+			if ENABLE_179 = '1' then
+				if ms_div = CYCLES_PER_MS - 1 then
+					ms_div <= 0;
+					if ms_left <= 1 then
+						ms_left <= worn_ms_r;
+						worn_lfsr <= lfsr_next(worn_lfsr);
+					else
+						ms_left <= ms_left - 1;
+					end if;
+				else
+					ms_div <= ms_div + 1;
 				end if;
 			end if;
 		end if;
@@ -937,4 +1060,26 @@ begin
 	PORTB_OUT(7 downto 1) <= PORTB_IN(7 downto 1);
 	PORTB_OUT(0) <= PORTB_IN(0) and not pb0_r;                               -- B_PB0_LOW: the OS ROM out
 	SEROUT_OUT <= SEROUT_IN or serout_r;                                     -- B_SEROUT_DEAD: '1', the line idle
+
+	-- The inputs, each on its way into its chip, the chip answering. The
+	-- keyboard: POKEY drives the matrix scan (K0-K5, pins 23-18, inverted
+	-- on KBD_SCAN) and a key answers on KR1 (pin 25) '0' when not KBD_SCAN
+	-- is its KBCODE; SHIFT, CONTROL, BREAK answer on KR2 (pin 16) in scan
+	-- groups "10", "11", "00" (KBD_SCAN(5:4); ps2_to_atari800.vhdl's own
+	-- rule, which POKEY's scanner latches). Dead (the keyboard's cable out):
+	-- KR1 and KR2 never low, whatever is held.
+	KBD_OUT(0) <= (KBD_IN(0) and not (key_on_r and to_sl(KBD_SCAN = key_scan_r))) or kbd_dead_r;
+	KBD_OUT(1) <= (KBD_IN(1) and not ((kr2_r(0) and KBD_SCAN(5) and not KBD_SCAN(4))
+	                               or (kr2_r(1) and KBD_SCAN(5) and KBD_SCAN(4))
+	                               or (kr2_r(2) and not KBD_SCAN(5) and not KBD_SCAN(4)))) or kbd_dead_r;
+	-- GTIA's console keys (S0-S2, pins 12-14: CONSOL_IN '1' is pressed,
+	-- gtia.vhdl reads not CONSOL_IN; bit 3 is the core's constant '1') held,
+	-- or dead (the console board's cable out: never pressed; beats held);
+	-- the triggers (T0, T1, pins 8, 9: '0' pressed) held. TRIG2-3 pass.
+	CONSOL_OUT <= (CONSOL_IN or ('0' & con_held_r)) and not ('0' & con_dead_r & con_dead_r & con_dead_r);
+	TRIG_OUT <= TRIG_IN and not ("00" & trig_held_r);
+	-- The sticks into the PIA's port A (PA0-PA7, pins 2-9; '0' pressed):
+	-- held low; a worn contact open ('1') while its line's level is '1'.
+	-- A worn contact never presses, so worn alone shows only under a hand.
+	STICK_OUT <= (STICK_IN and not stick_held_r) or (stick_worn_r and worn_lfsr(7 downto 0));
 end vhdl;

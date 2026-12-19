@@ -200,7 +200,7 @@ ENTITY atari800core IS
 		VBXE_PALETTE_RGB : IN STD_LOGIC_VECTOR(2 downto 0);
 		VBXE_PALETTE_INDEX : IN STD_LOGIC_VECTOR(7 downto 0);
 		VBXE_PALETTE_COLOR : IN STD_LOGIC_VECTOR(6 downto 0);
-		FAULT_CONFIG : IN STD_LOGIC_VECTOR(223 downto 0) := (others => '0'); -- faults: fault_inject's FAULTS, the fault vector; 0 = no fault
+		FAULT_CONFIG : IN STD_LOGIC_VECTOR(319 downto 0) := (others => '0'); -- faults: fault_inject's FAULTS, the fault vector; 0 = no fault
 
 		-- debugging
 		freezer_state_out: out std_logic_vector(2 downto 0);
@@ -395,6 +395,11 @@ signal PORTB_OUT_F : std_logic_vector(7 downto 0);
 signal COLOUR_RAW : std_logic_vector(7 downto 0);
 signal READ_SOURCE : std_logic_vector(2 downto 0);
 signal SDRAM_ADDR_INT : std_logic_vector(24 downto 0);
+signal KEYBOARD_SCAN_INT : std_logic_vector(5 downto 0);   -- pokeym's scan: read by fault1, an out port can't be (93)
+signal KEYBOARD_RESPONSE_F : std_logic_vector(1 downto 0);
+signal PORTA_IN_F : std_logic_vector(7 downto 0);
+signal CONSOL_IN_F : std_logic_vector(3 downto 0);
+signal GTIA_TRIG_F : std_logic_vector(3 downto 0);
 
 BEGIN 
 
@@ -477,8 +482,8 @@ PORT MAP(CLK => CLK,
 	D6_WR_EN => D6_WRITE_ENABLE,
 	DATA_OUT => POKEY_DO,
 	DRIVE_DATA_OUT => DRIVE_POKEY_DO,
-	KEYBOARD_SCAN => KEYBOARD_SCAN,
-	KEYBOARD_RESPONSE => KEYBOARD_RESPONSE,
+	KEYBOARD_SCAN => KEYBOARD_SCAN_INT,
+	KEYBOARD_RESPONSE => KEYBOARD_RESPONSE_F,
 	POT_IN => POT_IN,
 	POT_RESET => POT_RESET,
 	IRQ_N_OUT => POKEY_IRQ,
@@ -524,7 +529,7 @@ PORT MAP(CLK => CLK,
 		 IRQA_N => PIA_IRQA,
 		 IRQB_N => PIA_IRQB,
 		 DATA_OUT => PIA_DO,
-		 PORTA_IN => PORTA_IN,
+		 PORTA_IN => PORTA_IN_F,
 		 PORTA_DIR_OUT => PORTA_DIR_OUT,
 		 PORTA_OUT => PORTA_OUT,
 		 PORTB_IN => PORTB_IN,
@@ -743,8 +748,9 @@ PORT MAP(CLK => CLK,
 -- faults: reads faulted only on the way to the CPU, ANTIC and GTIA (PBI_SNOOP_DATA, the HPS's view, stays raw);
 -- writes on the way into pokeym, pia1, antic1 and gtia1 (the mirrors and mmu1 keep the raw enables); RDY into
 -- the CPU (rdy_out stays raw); the PIA's port B into the MMU only (PORTB_OUT, which loops back into the PIA,
--- stays raw); and three outputs: the colour, the speaker, serial out. With FAULT_CONFIG = 0 every output
--- equals its input.
+-- stays raw); three outputs: the colour, the speaker, serial out; and the inputs on their way into their chips
+-- (the keyboard's KR1/KR2 into pokeym, the sticks into pia1's port A, the console keys and triggers into
+-- gtia1). With FAULT_CONFIG = 0 every output equals its input.
 fault1 : entity work.fault_inject
 PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
   ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
@@ -758,7 +764,10 @@ PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE =>
   GTIA_WR_IN => GTIA_WRITE_ENABLE, GTIA_WR_OUT => GTIA_WRITE_ENABLE_F,
   RDY_IN => ANTIC_RDY, RDY_OUT => ANTIC_RDY_F, PORTB_IN => PORTB_OUT_INT, PORTB_OUT => PORTB_OUT_F,
   COLOUR_IN => COLOUR_RAW, COLOUR_OUT => COLOUR, SPEAKER_IN => GTIA_SOUND_RAW, SPEAKER_OUT => GTIA_SOUND,
-  SEROUT_IN => SIO_TXD_RAW, SEROUT_OUT => SIO_TXD);
+  SEROUT_IN => SIO_TXD_RAW, SEROUT_OUT => SIO_TXD,
+  KBD_SCAN => KEYBOARD_SCAN_INT, KBD_IN => KEYBOARD_RESPONSE, KBD_OUT => KEYBOARD_RESPONSE_F,
+  STICK_IN => PORTA_IN, STICK_OUT => PORTA_IN_F, CONSOL_IN => CONSOL_IN, CONSOL_OUT => CONSOL_IN_F,
+  TRIG_IN => GTIA_TRIG_MERGED, TRIG_OUT => GTIA_TRIG_F);
 
 	process(ATARI800MODE,GTIA_TRIG,PORTB_OUT_F,CART_TRIG3_OUT)
 	begin
@@ -814,8 +823,8 @@ PORT MAP(CLK => CLK,
 		 GTIA_HPOS => GTIA_HPOS,
 
 		 CONSOL_OUT => CONSOL_OUT,
-		 CONSOL_IN => CONSOL_IN,
-		 TRIG => GTIA_TRIG_MERGED,
+		 CONSOL_IN => CONSOL_IN_F,
+		 TRIG => GTIA_TRIG_F,
 		 ADDR => PBI_ADDR_INT(4 DOWNTO 0),
 		 AN => ANTIC_AN,
 		 CPU_DATA_IN => WRITE_DATA(7 DOWNTO 0),
@@ -909,6 +918,7 @@ port map(
 -- outputs
 PBI_ADDR <= PBI_ADDR_INT;
 SDRAM_ADDR <= SDRAM_ADDR_INT;
+KEYBOARD_SCAN <= KEYBOARD_SCAN_INT;
 ENABLE_179_EARLY <= ANTIC_ENABLE_179;
 PORTB_OUT <= PORTB_OUT_INT;
 ANTIC_REFRESH <= ANTIC_REFRESH_CYCLE;
