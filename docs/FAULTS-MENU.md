@@ -490,7 +490,10 @@ added on 2026-12-19.
 - **Sets:** nothing: `flt.py show` says "refused: version 3, not 1 or 2".
   It is `overvolt.flt` with byte 4, the version, written as 3. (Until
   2026-12-19 it was written as 2, which is now a version: that old file
-  loads as `overvolt.flt` on this core. Replace it.)
+  loads as `overvolt.flt` on this core. Overwrite it from the repo's
+  `faults/`: same name and size, byte 4 = 03. "REFUSED" at F10 = the new
+  file; "ACTIVE" with the over-voltage picture = the old one still there,
+  not a core fault.)
 - **Models:** no fault. It is a wrong file, to check that the core
   refuses one whole.
 - **Expect** (steps 17, 18): before any reset, the faults of the file
@@ -524,23 +527,25 @@ What the diag v0.16.28 does with a held input (8 Mbit cartridge):
 - **The input tests show the fault itself:** test 2 the keyboard
   (`BLINK=HELD`), test 3 the console keys, test 4 the sticks and fire.
 
-"First look" marks what no simulator has checked yet.
+The Expect column is v0.16.28's; it will be checked again against the
+diag's three-ways build. "First look" marks what neither a simulator nor
+a reading of the diag's code has confirmed: note what you see.
 
 | File | Sets | Models | Expect (v0.16.28) |
 |---|---|---|---|
-| `held-key-space.flt` | `KEY_HELD = $A1` (on, KBCODE $21: SPACE) | a key stuck down | dead test: the warning, `HELD: KEY`, `START=GO ON ...`; tests: `HELD: KEY`, keys ignored, START, SELECT, OPTION and the stick answer; test 2 blinks SPACE |
-| `held-shift.flt` | `KEY_KR2 = $01` | SHIFT stuck down | no warning: SHIFT alone is no key press (SKSTAT bit 2 stays up); keys still work (the diag ignores SHIFT); test 2 shows SHIFT held |
-| `held-control.flt` | `KEY_KR2 = $02` | CONTROL stuck down | as SHIFT; test 2 shows CONTROL held |
+| `held-key-space.flt` | `KEY_HELD = $A1` (on, KBCODE $21: SPACE) | a key stuck down | dead test: the warning, `HELD: KEY`, `START=GO ON ...`; the held key stops each spoken word as it starts, so a round with a fault speaks nothing (its beeps and screen as usual). Tests: `HELD: KEY`, keys ignored, START, SELECT, OPTION and the stick answer. Test 2 still runs and should find SPACE stuck at its start (first look) |
+| `held-shift.flt` | `KEY_KR2 = $01` | SHIFT stuck down | no warning: SHIFT alone is no key press (SKSTAT bit 2 stays up). Keys go on and the diag's tests ignore SHIFT, but in the dead test a key no longer cuts a spoken word (that stop takes a key without SHIFT): first look. Test 2 shows SHIFT: first look |
+| `held-control.flt` | `KEY_KR2 = $02` | CONTROL stuck down | nothing with hands off: the Atari can't see CONTROL on its own. In test 2 every key pressed lights with CONTROL, and `-` `=` `+` `*` come as the arrows, so their plain keys can't be had and its count may not reach 0 (first look) |
 | `held-break.flt` | `KEY_KR2 = $04` | BREAK stuck down | no warning (BREAK is never a control); test 2: BREAK seen (first look: held, or pressed once) |
-| `keyboard-dead.flt` | `KEY_KR2 = $08` | the keyboard's cable out, POKEY good | POKEY passes; no key ever acts: START or fire goes on, the console keys and the stick answer; test 2 sees no key and ends by a console key or fire |
-| `held-start.flt` | `GTIA_IN = $01` | START stuck down | dead test: the warning, `HELD: START`, `KEY=GO ON ...`; tests: `HELD: START`, the console keys and fire ignored; test 3 shows START held |
+| `keyboard-dead.flt` | `KEY_KR2 = $08` | the keyboard's cable out, POKEY good | POKEY passes; no key ever acts: START or fire goes on, the console keys and the stick answer. Test 2 runs, sees no key, ends on a console key or fire and fails its keys-not-pressed item (first look) |
+| `held-start.flt` | `GTIA_IN = $01` | START stuck down | dead test: the warning, `HELD: START`, `KEY=GO ON ...`; tests: `HELD: START`, the console keys and fire ignored. Test 3 still runs; what it shows for START: first look |
 | `held-select.flt` | `GTIA_IN = $02` | SELECT stuck down | dead test: not in its sample (first look: SELECT is "tones" there, a fresh press); tests: `HELD: SELECT`, the console keys and fire ignored |
 | `held-option.flt` | `GTIA_IN = $04` | OPTION stuck down | dead test: OPTION is "screen off while held" and not in its sample (first look: the screen may stay dark; the words still come); tests: `HELD: OPTION`, the console keys and fire ignored, the picture back |
-| `console-dead.flt` | `GTIA_IN = $08` | the console keys' cable out, GTIA good | GTIA passes; START, SELECT and OPTION never act; a key or fire goes on (fire is a trigger line, not the console's); test 3 sees no console key |
-| `held-fire1.flt` | `GTIA_IN = $10` | stick 1's fire stuck | dead test: `HELD: FIRE`, `KEY=GO ON ...`; tests: `HELD: FIRE`, the console keys and fire ignored; test 4 shows fire 1 held |
+| `console-dead.flt` | `GTIA_IN = $08` | the console keys' cable out, GTIA good | GTIA passes; START, SELECT and OPTION never act; a key or fire goes on (fire is a trigger line, not the console's). Test 3 sees none of the three; any other key or fire goes on and the three are marked failed; Y or N answers its speaker question (its screen: first look) |
+| `held-fire1.flt` | `GTIA_IN = $10` | stick 1's fire stuck | dead test: `HELD: FIRE`, `KEY=GO ON ...`; tests: row 21 `HELD: FIRE` is the evidence, the console keys and fire ignored from then on. Test 4 reads fire only while that group is trusted, so it probably shows no fire, and a key ends it (first look) |
 | `held-fire2.flt` | `GTIA_IN = $20` | stick 2's fire stuck | as fire 1 (the dead test reads both triggers) |
-| `held-stick1-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $01`, `$02`, `$04`, `$08` | stick 1 held that way | dead test: `HELD: STICK`; tests: `HELD: STICK`, both sticks ignored; test 4 shows the direction held |
-| `held-stick2-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $10`, `$20`, `$40`, `$80` | stick 2 held that way | dead test: no warning (it samples stick 1 only); tests: `HELD: STICK`, both sticks ignored; test 4 shows stick 2's direction |
+| `held-stick1-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $01`, `$02`, `$04`, `$08` | stick 1 held that way | dead test: `HELD: STICK`; tests: `HELD: STICK`, both sticks ignored as controls; test 4 still runs and finds the direction stuck at its start |
+| `held-stick2-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $10`, `$20`, `$40`, `$80` | stick 2 held that way | dead test: no warning (it samples stick 1 only); tests: `HELD: STICK`, both sticks ignored as controls; test 4 finds stick 2's direction stuck |
 | `worn-stick1.flt` | `STICK_WORN = $0F`, `WORN_TIME = 4` | stick 1 worn: each direction's contact opens at random while pressed, a new level every 16 ms | nothing with no hand on it. Pressed, a direction comes and goes, open half the time: test 4 shows it flicker; a held press in the menu stutters |
 | `worn-stick2.flt` | `STICK_WORN = $F0`, `WORN_TIME = 4` | stick 2 worn | the same on stick 2 |
 | `worn-stick1-up-held.flt` | `STICK_HELD = $01`, `STICK_WORN = $01`, `WORN_TIME = 4` | stick 1 up held through a worn contact: up comes and goes by itself | first look: each sample sees it down or up by chance: the dead test's `HELD: STICK` in about half the rounds; the tests' sample ends at the first look that reads it up, so it is mostly not marked held, and up then acts by itself (menu up, flash). Test 4 shows up flickering |

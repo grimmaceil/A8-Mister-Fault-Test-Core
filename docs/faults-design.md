@@ -2142,6 +2142,19 @@ ever (the scout's "inputs from N s", byte 33, is part 2).
   and never loads from `FAULTS`: with no fault the whole of it has no
   fanout and is swept, as the seconds counter always was. The draw rule
   is the noise field's mask rule (`noise_r`).
+- **Two deviations from the scout**, both by design: the stretch is 2^n
+  ms, not n ms (above); and a worn contact only opens a pressed line, it
+  never presses one. The scout's IN11 had a direction come and go "with
+  or without a hand on it" (`PORTA_IN and not (worn and random)`); here
+  "by itself" is `STICK_HELD` with `STICK_WORN` on the same line
+  (`worn-stick1-up-held.flt`). The scout and sim.py's planned
+  `--joybounce` (and part 2's slow OS bit, which the scout put in the same
+  byte) must follow both, or the core and sim.py won't compare.
+- **A worn line can't tell a press from the PIA's own output.**
+  `PORTA_IN` already holds `(not PORTA_DIR_OUT or PORTA_OUT) and` the
+  sticks (`atari800core_simple_sdram.vhd:241`), so a port A bit driven 0
+  as an output reads a random 1 with `STICK_WORN` set, where a real 6520
+  reads 0. The diag never drives port A as outputs, so nothing shows.
 - **Not tapped:** the 400/800's ports 3-4 (IN14) and the triggers dead
   (IN8), part 2; the paddles (POT), never (Mike's MiSTer has none).
 - Like every fault (ruling PB16), an input fault puts the core's own
