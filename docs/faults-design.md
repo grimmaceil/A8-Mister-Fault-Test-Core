@@ -869,7 +869,7 @@ The core Mike tests was built on Quartus 25.1: see 10.1.
    says "Standard Edition"; Lite builds MiSTer cores (the 5CSEBA6U23I7 is a
    Lite device) and rewrites that line on every build. Don't commit
    that change (`git checkout -- Atari800.qsf`).
-2. On branch `faults`, in `C:\Users\you\mister-atari800-faults`:
+2. On branch `faults`, in `C:\Users\you\source\mister-atari800-faults`:
 
    ```
    C:\intelFPGA_lite\17.0\quartus\bin64\quartus_sh.exe --flow compile Atari800_Faults
@@ -932,9 +932,9 @@ builds moved to the Quartus already installed: Quartus Prime Lite
    from the repo:
 
    ```
-   New-Item -ItemType Directory -Force C:\Users\you\q25build\faults, C:\Users\you\q25build\base
-   git archive --format=tar HEAD | tar -x -C C:\Users\you\q25build\faults
-   git archive --format=tar HEAD | tar -x -C C:\Users\you\q25build\base
+   New-Item -ItemType Directory -Force C:\Users\you\source\q25build\faults, C:\Users\you\source\q25build\base
+   git archive --format=tar HEAD | tar -x -C C:\Users\you\source\q25build\faults
+   git archive --format=tar HEAD | tar -x -C C:\Users\you\source\q25build\base
    ```
 
    `\faults` builds the `Atari800_Faults` revision and `\base` the
@@ -955,8 +955,8 @@ builds moved to the Quartus already installed: Quartus Prime Lite
 3. **Build both at once,** each in its own copy:
 
    ```
-   & $Q25\quartus_sh.exe --flow compile Atari800_Faults *> C:\Users\you\q25build\build-faults.log
-   & $Q25\quartus_sh.exe --flow compile Atari800 *> C:\Users\you\q25build\build-base.log
+   & $Q25\quartus_sh.exe --flow compile Atari800_Faults *> C:\Users\you\source\q25build\build-faults.log
+   & $Q25\quartus_sh.exe --flow compile Atari800 *> C:\Users\you\source\q25build\build-base.log
    ```
 
    Each log ends with `Quartus Prime Full Compilation was successful. 0
@@ -1009,7 +1009,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
   ALMs by about 240, so a 0.2 ns rule can't tell the fault logic from the
   fitter's noise. Both seeds meet every constraint. Seed 1 is the test
   build. Seed 2's `.rbf` is kept as the alternate with more margin
-  (`C:\Users\you\q25build\faults\output_files\Atari800_Faults_20261128_seed2.rbf`).
+  (`C:\Users\you\source\q25build\faults\output_files\Atari800_Faults_20261128_seed2.rbf`).
   The cost if this is wrong: a marginal SDRAM hand-off on a hot MiSTer,
   which the macro-off core shares in kind.
 - **The first test build** (10.2 has the one that replaced it):
@@ -1028,7 +1028,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
 
 Part B plan, Task 8b. Both revisions were built on Quartus 25.1 as 10.1
 says, at commit 34dbaaa (the menu fix, ruling PB31), in clean copies at
-`C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`. Seed 1,
+`C:\Users\you\source\q25build\partB8b-faults` and `\partB8b-base`. Seed 1,
 both at once: 69 min 49 s and 71 min 10 s, slower than the first pair
 (48:54). Both logs end `Quartus Prime Full Compilation was successful. 0
 errors, 34 warnings`.
@@ -1128,7 +1128,7 @@ day, `Atari800_Faults_20261128.rbf`, whose menu picks the wrong rows
   exits 0 for eight and 1 for `bad-version.flt`):
   `\\mister\sdcard\games\ATARI800\faults\`
   (`/media/fat/games/ATARI800/faults/`). Their sources are in
-  `C:\Users\you\q25build\flt\`.
+  `C:\Users\you\source\q25build\flt\`.
 - Mike's own `games\ATARI800\boot0.rom` to `boot3.rom` were not touched.
   Nor were they read: with a network share mounted, the core's home
   folder is the share's, which has no `bootN.rom`, so his fault run had

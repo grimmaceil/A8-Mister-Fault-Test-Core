@@ -8,12 +8,12 @@
 
 **Tech Stack:** VHDL-93 and SystemVerilog; GHDL 6.0.0 mcode through `sim/run.py`; Python 3 (`sim/check_static.py`, `sim/flt.py`); Quartus Prime Lite 25.1std.0 Build 1129 in clean copies (ruling FR14); PowerShell.
 
-**Spec:** `C:\Users\you\atari-diag-cassettes\docs\superpowers\specs\2026-11-29-fault-suite-design.md`: "Part B", the "Core" column of "New fault models", the tree-proof section's MiSTer list, and "Mike's answers". This repo's `docs/faults-design.md` (called "the design" below) still binds wherever Part B doesn't change it: its sections 8 (safety), 10.1 (the 25.1 build) and 12 (the small diff). The first plan, `docs/superpowers/plans/2026-11-27-atari800-faults.md`, is "the old plan".
+**Spec:** `C:\Users\you\source\atari-diag-cassettes\docs\superpowers\specs\2026-11-29-fault-suite-design.md`: "Part B", the "Core" column of "New fault models", the tree-proof section's MiSTer list, and "Mike's answers". This repo's `docs/faults-design.md` (called "the design" below) still binds wherever Part B doesn't change it: its sections 8 (safety), 10.1 (the 25.1 build) and 12 (the small diff). The first plan, `docs/superpowers/plans/2026-11-27-atari800-faults.md`, is "the old plan".
 
 ## Global Constraints
 
-- Repo `C:\Users\you\mister-atari800-faults`, branch `faults`. Commits stay local and are never pushed. Each commit message ends with the session's `Co-Authored-By:` line, given as a second `-m`. Stage only the task's own files.
-- The diag repo, `C:\Users\you\atari-diag-cassettes`, is read-only from here. `tools/mkfaults.py` there is Part A's and is not written by this plan.
+- Repo `C:\Users\you\source\mister-atari800-faults`, branch `faults`. Commits stay local and are never pushed. Each commit message ends with the session's `Co-Authored-By:` line, given as a second `-m`. Stage only the task's own files.
+- The diag repo, `C:\Users\you\source\atari-diag-cassettes`, is read-only from here. `tools/mkfaults.py` there is Part A's and is not written by this plan.
 - **Block RAM is full (553 of 553).** The file loads into registers. New logic infers no RAM and no ROM: registers and logic only (ruling FR4). The build checks the block-memory count is unchanged.
 - **The status bits and menu masks are full.** No new `O`, `R` or `T` option and no new masked line. The only new menu item is the file entry, `"P6FC1,FLT,Load faults;"`. A file entry takes no status bit: it takes ioctl index 1, the one free single-digit index (0 and 2 to 9 are taken; Main_MiSTer reads one index character after `FC`, so the design's `FC10` can't be used). Status bit 1 stays free, left to upstream (the design's 4.4).
 - **Safety (the design's section 8): the HPS paths stay raw.** `PBI_SNOOP_DATA <= MEMORY_DATA` stays. Faults change only what the emulated CPU, ANTIC, GTIA, POKEY and PIA see, and what the emulated machine puts out (its colour, speaker, serial out and audio). The faults file's bytes never reach the DMA port or SDRAM. Nothing in `sys/`, `sdram_statemachine`, `hps_io`, `hps_ext` or the PLLs changes.
@@ -25,7 +25,7 @@
 - New RTL is VHDL-93 (no `??`, no `process(all)`, no reading an `out` port). GHDL analyzes with `--std=93c`. GHDL is `C:\Users\you\tools\ghdl\bin\ghdl.exe` (ruling FR2).
 - Licence: each new VHDL file, RTL or testbench, gets the header `rtl/fault_config.vhd` has (derived from Mark Watson's Atari800 core, non-commercial use only).
 - LFSR use, fixed so the faults stay independent: a random byte is `LFSR(7:0)`; a flaky bit inverts when `LFSR(8)` = '1'; the noise bit number is `LFSR(11:9)`; the noise draw is `LFSR(30:16)`.
-- **Quartus builds** follow ruling FR14 (the design's 10.1): Quartus 25.1 at `C:\altera_lite\25.1std`, clean `git archive` copies at `C:\Users\you\q25build\faults` and `\base`, `sys/pll_q25.qip` copied from `pll_q17.qip` in the copies only, an added `.qsf` line on a line of its own. Timing passes as in FR15 and FR16: every constraint met, no negative slack.
+- **Quartus builds** follow ruling FR14 (the design's 10.1): Quartus 25.1 at `C:\altera_lite\25.1std`, clean `git archive` copies at `C:\Users\you\source\q25build\faults` and `\base`, `sys/pll_q25.qip` copied from `pll_q17.qip` in the copies only, an added `.qsf` line on a line of its own. Timing passes as in FR15 and FR16: every constraint met, no negative slack.
 - **Gate:** no Quartus build of Part B starts until Mike's basic check of the current core (`Atari800_Faults_20261128.rbf`; the old plan's Task 8, steps 1 to 7) is recorded as passed. Tasks 1 to 7 need no Quartus and run now. **Ruling PB32 (2026-11-30):** Mike's run of that build counts as the basic check of the core's logic (it boots, runs the cartridge and passes the tests). Its main menu picked the wrong rows (ruling PB31: `v,90` ahead of the drawn rows; fixed, and held by `check_static.py menumap`), which blocked the old plan's steps 4, 6 and 7: those are now Task 9's steps 1a to 1c, on the fixed build. So Task 8b may build once the menu fix is reviewed.
 - Hardware tests are Mike's: short steps, in order, last. The MiSTer checks three outputs (the screen, the words, the speaker) and never serial. No step asks him to pull or swap a chip.
 
@@ -479,14 +479,14 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
 
 **Ruling PB29 split this task in two.**
 - **8a, done (commits 9c86d05, 10a5b1c and its fix round):** step 8 but for the build rows: the design's section 16 and the "Part B" paragraphs in its sections 2, 4.4 and 5 to 14, with 13.F marked as built. Also two small code changes: `check_static`'s rule that CONF_STR has one entry starting with `I`, and `ffile_faults` declared inside the `ifdef` only.
-- **8b, done 2026-11-28 at 34dbaaa.** The design's 10.2 has the results. The copies were `C:\Users\you\q25build\partB8b-faults` and `\partB8b-base`, and the `.rbf` is `Atari800_Faults_20261128b.rbf`: the `b` because the first build has the same date. It did steps 1 to 7, then in the design: the two rows of section 10's Builds table; 10.2, rewritten from "analysis and elaboration only" to the builds' results; the "Part B" timing paragraph at the end of 5.1, with the measured paths; and 16.12, with the builds struck from "Still to do". Then step 9.
+- **8b, done 2026-11-28 at 34dbaaa.** The design's 10.2 has the results. The copies were `C:\Users\you\source\q25build\partB8b-faults` and `\partB8b-base`, and the `.rbf` is `Atari800_Faults_20261128b.rbf`: the `b` because the first build has the same date. It did steps 1 to 7, then in the design: the two rows of section 10's Builds table; 10.2, rewritten from "analysis and elaboration only" to the builds' results; the "Part B" timing paragraph at the end of 5.1, with the measured paths; and 16.12, with the builds struck from "Still to do". Then step 9.
 
 **Files:**
 - Modify: `docs/faults-design.md` (section 16, "Part B: the faults file and the new faults", is 8a's; section 10's Builds table, 10.2, 5.1 and 16.12 are 8b's)
 
 **Interfaces:**
 - Consumes: Tasks 1 to 7; the design's 10.1.
-- Produces: `C:\Users\you\q25build\faults\output_files\Atari800_Faults_<yyyyMMdd>.rbf` and its sha256; the test files of step 7.
+- Produces: `C:\Users\you\source\q25build\faults\output_files\Atari800_Faults_<yyyyMMdd>.rbf` and its sha256; the test files of step 7.
 
 - [ ] **Step 1: The gate. Do not build before this passes.** Read the ledger (`.superpowers/sdd/2026-11-27-atari800-faults/progress.md`) for a line recording that Mike's basic check of `Atari800_Faults_20261128.rbf` passed: the old plan's Task 8, steps 1 to 7 (the core loads; a saved fault is cleared at load; faults off, the dead test passes on both machines; the HPS paths match the official core; F9 and F10 apply a pick as ruling FR8 says). **Ruling PB32:** Mike's run of 2026-11-30 is that check for steps 1 to 3 and 5; steps 4, 6 and 7 needed the menu, which picked the wrong rows on that build, and are Task 9's steps 1a to 1c. The gate is open once the menu fix (ruling PB31) is reviewed; Task 8b's build is the first with the fixed menu.
   - If the line is there: go on.
@@ -506,7 +506,7 @@ n14_beats_vcount_and_rdy: faults(F_FLAGS1 = $03, F_VCOUNT = 1): rd($D40B, OTHER,
     - If not: add `set_global_assignment -name SEED 2` to the copy's `Atari800_Faults.qsf`, on a line of its own, and rebuild once.
 - [ ] **Step 5: Make the dated copy** and its hash: `Copy-Item output_files\Atari800_Faults.rbf ("output_files\Atari800_Faults_" + (Get-Date -Format yyyyMMdd) + ".rbf")`, then `Get-FileHash -Algorithm SHA256` on it.
 - [ ] **Step 6: Check the repo is untouched.** `git status --short` in the repo shows nothing from the builds.
-- [ ] **Step 7: Make the test files** for Task 9, in `C:\Users\you\q25build\flt\`, with `python sim/flt.py make`:
+- [ ] **Step 7: Make the test files** for Task 9, in `C:\Users\you\source\q25build\flt\`, with `python sim/flt.py make`:
 
 | File | Fields |
 |---|---|
