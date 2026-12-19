@@ -97,7 +97,7 @@ FIELDS = [
     ("GTIA_IN",        30, 1, 0x3F),     # 0-2 START, SELECT, OPTION held; 3 console keys dead; 4-5 fire 1, 2 held
     ("KEY_HELD",       31, 1, 0xBF),     # bit 7 on, bits 5:0 the KBCODE held
     ("KEY_KR2",        32, 1, 0x0F),     # 0-2 SHIFT, CONTROL, BREAK held; 3 the keyboard dead
-    ("WORN_MS",        34, 1, 0xFF),     # a worn contact's level lasts n ms (0, 1: 1 ms)
+    ("WORN_TIME",      34, 1, 0x07),     # n: a worn contact's level lasts 2^n ms (1-128 ms)
 ]
 BY_NAME = {name: (idx, length, mask) for name, idx, length, mask in FIELDS}
 
@@ -115,7 +115,7 @@ NEEDS = [
     ("PIA_LATE", "PIA_SEL", 0x08),          # A1 held
     ("CART_BYTE", "FLAGS1", 0x40),          # B_CART_BYTE
     ("RAM_FLAKY_START", "RAM_FLAKY_AT", 0x0F),
-    ("WORN_MS", "STICK_WORN", 0xFF),
+    ("WORN_TIME", "STICK_WORN", 0xFF),
 ]
 # Ruling PB26: a data bit can't be stuck at 0 and at 1.
 STUCK_PAIRS = [
@@ -156,7 +156,7 @@ def why_not_canonical(fields):
       Across pairs the bus's is applied last, so the bus's "at 0" beats a
       source's "at 1"; that is no conflict and is legal.)
     - version 2: KEY_HELD's code without its on bit (bit 7) holds nothing;
-      WORN_MS without STICK_WORN; a key, SHIFT, CONTROL or BREAK held with
+      WORN_TIME without STICK_WORN; a key, SHIFT, CONTROL or BREAK held with
       the keyboard dead, or a console key held with the console keys dead:
       dead wins in the core, so the held part does nothing.
     """
@@ -478,11 +478,12 @@ def selftest():
         assert check(pack({name: value}))[0], name
     pack({"KEY_KR2": 0x08})
     pack({"GTIA_IN": 0x08 | 0x30})                        # the console keys dead, fire held: no conflict
-    pack({"STICK_WORN": 0x0F, "WORN_MS": 20, "STICK_HELD": 0x01})
+    pack({"STICK_WORN": 0x0F, "WORN_TIME": 4, "STICK_HELD": 0x01})
     refuses({"GTIA_IN": 0x40}, "outside its mask")
     refuses({"KEY_HELD": 0x40}, "outside its mask")
     refuses({"KEY_HELD": 0x21}, "without bit 7")
-    refuses({"WORN_MS": 20}, "WORN_MS set without STICK_WORN")
+    refuses({"WORN_TIME": 4}, "WORN_TIME set without STICK_WORN")
+    refuses({"WORN_TIME": 8, "STICK_WORN": 1}, "outside its mask")
     refuses({"KEY_KR2": 0x09}, "the keyboard dead")
     refuses({"KEY_KR2": 0x08, "KEY_HELD": 0xA1}, "the keyboard dead")
     refuses({"GTIA_IN": 0x09}, "the console keys dead")

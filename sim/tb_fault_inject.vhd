@@ -141,7 +141,7 @@ architecture sim of tb_fault_inject is
 		16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#,   -- OS flaky, stuck 0, 1; cart stuck 0, 1; open; cart byte
 		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#0F#, 16#0F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at, 0, 1
 		16#0F#, 16#FF#, 16#FF#, 16#FF#,                                   -- RAM flaky at, flaky, start
-		16#FF#, 16#FF#, 16#3F#, 16#BF#, 16#0F#, 0, 16#FF#,                -- v2: sticks held, worn; GTIA in; key; KR2; -; worn ms
+		16#FF#, 16#FF#, 16#3F#, 16#BF#, 16#0F#, 0, 16#07#,                -- v2: sticks held, worn; GTIA in; key; KR2; -; worn time
 		0, 0, 0, 0, 0);                                                   -- reserved (part 2)
 
 	-- pia_ddr_ff: PIA_RD_OUT = PIA_RD_IN and PIA_WR_OUT = PIA_WR_IN on every clock
@@ -876,7 +876,7 @@ begin
 		variable k2, w2 : std_logic_vector(1 downto 0);
 		variable k4, w4 : std_logic_vector(3 downto 0);
 		variable worn_m : std_logic_vector(31 downto 0);   -- the worn contacts' LFSR, as the block's
-		variable ms_left, ms_div, draws : natural;
+		variable ms_cnt, ms_div, draws : natural;
 
 		-- the input taps (I_ bits name them): one clock with these inputs;
 		-- each output equals its input, but those in skip
@@ -955,10 +955,11 @@ begin
 		end kbd_sweep;
 
 		-- one clock with every ENABLE_179 as given, the worn contacts' model
-		-- (worn_m, ms_div, ms_left, CYCLES_PER_MS 2, F_WORN_MS wms) stepped
+		-- (worn_m, ms_div, ms_cnt, CYCLES_PER_MS 2, F_WORN_TIME wt) stepped
 		-- as the block steps: STICK_OUT = (STICK_IN and not held) or (worn
-		-- and the model's bits 7:0), checked before the clock's edge
-		procedure worn_clock(en : std_logic; held, worn : std_logic_vector(7 downto 0); wms : natural) is
+		-- and the model's bits 7:0), checked before the clock's edge; a draw
+		-- at each ms whose count is a multiple of 2^wt
+		procedure worn_clock(en : std_logic; held, worn : std_logic_vector(7 downto 0); wt : natural) is
 		begin
 			ENABLE_179 <= en;
 			wait until falling_edge(clk);
@@ -971,13 +972,11 @@ begin
 			if en = '1' then
 				if ms_div = 1 then
 					ms_div := 0;
-					if ms_left <= 1 then
-						ms_left := wms;
+					if ms_cnt mod 2 ** wt = 0 then
 						worn_m := lfsr_next(worn_m);
 						draws := draws + 1;
-					else
-						ms_left := ms_left - 1;
 					end if;
+					ms_cnt := (ms_cnt + 1) mod 128;
 				else
 					ms_div := ms_div + 1;
 				end if;
@@ -991,7 +990,7 @@ begin
 			reset;
 			worn_m := LFSR_SEED;
 			ms_div := 0;
-			ms_left := 0;
+			ms_cnt := 0;
 			draws := 0;
 		end worn_reset;
 
@@ -1078,7 +1077,7 @@ begin
 		assert FLT_VERSION = 2 and FLT_V1_BYTES = 28 and FLT_BODY_LEN = 40 and FLT_FILE_LEN = 48
 			report cname.all & ": FLT_VERSION, FLT_V1_BYTES, FLT_BODY_LEN or FLT_FILE_LEN" severity error;
 		assert F_STICK_HELD = 28 and F_STICK_WORN = 29 and F_GTIA_IN = 30 and F_KEY_HELD = 31 and F_KEY_KR2 = 32
-		       and F_WORN_MS = 34
+		       and F_WORN_TIME = 34
 			report cname.all & ": version 2's field indexes" severity error;
 
 		---------------------------------------------------------------
@@ -1322,7 +1321,7 @@ begin
 			for b in 0 to 7 loop
 				assert any_fault(with_byte(Z, i, 2 ** b))
 				       = not (i = F_EMPTY or i = F_PIA_LATE or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
-				              or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_MS)
+				              or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_TIME)
 					report cname.all & ": any_fault with byte " & integer'image(i) & " bit " & integer'image(b)
 					severity error;
 			end loop;
@@ -1346,6 +1345,7 @@ begin
 		byte_is("byte_mask(F_GTIA_IN)", byte_mask(F_GTIA_IN), 16#3F#);
 		byte_is("byte_mask(F_KEY_HELD)", byte_mask(F_KEY_HELD), 16#BF#);
 		byte_is("byte_mask(33)", byte_mask(33), 16#00#);
+		byte_is("byte_mask(F_WORN_TIME)", byte_mask(F_WORN_TIME), 16#07#);
 		byte_is("byte_mask(39)", byte_mask(39), 16#00#);
 		-- all 40 body bytes, in the .flt table's order
 		for i in 0 to 39 loop
@@ -2468,7 +2468,7 @@ begin
 		wv := with_byte(wv, F_CART_BYTE + 1, 16#23#);
 		wv := with_byte(wv, F_CART_BYTE + 2, 16#01#);
 		wv := with_byte(wv, F_RAM_FLAKY_START, 5);
-		wv := with_byte(wv, F_WORN_MS, 7);
+		wv := with_byte(wv, F_WORN_TIME, 7);
 		set_faults(wv);
 		identity_check(1024);
 		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
@@ -2602,54 +2602,60 @@ begin
 
 		---------------------------------------------------------------
 		-- a worn stick: a pressed line's contact opens ('1') at random, a
-		-- level drawn per line every F_WORN_MS ms of machine time (ms: CYCLES_PER_MS
+		-- level drawn per line every 2^F_WORN_TIME ms of machine time (ms: CYCLES_PER_MS
 		-- ENABLE_179 pulses) from an LFSR of its own that starts at LFSR_SEED
 		-- at each reset: clock for clock against the model, so a run repeats
 		start_case("in_stick_worn");
-		set_faults(f2(F_STICK_WORN, 16#FF#, F_WORN_MS, 3));
+		set_faults(f2(F_STICK_WORN, 16#FF#, F_WORN_TIME, 2));
 		worn_reset;
 		STICK_IN <= x"00";                                      -- every line pressed
 		acc1 := x"00";
 		acc0 := x"00";
 		for i in 1 to 400 loop
 			if i mod 3 = 0 then
-				worn_clock('0', x"00", x"FF", 3);
+				worn_clock('0', x"00", x"FF", 2);
 			else
-				worn_clock('1', x"00", x"FF", 3);
+				worn_clock('1', x"00", x"FF", 2);
 				acc1 := acc1 or STICK_OUT;
 				acc0 := acc0 or not STICK_OUT;
 			end if;
 		end loop;
-		assert acc1 = x"FF" and acc0 = x"FF" and draws >= 40
+		assert acc1 = x"FF" and acc0 = x"FF" and draws >= 30
 			report cname.all & ": the contacts: never open " & hex(not acc1) & ", never closed " & hex(not acc0)
 			       & ", " & integer'image(draws) & " draws"
 			severity error;
 		-- again from a reset: the same sequence (the model starts at the seed again)
 		worn_reset;
 		for i in 1 to 100 loop
-			worn_clock('1', x"00", x"FF", 3);
+			worn_clock('1', x"00", x"FF", 2);
 		end loop;
 		-- a line not pressed stays '1': a worn contact never presses
 		STICK_IN <= x"FF";
 		for i in 1 to 100 loop
-			worn_clock('1', x"00", x"FF", 3);
+			worn_clock('1', x"00", x"FF", 2);
 		end loop;
 		-- worn on stick 2 only, held on stick 1's up and stick 2's up: stick 2's up comes and goes by itself
-		set_faults(f3(F_STICK_WORN, 16#F0#, F_WORN_MS, 1, F_STICK_HELD, 16#11#));
+		set_faults(f3(F_STICK_WORN, 16#F0#, F_WORN_TIME, 1, F_STICK_HELD, 16#11#));
 		worn_reset;
 		for i in 1 to 100 loop
 			rnd(r8);
 			STICK_IN <= r8;
 			worn_clock('1', x"11", x"F0", 1);
 		end loop;
-		-- F_WORN_MS 0: every ms, as 1
+		-- F_WORN_TIME 0: every ms; 7: every 128 ms, the count's whole wrap
 		set_faults(f1(F_STICK_WORN, 16#0F#));
 		worn_reset;
 		STICK_IN <= x"00";
 		for i in 1 to 100 loop
 			worn_clock('1', x"00", x"0F", 0);
 		end loop;
-		assert draws = 50 report cname.all & ": F_WORN_MS 0: " & integer'image(draws) & " draws in 100 pulses" severity error;
+		assert draws = 50 report cname.all & ": F_WORN_TIME 0: " & integer'image(draws) & " draws in 100 pulses" severity error;
+		set_faults(f2(F_STICK_WORN, 16#0F#, F_WORN_TIME, 7));
+		worn_reset;
+		for i in 1 to 600 loop
+			worn_clock('1', x"00", x"0F", 7);
+		end loop;
+		assert draws = 3 report cname.all & ": F_WORN_TIME 7: " & integer'image(draws) & " draws in 300 ms" severity error;
 		ENABLE_179 <= '0';
 		inputs_idle;
 		in_rand("stick 1 worn", I_STICK);
@@ -2676,7 +2682,7 @@ begin
 		wf := with_byte(wf, F_GTIA_IN, 16#3F#);
 		wf := with_byte(wf, F_KEY_HELD, 16#A1#);
 		wf := with_byte(wf, F_KEY_KR2, 16#0F#);
-		wf := with_byte(wf, F_WORN_MS, 20);
+		wf := with_byte(wf, F_WORN_TIME, 4);
 		wm := menu_to_wide(make_config(CHIP_GTIA_OUT, RAM_STUCK0, 2, 4, EMPTY_RANDOM));
 		we := wf or wm;
 		we := with_byte(we, F_EMPTY, 0);                        -- (PB21) the file's "Empty reads"

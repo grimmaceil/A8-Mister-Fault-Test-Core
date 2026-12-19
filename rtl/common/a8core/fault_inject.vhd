@@ -132,8 +132,8 @@ package fault_inject_pkg is
 	--  32  F_KEY_KR2          0F  the B_ bits below: SHIFT, CONTROL, BREAK
 	--                             held; the keyboard dead
 	--  33                     00  reserved (part 2)
-	--  34  F_WORN_MS          FF  a worn contact's level lasts n ms of
-	--                             machine time (0, 1: 1 ms). Value only
+	--  34  F_WORN_TIME        07  n: a worn contact's level lasts 2^n ms of
+	--                             machine time (1-128 ms). Value only
 	--  35-39                  00  reserved (part 2)
 	-----------------------------------------------------------------------
 	subtype fault_vec is std_logic_vector(319 downto 0);
@@ -168,7 +168,7 @@ package fault_inject_pkg is
 	constant F_GTIA_IN : natural := 30;
 	constant F_KEY_HELD : natural := 31;
 	constant F_KEY_KR2 : natural := 32;
-	constant F_WORN_MS : natural := 34;
+	constant F_WORN_TIME : natural := 34;
 
 	-- F_FLAGS0's bits
 	constant B_POKEY_OUT : natural := 0;
@@ -295,17 +295,19 @@ package body fault_inject_pkg is
 		return put(v, idx, std_logic_vector(to_unsigned(val, 8)));
 	end with_byte;
 
-	-- bit by bit: bits 1:0 of every field byte but F_OS_OUT's bit 0; bits
-	-- 3:2 unless the byte is a 2-bit one; bits 5:4 unless it is a 2- or
-	-- 4-bit one or F_OS_OUT; bit 6 unless, besides, it is F_GTIA_IN or
-	-- F_KEY_HELD; bit 7 unless, besides, it is F_FLAGS1, the cartridge
-	-- offset's top byte or F_GTIA_IN. The reserved bytes are no field
+	-- bit by bit: bits 1:0 of every field byte but F_OS_OUT's bit 0; bit 2
+	-- unless the byte is a 2-bit one; bit 3 unless it is a 2- or 3-bit one;
+	-- bits 5:4 unless it is a 2-, 3- or 4-bit one or F_OS_OUT; bit 6
+	-- unless, besides, it is F_GTIA_IN or F_KEY_HELD; bit 7 unless,
+	-- besides, it is F_FLAGS1, the cartridge offset's top byte or
+	-- F_GTIA_IN. The reserved bytes are no field
 	function byte_mask(idx : natural) return std_logic_vector is
-		variable field, two, four, os_out, six, seven : boolean;
+		variable field, two, three, four, os_out, six, seven : boolean;
 		variable m : std_logic_vector(7 downto 0);
 	begin
-		field  := idx <= F_KEY_KR2 or idx = F_WORN_MS;
+		field  := idx <= F_KEY_KR2 or idx = F_WORN_TIME;
 		two    := idx = F_VCOUNT or idx = F_EMPTY;
+		three  := idx = F_WORN_TIME;
 		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_MISSING
 		          or idx = F_RAM_STUCK_AT or idx = F_RAM_FLAKY_AT or idx = F_KEY_KR2;
 		os_out := idx = F_OS_OUT;
@@ -314,11 +316,11 @@ package body fault_inject_pkg is
 		m(0) := to_sl(field and not os_out);
 		m(1) := to_sl(field);
 		m(2) := to_sl(field and not two);
-		m(3) := to_sl(field and not two);
-		m(4) := to_sl(field and not two and not four and not os_out);
-		m(5) := to_sl(field and not two and not four and not os_out);
-		m(6) := to_sl(field and not two and not four and not os_out and not six and not (idx = F_KEY_HELD));
-		m(7) := to_sl(field and not two and not four and not os_out and not six and not seven);
+		m(3) := to_sl(field and not two and not three);
+		m(4) := to_sl(field and not two and not three and not four and not os_out);
+		m(5) := to_sl(field and not two and not three and not four and not os_out);
+		m(6) := to_sl(field and not two and not three and not four and not os_out and not six and not (idx = F_KEY_HELD));
+		m(7) := to_sl(field and not two and not three and not four and not os_out and not six and not seven);
 		return m;
 	end byte_mask;
 
@@ -327,7 +329,7 @@ package body fault_inject_pkg is
 	begin
 		for i in 0 to 39 loop
 			if not (i = F_PIA_LATE or i = F_EMPTY or (i >= F_CART_BYTE and i <= F_CART_BYTE + 2)
-			        or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_MS) then
+			        or i = F_RAM_FLAKY_START or i = F_RAM_FLAKY_START + 1 or i = F_WORN_TIME) then
 				if v(8 * i + 7 downto 8 * i) /= x"00" then
 					hit := true;
 				end if;
@@ -553,14 +555,19 @@ end fault_inject;
 -- Time is the seconds counter: ENABLE_179 pulses (machine cycles, whatever
 -- the CPU's speed) divided by CYCLES_PER_SECOND, in 16 bits that stop at
 -- 65535; 0 while RESET_N is low. F_PIA_LATE and F_RAM_FLAKY_START are
--- compared with it. F_WORN_MS counts milliseconds of the same pulses
+-- compared with it. The worn sticks' ms count runs on the same pulses
 -- (CYCLES_PER_MS).
 --
 -- The LFSR's bits, kept apart so the faults stay independent: a random
 -- byte is 7:0, a flaky bit inverts when bit 8 is 1, the noise's bit number
 -- is 11:9 and its draw is 30:16. The worn sticks have an LFSR of their own
 -- (worn_lfsr), reset to LFSR_SEED with RESET_N and stepped once a draw in
--- machine time, so a worn stick's run repeats from every reset.
+-- machine time, so a worn stick's run repeats from every reset. Its ms
+-- count runs free, as the seconds counter does, and never loads from
+-- FAULTS: with FAULTS = 0 the whole of it has no fanout and is swept. (A
+-- countdown loaded from the field folded to a constant in the Atari800
+-- revision and left Quartus 25.1 an adder with no fanout: internal error
+-- in opt_arm_carry, 2026-12-19.)
 --
 -- The inputs (.flt version 2) are taps on the lines into the chips, the
 -- chips themselves untouched and answering: KR1/KR2 into POKEY (a key,
@@ -689,7 +696,7 @@ architecture vhdl of fault_inject is
 	signal trig_held_r : std_logic_vector(1 downto 0) := (others => '0'); -- F_GTIA_IN 5:4: TRIG1, TRIG0 held
 	signal stick_held_r : std_logic_vector(7 downto 0) := (others => '0'); -- F_STICK_HELD: PA7-PA0 held low
 	signal stick_worn_r : std_logic_vector(7 downto 0) := (others => '0'); -- F_STICK_WORN: PA7-PA0's contacts worn
-	signal worn_ms_r   : unsigned(7 downto 0) := (others => '0');         -- F_WORN_MS
+	signal worn_m_r    : std_logic_vector(6 downto 0) := (others => '0'); -- F_WORN_TIME = n: bit k is n > k, the ms count's bits that must be 0 for a draw
 
 	-- B_RDY_HELD: a WSYNC write has come since the reset
 	signal rdy_stop : std_logic := '0';
@@ -699,10 +706,10 @@ architecture vhdl of fault_inject is
 	signal sec     : unsigned(15 downto 0) := (others => '0');
 
 	-- F_STICK_WORN: each line's level, worn_lfsr(7:0), drawn anew every
-	-- F_WORN_MS ms of machine time; the LFSR is its own and starts at
+	-- 2^F_WORN_TIME ms of machine time; the LFSR is its own and starts at
 	-- LFSR_SEED at each reset, so a run repeats (the read path's runs free)
 	signal ms_div    : natural range 0 to CYCLES_PER_MS - 1 := 0;
-	signal ms_left   : unsigned(7 downto 0) := (others => '0');  -- ms to the next draw; 0, 1: at this one
+	signal ms_cnt    : unsigned(6 downto 0) := (others => '0');  -- ms since the reset, wrapping at 128
 	signal worn_lfsr : std_logic_vector(31 downto 0) := LFSR_SEED;
 
 	-- B_PIA_DDR_FF: the block's copies of PACTL bit 2 and PBCTL bit 2
@@ -823,7 +830,9 @@ begin
 			trig_held_r  <= FAULTS(8 * F_GTIA_IN + B_TRIG1_HELD downto 8 * F_GTIA_IN + B_TRIG0_HELD);
 			stick_held_r <= FAULTS(8 * F_STICK_HELD + 7 downto 8 * F_STICK_HELD);
 			stick_worn_r <= FAULTS(8 * F_STICK_WORN + 7 downto 8 * F_STICK_WORN);
-			worn_ms_r    <= unsigned(FAULTS(8 * F_WORN_MS + 7 downto 8 * F_WORN_MS));
+			for k in 0 to 6 loop
+				worn_m_r(k) <= to_sl(unsigned(FAULTS(8 * F_WORN_TIME + 2 downto 8 * F_WORN_TIME)) > k);
+			end loop;
 		end if;
 	end process;
 
@@ -846,24 +855,22 @@ begin
 		end if;
 	end process;
 
-	-- F_STICK_WORN: a draw every F_WORN_MS ms (0 and 1: every ms) of
-	-- ENABLE_179 pulses, machine time at any CPU speed, the first 1 ms
-	-- after the reset
+	-- F_STICK_WORN: a draw at each ms of ENABLE_179 pulses (machine time at
+	-- any CPU speed) whose count has its low F_WORN_TIME bits 0: every 2^n
+	-- ms, the first 1 ms after the reset
 	process(CLK, RESET_N)
 	begin
 		if RESET_N = '0' then
 			ms_div <= 0;
-			ms_left <= (others => '0');
+			ms_cnt <= (others => '0');
 			worn_lfsr <= LFSR_SEED;
 		elsif rising_edge(CLK) then
 			if ENABLE_179 = '1' then
 				if ms_div = CYCLES_PER_MS - 1 then
 					ms_div <= 0;
-					if ms_left <= 1 then
-						ms_left <= worn_ms_r;
+					ms_cnt <= ms_cnt + 1;
+					if (std_logic_vector(ms_cnt) and worn_m_r) = "0000000" then
 						worn_lfsr <= lfsr_next(worn_lfsr);
-					else
-						ms_left <= ms_left - 1;
 					end if;
 				else
 					ms_div <= ms_div + 1;

@@ -574,7 +574,7 @@ begin
 		popup(LOADED);
 		faults(REF_VEC);
 		-- the inputs: a version-2 file, and its fields arrive in place
-		v := with_byte(with_byte(with_byte(NONE, F_STICK_HELD, 16#0F#), F_KEY_HELD, 16#A1#), F_WORN_MS, 20);
+		v := with_byte(with_byte(with_byte(NONE, F_STICK_HELD, 16#0F#), F_KEY_HELD, 16#A1#), F_WORN_TIME, 4);
 		assert file_of(v)(4) = 2 report "versions: file_of(the inputs) is not version 2" severity failure;
 		send(file_of(v));
 		popup(LOADED);
