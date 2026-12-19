@@ -11,6 +11,9 @@ new, and a paragraph marked "Part B" in an earlier section says what
 Part B changed there. Part B has passed GHDL, the static checks and one
 analysis and elaboration per revision. Its full Quartus builds and its
 hardware checks are still to come (16.12).
+Brought up to date on 2026-12-19 with the fault scout's part 1, the
+inputs (section 17: the keys, console keys, triggers and sticks held,
+dead or worn, as `.flt` version 2; ANTIC and GTIA not there on the menu).
 Branch `faults` of a clone of
 <https://github.com/MiSTer-devel/Atari800_MiSTer> at 87b8f40 ("Altirra OS
 roms as default (#94)"). Published on 2026-11-28 as branch `main` of
@@ -91,6 +94,11 @@ decides, not either model.
     GTIA, RDY into the CPU, the PIA's port B into the MMU, GTIA's colour,
     the console speaker and POKEY's serial out. The audio mute is in
     `Atari800.sv`.
+- **The scout's part 1 (section 17).** The vector is 320 bits, the whole
+  `.flt` body, and version 2 of the file sets four more taps: the
+  keyboard's KR1/KR2 into POKEY, the sticks into the PIA's port A, and
+  the console keys and triggers into GTIA. Chip codes 24 and 25 put ANTIC
+  and GTIA not there on the menu.
 
 ## 3. Licence
 
@@ -217,7 +225,8 @@ left to upstream.
 
 ```vhdl
 entity fault_inject is
-generic (CYCLES_PER_SECOND : natural := 1789772);     -- ENABLE_179 pulses in a second (1.7897725 MHz)
+generic (CYCLES_PER_SECOND : natural := 1789772;      -- ENABLE_179 pulses in a second (1.7897725 MHz)
+         CYCLES_PER_MS     : natural := 1790);        -- ... in a millisecond (part 1: the worn sticks)
 port (
   CLK, RESET_N   : in  std_logic;                     -- RESET_N is areset_n: low while areset is high
   FAULTS         : in  fault_vec;                     -- the 224-bit fault vector; all 0: no fault (16.1)
@@ -253,13 +262,22 @@ port (
   SPEAKER_IN     : in  std_logic;                     -- GTIA_SOUND, the console speaker: '0' at rest
   SPEAKER_OUT    : out std_logic;
   SEROUT_IN      : in  std_logic;                     -- POKEY's serial out: '1' idle
-  SEROUT_OUT     : out std_logic
+  SEROUT_OUT     : out std_logic;
+  KBD_SCAN       : in  std_logic_vector(5 downto 0);  -- part 1: POKEY's KEYBOARD_SCAN
+  KBD_IN         : in  std_logic_vector(1 downto 0);  -- KEYBOARD_RESPONSE into POKEY: KR1, KR2; '0' pressed
+  KBD_OUT        : out std_logic_vector(1 downto 0);
+  STICK_IN       : in  std_logic_vector(7 downto 0);  -- PORTA_IN into the PIA; '0' pressed
+  STICK_OUT      : out std_logic_vector(7 downto 0);
+  CONSOL_IN      : in  std_logic_vector(3 downto 0);  -- CONSOL_IN into GTIA; '1' pressed
+  CONSOL_OUT     : out std_logic_vector(3 downto 0);
+  TRIG_IN        : in  std_logic_vector(3 downto 0);  -- GTIA_TRIG_MERGED into GTIA; '0' pressed
+  TRIG_OUT       : out std_logic_vector(3 downto 0)
 );
 end fault_inject;
 ```
 
-This is the entity as Part B left it (`fault_inject.vhd:444-483`): 36
-ports and one generic. Its history:
+This is the entity as the scout's part 1 left it: 45 ports and two
+generics. Its history:
 
 - **The first build** differed from the first design in four ways. The
   tag is three bits (5.2). `ENABLE_179` and two generics,
@@ -273,6 +291,8 @@ ports and one generic. Its history:
   The cartridge byte's offset is a field of the vector, `F_CART_BYTE`.
   One seconds counter, divided from `ENABLE_179` by `CYCLES_PER_SECOND`,
   times every late fault (16.8).
+- **The scout's part 1** added the nine ports from `KBD_SCAN` down and
+  the generic `CYCLES_PER_MS` (section 17).
 
 The same file holds the package `fault_inject_pkg`: the tag and menu
 codes, `make_config` and `lfsr_next`, and, from Part B, the vector's
@@ -302,10 +322,11 @@ In `atari800core.vhd`:
   RESET_N` (the core's `areset_n`), `FAULTS => FAULT_CONFIG` and
   `ENABLE_179 => ANTIC_ENABLE_179`. It has no generic map:
   `sim/check_static.py wiring` forbids one, and checks every association
-  above, all 36.
-- A port, `FAULT_CONFIG : IN STD_LOGIC_VECTOR(223 downto 0) := (others =>
+  above, all 45.
+- A port, `FAULT_CONFIG : IN STD_LOGIC_VECTOR(319 downto 0) := (others =>
   '0')`, on `atari800core` (`:203`), `atari800core_simple_sdram` (`:169`)
-  and `atari800top` (`:110`). It was 16 bits wide before Part B. It is a
+  and `atari800top` (`:110`). It was 16 bits wide before Part B, and 224
+  until the scout's part 1. It is a
   plain vector, not the package's subtype, on every port `Atari800.sv`
   touches (ruling PB11). The default keeps any other user of those
   entities compiling unchanged. (The 5200 core uses `address_decoder` but
@@ -496,21 +517,23 @@ Fields, all 0 = no fault:
 
 | Status bits | Field | Values |
 |---|---|---|
-| 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24-31 spare |
+| 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24 ANTIC not there; 25 GTIA not there (the scout's part 1, 17.3); 26-31 spare |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
 | 109:107 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 
-Chip codes 1 to 23 are a fault and 24 to 31 are None. Since Part B it is
+Chip codes 1 to 25 are a fault and 26 to 31 are None (1 to 23 and 24 to
+31 until the scout's part 1). Since Part B it is
 `menu_to_wide` that reads the codes (`fault_inject.vhd:328-357`);
 `fault_inject` sees only the vector.
 
 Two slots: one RAM fault and one chip fault at once from the menu (a
 faults file has no such limit). They share the data
 bit, so a stuck RAM bit and a flaky OS bit together are the same bit
-number. The chip list is 24 entries long to step through; it is grouped by
-chip.
+number. The chip list is 26 entries long to step through; it is grouped by
+chip, but for ANTIC and GTIA not there, added last (part 1) so that the
+codes before them keep their numbers.
 
 The Faults page, inside `` `ifdef ATARI800_FAULTS `` in CONF_STR (no
 commas or semicolons inside a label):
@@ -525,7 +548,7 @@ commas or semicolons inside a label):
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
-	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s;",
+	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
@@ -642,7 +665,8 @@ What `fault_config` does:
   - D, RAM bank: the RAM slot is not None.
   - E, Data bit: a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7).
   - F, Empty reads: either slot is not None, as `fault_inject` reads it:
-    the RAM slot not 0, or the chip slot 1 to 23 (ruling FR10). It shows
+    the RAM slot not 0, or the chip slot 1 to 25 (ruling FR10; 1 to 23
+    until the scout's part 1). It shows
     for any fault because of answer 12: with a fault on, the core's own
     empty reads follow "Empty reads" too.
 - **The latch:** on each clock with `areset` high, `CONFIG` takes the
@@ -685,7 +709,8 @@ A faults file's faults are latched by the same resets and no others.
 CONF_STR grows by 894 bytes, from 3654 to 4548: 785 for the first build
 and 109 for Part B's file entry, its `P6-;` and the `I` entry
 (Main_MiSTer reads up to 10 KiB, and 2 KiB per entry; the chip line is
-428). `hps_io` keeps CONF_STR
+428). The scout's part 1 adds 31 to the chip line (",ANTIC not
+there,GTIA not there"): 4579. `hps_io` keeps CONF_STR
 in logic (`CONF_STR_BRAM=0`, a byte mux). `CONF_STR_BRAM=1` is no way out
 if the fit gets tight: the block RAM is full (553 of 553 blocks).
 
@@ -910,6 +935,8 @@ only (the qsf has multicorner analysis off).
 | Atari800_Faults (af7c8a7), seed 2 | 2026-11-28 | 25.1std.0 Build 1129 Lite | 32:07 | 23,032 | not recorded | not recorded | not recorded | 3.403 ns | 0.241 ns |
 | Atari800, macro off, Part B (34dbaaa) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
 | Atari800_Faults, Part B (34dbaaa): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
+| Atari800, macro off, part 1 (0839080): synthesis only | 2026-12-19 | 25.1std.0 Build 1129 Lite | 7:47 | (23,071 estimated) | 26,921 (its parent's too) | 4,810,754 | 77 (before the fitter) | | |
+| Atari800_Faults, the scout's part 1 (0839080): the test build now | 2026-12-19 | 25.1std.0 Build 1129 Lite | 60:01 | 23,299 / 41,910 (56 %) | 28,583 | 4,810,754 | 72 | 4.886 ns | 0.242 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
@@ -920,7 +947,7 @@ keep out of git.
 ### 10.1 Building with Quartus 25.1
 
 Rulings FR14 to FR16. Mike asked for the core to test while Quartus 17.0.2
-was out of use (COMODO had quarantined its `quartus_map.exe`), so the
+was out of use (an antivirus had quarantined its `quartus_map.exe`), so the
 builds moved to the Quartus already installed: Quartus Prime Lite
 25.1std.0 Build 1129, at `C:\altera_lite\25.1std`, with Cyclone V.
 
@@ -1548,6 +1575,8 @@ Two things were asked for:
 
 - The choice of faults is a 224-bit vector, `fault_vec`: 28 bytes, byte
   `idx` at bits `8*idx+7 downto 8*idx` (`fault_inject.vhd:75-78`, `:119`).
+  Since the scout's part 1 it is 320 bits, 40 bytes: the whole body of a
+  file (17.2).
   Each fault has its own field, and all 0 is "no fault".
 - The vector is `fault_inject`'s `FAULTS` port (`:448`), `FAULT_CONFIG` on
   the three wrappers (5.1) and `fault_cfg` in `Atari800.sv` (`:332`, and
@@ -1567,6 +1596,10 @@ Two things were asked for:
   that returns constants (ruling PB2; `fault_inject.vhd:189-193`).
 
 ### 16.2 The `.flt` file, version 1
+
+Version 2 (17.2) adds the inputs in body bytes 28-32 and 34; this section
+is version 1, which the core still reads, and every rule here holds for
+both but where 17.2 says otherwise.
 
 48 bytes, fixed. Bytes are little-endian. `sim/flt.py` is the reference
 writer and reader; the diag repo's `tools/mkfaults.py` copies its rules.
@@ -2045,3 +2078,196 @@ review).
   F9 and F10 applying a pick), which the menu bug blocked on the first
   build: they are Task 9's steps 1a to 1c.
 - **Results** go here once Task 9 has run.
+- **The scout's part 1** (section 17): built 2026-12-19; Mike's MiSTer
+  test of it is in the part 1 report. Part 2 is the rest of the scout.
+
+## 17. The fault scout's part 1: the inputs
+
+Built 2026-12-19 (commits 7b55949 and 0839080). Mike asked for "all faults added" from
+the diag repo's fault scout,
+`docs/superpowers/specs/2026-12-19-fault-core-scout.md` (74 conditions),
+in two parts, each with its own build and MiSTer test. Part 1 is the
+inputs and what the diag's three-ways work needs: the scout's IN1-IN7 and
+IN9-IN12, A1 and G1 on the menu, and a sample file for each input fault
+and each chip-out pair it keeps. The rest (IN8, IN13, IN14, the chips
+lost later, POKEY's parts, the speaker alone, VCOUNT bits, the slow
+flaky OS bit, the PIA's one misread, inputs from N s) is part 2. The
+report, with Mike's test list: `docs/superpowers/plans/2026-12-19-fault-core-part1-report.md`.
+
+### 17.1 The taps
+
+Each input is a tap on its line into the chip, the chip untouched and
+answering: POKEY's, GTIA's and the PIA's own registers (KBCODE, SKSTAT,
+CONSOL, TRIG0-3, PORTA) read what the chip makes of the line, and no read
+is faulted. A held input is held from the reset that latches it, for
+ever (the scout's "inputs from N s", byte 33, is part 2).
+
+| Scout | Fault | Field | The line | Rule |
+|---|---|---|---|---|
+| IN1 | a key held | `F_KEY_HELD`: bit 7 on, bits 5:0 the KBCODE | KR1 into POKEY (pin 25), `KBD_OUT(0)` | '0' while `not KEYBOARD_SCAN` is the code (ps2_to_atari800.vhdl's own matrix rule) |
+| IN2 | SHIFT, CONTROL, BREAK held | `F_KEY_KR2` bits 0-2 | KR2 (pin 16), `KBD_OUT(1)` | '0' in scan groups `KEYBOARD_SCAN(5:4)` "10", "11", "00" |
+| IN3 | the keyboard dead, POKEY answering | `F_KEY_KR2` bit 3 | KR1 and KR2 | '1' always: beats held (the cable out) |
+| IN4 | START, SELECT, OPTION held | `F_GTIA_IN` bits 0-2 | `CONSOL_IN(2:0)` into GTIA (S0-S2, pins 12-14) | '1', pressed (`gtia.vhdl:2081` reads `not CONSOL_IN`) |
+| IN5 | the console keys dead, GTIA answering | `F_GTIA_IN` bit 3 | `CONSOL_IN(2:0)` | '0' always: beats held |
+| IN6, IN7 | fire 1, fire 2 held | `F_GTIA_IN` bits 4, 5 | `GTIA_TRIG_MERGED(1:0)` into GTIA (T0, T1, pins 8, 9) | '0'. TRIG2-3 pass |
+| IN9, IN10 | a direction of stick 1 or 2 held | `F_STICK_HELD` bit k | `PORTA_IN(k)` into the PIA (PA0-PA7, pins 2-9): 0-3 stick 1 up, down, left, right, 4-7 stick 2 (`atari800core_simple_sdram.vhd:241`) | '0' |
+| IN11, IN12 | a worn stick | `F_STICK_WORN` bit k, `F_WORN_TIME` | `PORTA_IN(k)` | '1' (open) while the line's random level is '1' |
+
+- **The wiring** (`atari800core.vhd`): pokeym's `KEYBOARD_SCAN =>
+  KEYBOARD_SCAN_INT` and `KEYBOARD_RESPONSE => KEYBOARD_RESPONSE_F`, with
+  `KEYBOARD_SCAN <= KEYBOARD_SCAN_INT;` (VHDL-93 can't read an out port);
+  pia1's `PORTA_IN => PORTA_IN_F`; gtia1's `CONSOL_IN => CONSOL_IN_F` and
+  `TRIG => GTIA_TRIG_F`. `fault1` takes the raw `KEYBOARD_RESPONSE`,
+  `PORTA_IN`, `CONSOL_IN` and `GTIA_TRIG_MERGED`; `check_static.py wiring`
+  holds each to the block alone (45 ports, 34 signals).
+- **One gate each** on registered flags, but the held key's 6-bit compare
+  with POKEY's registered scan. With `FAULTS` = 0 every tap is a wire
+  (`identity` checks all four on random inputs).
+- **The worn contacts.** A level per `PORTA` line, `worn_lfsr(7:0)`, drawn
+  every 2^n ms of machine time, n = `F_WORN_TIME` (0-7: 1 to 128 ms): at
+  each ms of `ENABLE_179` pulses (`CYCLES_PER_MS` = 1790: 1.0001 ms on
+  NTSC, 1.009 ms on PAL) whose count has its low n bits 0, the first 1 ms
+  after the reset. `worn_lfsr` is a 32-bit LFSR of its own (the read
+  path's polynomial, 8 steps a draw), reset to `LFSR_SEED` with `RESET_N`:
+  a worn stick's run repeats from every reset that raises `areset`, as
+  Mike asked ("deterministic, so it reproduces"). A contact is open half
+  the draws. A worn contact never presses: worn alone shows only under a
+  hand; with the same line held it comes and goes by itself.
+- **Why 2^n and a free count** (commit 0839080). The first build had `n`
+  ms, a countdown loaded from the field. In the `Atari800` revision
+  (`FAULTS` = 0) that countdown folds to a constant, and Quartus 25.1's
+  synthesis of that revision stopped with an internal error
+  (`opt_arm_carry.cpp:500`, "an adder with no fanout"); its parent commit
+  synthesised. Now the ms count runs free, as the seconds counter does,
+  and never loads from `FAULTS`: with no fault the whole of it has no
+  fanout and is swept, as the seconds counter always was. The draw rule
+  is the noise field's mask rule (`noise_r`).
+- **Not tapped:** the 400/800's ports 3-4 (IN14) and the triggers dead
+  (IN8), part 2; the paddles (POT), never (Mike's MiSTer has none).
+- Like every fault (ruling PB16), an input fault puts the core's own
+  empty reads on `F_EMPTY`'s model.
+
+### 17.2 The `.flt` file, version 2
+
+The vector is 320 bits at every step (`fault_vec`, `FAULT_CONFIG` on the
+three wrappers, `fault_cfg` and `ffile_faults` in `Atari800.sv`): the 40
+body bytes, byte for byte. The header's version byte is 1 or 2.
+
+| Offset | idx | Field | May set | Meaning |
+|---|---|---|---|---|
+| 36 | 28 | `F_STICK_HELD` | `FF` | `PORTA` lines held: bit 0-3 stick 1 up, down, left, right; 4-7 stick 2 |
+| 37 | 29 | `F_STICK_WORN` | `FF` | those lines' contacts worn |
+| 38 | 30 | `F_GTIA_IN` | `3F` | bit 0 `B_START_HELD`; 1 `B_SELECT_HELD`; 2 `B_OPTION_HELD`; 3 `B_CONSOL_DEAD`; 4 `B_TRIG0_HELD`; 5 `B_TRIG1_HELD` |
+| 39 | 31 | `F_KEY_HELD` | `BF` | bit 7 `B_KEY_ON`, bits 5:0 the KBCODE (0 is L, so the on bit) |
+| 40 | 32 | `F_KEY_KR2` | `0F` | bit 0 `B_SHIFT_HELD`; 1 `B_CONTROL_HELD`; 2 `B_BREAK_HELD`; 3 `B_KBD_DEAD` |
+| 41 | 33 | reserved | `00` | part 2 (the scout's "inputs from N s") |
+| 42 | 34 | `F_WORN_TIME` | `07` | n: a worn contact's level lasts 2^n ms (1 to 128 ms). Value only |
+| 43-47 | 35-39 | reserved | `00` | part 2 |
+
+The scout's layout for bytes 33 and 35-39 and `F_FLAGS1` bit 7 is kept for
+part 2. The rules beside 16.2's:
+
+- **The core reads versions 1 and 2** (`FLT_VERSION` = 2). A version-1
+  file's bytes 28-39 must still be 0 (`FLT_V1_BYTES` = 28); a version-2
+  file's 33 and 35-39 must be 0 (mask 0). A core built before part 1
+  refuses every version-2 file ("REFUSED"): its reserved bytes.
+- **`flt.py` writes version 1 when bytes 28-39 are 0**, and version 2
+  otherwise. So the nine older samples and every file without an input
+  are byte for byte as before, and both cores read them.
+- **`bad-version.flt` is version 3 now:** 2 became a version. The old file
+  (version 2) loads on this core as `overvolt.flt`.
+- **`fault_file` stages all 40 body bytes ANDed with their masks**, so the
+  reserved bits are constant 0 and synthesis drops their registers.
+- **The merge:** the input bytes are the file's (no menu pick sets them);
+  a file with any byte set still owns "Empty reads" (PB21).
+- **`any_fault`** counts every byte but the value-only ones, now with
+  `F_WORN_TIME`.
+- **The writer's new rules** (`why_not_canonical`; the core takes them):
+  `KEY_HELD` without bit 7, `WORN_TIME` without `STICK_WORN`, and a key,
+  SHIFT, CONTROL or BREAK held with the keyboard dead, or a console key
+  held with the console keys dead (dead wins: the held part does nothing).
+- The whole-core bench's trace (`sim/core`) writes the vector's 40 bytes
+  on its `F` line.
+
+### 17.3 The menu: ANTIC and GTIA not there
+
+Chip code 24 is "ANTIC not there" (`B_ANTIC_OUT`, N14) and 25 "GTIA not
+there" (`B_GTIA_OUT`, N6), in `menu_to_wide`; 26 to 31 are spare. Each
+acts as `antic-out.flt` and `gtia-out.flt` do, and ORs with a file's
+flags. The F mask shows "Empty reads" for 1 to 25. They come last in the
+list so that the codes before them, and every saved setting, keep their
+numbers. CONF_STR grows by 31 bytes.
+
+### 17.4 The sample files
+
+In `faults/`, made with `flt.py make` (`FAULTS-MENU.md` has each, with
+what the diag v0.16.28 should show):
+
+- the inputs, version 2: `held-key-space`, `held-shift`, `held-control`,
+  `held-break`, `keyboard-dead`, `held-start`, `held-select`,
+  `held-option`, `console-dead`, `held-fire1`, `held-fire2`,
+  `held-stick1-up`/`-down`/`-left`/`-right`,
+  `held-stick2-up`/`-down`/`-left`/`-right`, `worn-stick1`,
+  `worn-stick2` (`WORN_TIME` 4: 16 ms), `worn-stick1-up-held`;
+- the scout's chip-out pairs, version 1: `pokey-pia-out`,
+  `pokey-gtia-out`, `gtia-pia-out`, `antic-pokey-out`, `antic-gtia-out`,
+  `antic-pia-out`;
+- `bad-version.flt`, made again with `--raw 4=3`.
+
+### 17.5 Tests
+
+- `tb_fault_inject`: `in_key_held` (every KBCODE against every scan and
+  KR1/KR2 input; the code without its on bit holds nothing),
+  `in_kr2_held` (the seven SHIFT/CONTROL/BREAK mixes, and SHIFT with a
+  key), `in_kbd_dead` (dead beats held), `in_console` (the 16 mixes of
+  `F_GTIA_IN`'s low nibble on every `CONSOL_IN`), `in_trig`,
+  `in_stick_held` (each line), `in_stick_worn` (clock for clock against a
+  model of the counter and the LFSR, from two resets; a line not pressed
+  never moves; stick 2 worn with up held; `WORN_TIME` 0 and 7), `in_menu_chips`,
+  `in_merge`; every input case runs the other three taps on random inputs
+  and the seven older output taps at both levels. `vec_layout`,
+  `vec_kat`, `masks_kat`, `any_fault_kat`, `spare_codes` and
+  `both_slots_none` cover the 40 bytes and the codes 24-31.
+- Each input fault went RED before its logic and GREEN after (the
+  report). Three wrong-bit mutants fail: the console keys' flags one bit
+  up (`in_console`), stick 2's flags on stick 1 (`in_stick_held`), SHIFT
+  in CONTROL's scan group (`in_kr2_held`).
+- `tb_fault_file`: `versions` (a version-1 file's bytes 28-39 refused one
+  by one; the same body under version 1 and 2; an input file), the
+  reserved bytes and masks of version 2, `every_bit` on a version-2
+  header; version 3 is the wrong version now. `tb_fault_config`: the F
+  mask for 24, 25, 26.
+- `check_static.py`: `wiring` (45 ports; a mutant feeding pia1 the raw
+  sticks fails), `confstr` (the two labels), `flt` (FIELDS and RESERVED
+  tile the 40 bytes; `FLT_V1_BYTES`). `flt.py --selftest`. The whole core
+  analyses and elaborates in GHDL (`run_core.py build`, `atari800top` and
+  `tb_core`), and `test_core_py` passes.
+
+### 17.6 The build
+
+Quartus 25.1 as 10.1 says, at `0839080`, in clean copies at
+`C:\Users\you\source\q25build\part1b-faults` and `\part1b-base`. The
+faults revision: 1 h 0 min, `0 errors, 34 warnings`; the macro-off
+revision, synthesis only. The part 1 report has the full figures; in
+short:
+
+| | Atari800_Faults, part 1 | Part B (10.2) |
+|---|---|---|
+| ALMs | 23,299 (56 %) | 23,183 |
+| Registers | 28,583 | 28,538 |
+| Block memory bits, RAM blocks, DSPs | 4,810,754, 553 / 553, 72 | the same |
+| Negative slack | none | none |
+| `clk_sys` setup / hold | 4.886 / 0.242 ns | 4.831 / 0.240 ns |
+| Worst path through `fault1` | 5.563 ns | 4.967 ns |
+
+- **The macro-off revision is unchanged:** its synthesis has the same
+  registers (26,921), memory bits and DSPs as its parent `0109bfe`'s, and
+  `fault_inject` folds away in both. Its ALUT estimate differs by 49 of
+  34,795, noise.
+- **The first part 1 commit, `7b55949`, broke that revision's synthesis**
+  (17.1, "Why 2^n and a free count"); `0839080` fixed it before any `.rbf`
+  was made.
+- The `.rbf` is `Atari800_Faults_20261219.rbf` (4,199,704 bytes, md5
+  `fe7dc4cb3239e13927ef6e46adc5681c`), version `faults 261219`. Mike's
+  test list for it is in the part 1 report.
+

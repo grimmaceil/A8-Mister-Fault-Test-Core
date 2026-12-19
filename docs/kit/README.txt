@@ -1,9 +1,14 @@
-Atari800_Faults test kit (2026-11-28; the OS lines corrected 2026-11-30)
+Atari800_Faults test kit (2026-11-28; the OS lines corrected 2026-11-30;
+the scout's part 1, the inputs, 2026-12-19)
 
 Copy to the MiSTer SD card:
-  Atari800_Faults_20261128b.rbf  ->  /media/fat/_Computer/
-  (the one with the "b": the one without is the first build, whose menu
-  is one row off)
+  Atari800_Faults_20261219.rbf  ->  /media/fat/_Computer/ (or _faultcore/)
+  (part 1: the input faults, file version 2, and ANTIC and GTIA not there
+  on the menu; Atari800_Faults_20261128b.rbf is the build before it, which
+  refuses version-2 files)
+  faults/*.flt  ->  /media/fat/games/ATARI800/faults/
+  (replace bad-version.flt: the old one is version 2, which this build
+  reads, so it would load as overvolt.flt; the new one is version 3)
 
 The OS ROMs. The core runs the OS loaded last in the OSD: Hardware & OS,
 "OS 16K" for an XL/XE and "OS 10K (400/800)" for a 400/800. The MiSTer

@@ -71,8 +71,8 @@ the About page say "ATARI800 faults" and the build date.
 
 ## The Faults page
 
-**The full guide to the page, the faults files and the nine sample
-files, with what the dead test should show for each fault, is
+**The full guide to the page, the faults files and the sample files,
+with what the dead test should show for each fault, is
 [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md).**
 
 The last page in the main menu is "Faults". Its options:
@@ -82,7 +82,7 @@ The last page in the main menu is "Faults". Its options:
 | Load faults | a `.flt` faults file (see below) |
 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF |
-| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s |
+| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there |
 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 | Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
 
@@ -112,7 +112,11 @@ including many the menu doesn't have:
 - GTIA not there, ANTIC not there;
 - POKEY's serial out dead, the sound output dead, the video output dead;
 - supply noise: a random bit flips now and then on any read;
-- RDY held low after the first WSYNC write, so the CPU stops.
+- RDY held low after the first WSYNC write, so the CPU stops;
+- the inputs, with their chips answering (file version 2, from
+  2026-12-19): a key, SHIFT, CONTROL or BREAK held, the keyboard dead;
+  START, SELECT or OPTION held, the console keys dead; fire 1 or 2 held;
+  any direction of stick 1 or 2 held; a worn stick.
 
 How it works:
 
@@ -148,7 +152,12 @@ The sample files in `faults/`:
 | `trig3.flt` | the cartridge not seen (TRIG3 low; XL/XE only) |
 | `pb0.flt` | PORTB bit 0 held low: the OS ROM switched out (XL/XE only) |
 | `rdy.flt` | RDY held after a WSYNC write: the CPU stops |
-| `bad-version.flt` | `overvolt.flt` with a wrong version byte: the core must refuse it |
+| `bad-version.flt` | `overvolt.flt` with a wrong version byte (3): the core must refuse it |
+| `held-key-space.flt`, `held-shift.flt`, `held-control.flt`, `held-break.flt`, `keyboard-dead.flt` | a key (SPACE), SHIFT, CONTROL or BREAK held; the keyboard dead with POKEY answering (version 2) |
+| `held-start.flt`, `held-select.flt`, `held-option.flt`, `console-dead.flt`, `held-fire1.flt`, `held-fire2.flt` | a console key or a fire button held; the console keys dead with GTIA answering (version 2) |
+| `held-stick1-up.flt` to `held-stick2-right.flt` (eight) | one direction of stick 1 or 2 held (version 2) |
+| `worn-stick1.flt`, `worn-stick2.flt`, `worn-stick1-up-held.flt` | a worn stick: its contacts open at random while pressed; the last with up held, so up comes and goes by itself (version 2) |
+| `pokey-pia-out.flt`, `pokey-gtia-out.flt`, `gtia-pia-out.flt`, `antic-pokey-out.flt`, `antic-gtia-out.flt`, `antic-pia-out.flt` | two chips out together |
 
 Make your own with `sim/flt.py` (Python 3, no other packages):
 
@@ -159,7 +168,7 @@ python sim/flt.py show my-faults.flt
 
 [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md) has each field, more
 examples and the rules `flt.py` keeps; the file format, byte by byte, is
-in `docs/faults-design.md`, section 16.2.
+in `docs/faults-design.md`, sections 16.2 and 17.2 (version 2).
 
 ## The hardware test script
 
@@ -169,8 +178,8 @@ of this build on a MiSTer, with the diag suite's 8 Mbit cartridge
 expect on the screen and the speaker. It covers the menu, the normal
 paths with faults off, warm and cold reset, the faults file and its
 popups, a file and a menu pick together, each new fault on its own, and
-disks, executables and cartridges with a fault active. It uses the nine
-sample files.
+disks, executables and cartridges with a fault active. It uses the first
+nine sample files.
 
 Status: the first build booted and ran the diag cartridge on a MiSTer and
 the dead test passed with no faults. This build (`20261128b`) fixed that
@@ -228,7 +237,7 @@ else from `ghdl` on the PATH.
 ## Documentation
 
 - [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md): the user's guide to the
-  Faults page, "Load faults" and the popups, the nine sample files, and
+  Faults page, "Load faults" and the popups, the sample files, and
   making your own faults file.
 - [`docs/faults-design.md`](docs/faults-design.md): the design, kept up
   to date with what was built: where each fault goes in the core, the

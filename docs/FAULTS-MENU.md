@@ -2,7 +2,7 @@
 
 This is the user's guide to the fault core's own controls: the **Faults**
 page in the MiSTer's menu (the OSD), the **faults files** (`.flt`) it
-loads, the nine sample files in `faults/`, and how to make your own.
+loads, the sample files in `faults/`, and how to make your own.
 
 Everything here is simulated inside the FPGA: the core makes the
 *emulated* Atari misbehave, as a real machine with that fault would. It
@@ -91,7 +91,7 @@ It is the last page in the main menu, "Faults". In order:
 | **Load faults** | opens the file browser for a `.flt` faults file, in `games/ATARI800` |
 | **RAM fault** | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF. Shows only while RAM fault is not None |
-| **Chip** | None, or one of 23 chip faults, grouped by chip |
+| **Chip** | None, or one of 25 chip faults, grouped by chip; ANTIC and GTIA not there are the last two |
 | **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks |
 | **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while either slot is not None |
 
@@ -221,8 +221,13 @@ its RAM results in the PIA, so a PIA fault can make the bank rows wrong.
 | **VCOUNT stuck at 0** | ANTIC's line counter ($D40B) reads 0; ANTIC's own timing, its interrupts and the picture's timing go on | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT`; seven long, one short; "antic bad". The picture rolls and scrambles: junk in mixed modes, different at every look. After a key the diag's tests have no picture and hang (until FX3 (D3): they go on with no picture, by their sounds) | `ANTIC BAD`, "antic bad"; POKEY and the PIA pass, in words; the screen is junk, so go by the words |
 | **VCOUNT stuck at 200** | the same, reading 200 | as stuck at 0 (first look) | as stuck at 0 |
 | **VCOUNT tops at 128** | the line counter never reads above 128 | `ANTIC BAD GTIA --  POKEY OK  PIA OK`, `TRIES 3`, `DEAD TEST -- FAULT` | `ANTIC BAD`, `GTIA --` |
+| **ANTIC not there** | ANTIC's page ($D400-$D4FF) reads empty and ANTIC stays in its reset state: no display, no line counter, no display interrupts; the core still makes the sync and the memory refresh, and the CPU runs. The same as `antic-out.flt` | as [`antic-out.flt`](#antic-outflt): a black picture; the round goes on, its words or tones still come | a black picture; the no-RAM lines' words and tones (first look) |
+| **GTIA not there** | GTIA's page ($D000-$D0FF) reads empty and GTIA stays in its reset state: no picture (the sync stays), the console keys, triggers and collisions read nothing, the console speaker silent. The same as `gtia-out.flt` | as [`gtia-out.flt`](#gtia-outflt) | as `gtia-out.flt` with no RAM |
 
-With ANTIC bad, GTIA shows `--`: its checks need ANTIC.
+With ANTIC bad, GTIA shows `--`: its checks need ANTIC. "ANTIC not there"
+and "GTIA not there" were file-only (`FLAGS1` 0x01, `FLAGS0` 0x80) until
+the build of 2026-12-19; on the menu they add up with a file's faults like
+any chip fault.
 
 ### The cartridge
 
@@ -236,8 +241,8 @@ changes, use a faults file, which carries its own offset (`CART_BYTE`).
 ## Empty reads
 
 An "empty read" is a read where nothing answers: a missing RAM bank, an
-OS chip out, POKEY or the PIA out (and from a faults file, GTIA or ANTIC
-not there). This line decides what such a read returns:
+OS chip out, POKEY, the PIA, GTIA or ANTIC out. This line decides what
+such a read returns:
 
 | Empty reads | Returns |
 |---|---|
@@ -267,7 +272,12 @@ of faults at once, including many the menu doesn't have:
 - GTIA not there, ANTIC not there;
 - POKEY's serial out dead, the sound output dead, the video output dead;
 - supply noise: a random bit flips now and then on any read;
-- RDY held low after the first WSYNC write, so the CPU stops.
+- RDY held low after the first WSYNC write, so the CPU stops;
+- the inputs, each with its chip answering (from the build of
+  2026-12-19, file version 2): a key held, SHIFT, CONTROL or BREAK held,
+  the keyboard dead (its cable out); START, SELECT or OPTION held, the
+  console keys dead; fire 1 or 2 held; any direction of stick 1 or 2
+  held; a worn stick, whose contacts open at random while it is pressed.
 
 **Where to put them.** Copy the files from `faults/` to `games/ATARI800/`
 or a folder inside it, such as `games/ATARI800/faults/`. "Load faults"
@@ -284,7 +294,9 @@ opens its browser in `games/ATARI800`.
   are there from power-on with no key pressed. The Faults page then
   reads None, though faults are in force: the "ACTIVE" popup says so.
 - **A wrong file is refused whole:** a bad header, version, length or
-  checksum, or a bit the core doesn't know. From the next reset the core
+  checksum, or a bit the core doesn't know. A version 2 file (one that
+  sets an input fault) is refused by the cores built before 2026-12-19;
+  this core reads versions 1 and 2. From the next reset the core
   runs with no file faults, and says "REFUSED" at each reset until
   another file loads.
 - **An empty file, or `none.flt`, means no faults.**
@@ -335,7 +347,7 @@ When both name the same kind of fault:
 | VCOUNT; each of the PIA's two address lines | the menu's pick, if it has one; else the file's |
 | the "from 30s" delay of the PIA's A1 line | the menu's, if the menu holds A1; else the file's |
 | the cartridge byte's offset | the file's, if the file sets "cart byte varies"; else the menu's |
-| supply noise; the RAM fault that starts warm | the file's: no menu pick sets them |
+| supply noise; the RAM fault that starts warm; the inputs (keys, console keys, fire, sticks) | the file's: no menu pick sets them |
 | **Empty reads** | **the file's, while a file with any field set is loaded; the menu's line is then ignored.** With `none.flt` or no file, the menu's line applies. A file that doesn't set it means "Like hardware" |
 
 On the 130XE setup (XL/XE with RAM XL 128K), "Like hardware" reads a
@@ -344,11 +356,14 @@ random byte. With a file loaded, the menu's "$FF" can't change that: set
 
 ## The sample files (profiles)
 
-The nine files in `faults/`. "Sets" is what `python sim/flt.py show
-faults/<name>.flt` prints; "Expect" is from
+The files in `faults/`. "Sets" is what `python sim/flt.py show
+faults/<name>.flt` prints. The first nine are version 1 files, which
+every build of the core reads; their "Expect" is from
 [`TEST-SCRIPT.txt`](TEST-SCRIPT.txt), on the settings at the top of this
 page. Load one, then F10 (and `none.flt` plus F10 between two). Where the
-step was on one machine type, it is named.
+step was on one machine type, it is named. Then come
+[the inputs](#the-inputs-version-2) and [two chips out](#two-chips-out),
+added on 2026-12-19.
 
 ### `none.flt`
 
@@ -472,14 +487,88 @@ step was on one machine type, it is named.
 
 ### `bad-version.flt`
 
-- **Sets:** nothing: `flt.py show` says "refused: version 2, not 1". It
-  is `overvolt.flt` with byte 4, the version, written as 2.
+- **Sets:** nothing: `flt.py show` says "refused: version 3, not 1 or 2".
+  It is `overvolt.flt` with byte 4, the version, written as 3. (Until
+  2026-12-19 it was written as 2, which is now a version: that old file
+  loads as `overvolt.flt` on this core. Replace it.)
 - **Models:** no fault. It is a wrong file, to check that the core
   refuses one whole.
 - **Expect** (steps 17, 18): before any reset, the faults of the file
   loaded earlier keep acting. At F10 the popup "Faults file REFUSED", and
   the dead test passes with a normal picture. "REFUSED" shows at every
   reset until another file loads.
+
+### The inputs (version 2)
+
+Each sets one input fault with its chip answering: POKEY, GTIA and the PIA
+pass their own checks, and only the line from the key, button or stick
+into the chip is held (or dead), from the reset on, as if it were held
+down at power-on. They need the core of 2026-12-19 or later: an older one
+refuses them ("REFUSED").
+
+What the diag v0.16.28 does with a held input (8 Mbit cartridge):
+
+- **The dead test** samples a key, START, fire (either stick) and stick 1
+  at each round's start. One held gives the friendly warning (the border
+  orange, three "pew" beeps) and, with bank 1 proved, row 13 `HELD:` with
+  its name (`START`, `FIRE`, `KEY`, `STICK`); that group is then not
+  trusted, and row 22 names another way (`KEY=GO ON ...` with START or
+  fire held, `START=GO ON ...` with a key held). SELECT, OPTION and stick
+  2 are not in its sample.
+- **The diag's tests** (after the pass hold, about 15 s, or a press)
+  sample a key, START, SELECT, OPTION, fire and either stick for up to 2 s
+  at their start. One still down then is held: the orange warning, row 21
+  `HELD:` with its names on the RAM test's screen, and its group (the
+  keyboard; the console keys with fire; both sticks) is ignored from then
+  on. The other groups answer every prompt.
+- **The input tests show the fault itself:** test 2 the keyboard
+  (`BLINK=HELD`), test 3 the console keys, test 4 the sticks and fire.
+
+"First look" marks what no simulator has checked yet.
+
+| File | Sets | Models | Expect (v0.16.28) |
+|---|---|---|---|
+| `held-key-space.flt` | `KEY_HELD = $A1` (on, KBCODE $21: SPACE) | a key stuck down | dead test: the warning, `HELD: KEY`, `START=GO ON ...`; tests: `HELD: KEY`, keys ignored, START, SELECT, OPTION and the stick answer; test 2 blinks SPACE |
+| `held-shift.flt` | `KEY_KR2 = $01` | SHIFT stuck down | no warning: SHIFT alone is no key press (SKSTAT bit 2 stays up); keys still work (the diag ignores SHIFT); test 2 shows SHIFT held |
+| `held-control.flt` | `KEY_KR2 = $02` | CONTROL stuck down | as SHIFT; test 2 shows CONTROL held |
+| `held-break.flt` | `KEY_KR2 = $04` | BREAK stuck down | no warning (BREAK is never a control); test 2: BREAK seen (first look: held, or pressed once) |
+| `keyboard-dead.flt` | `KEY_KR2 = $08` | the keyboard's cable out, POKEY good | POKEY passes; no key ever acts: START or fire goes on, the console keys and the stick answer; test 2 sees no key and ends by a console key or fire |
+| `held-start.flt` | `GTIA_IN = $01` | START stuck down | dead test: the warning, `HELD: START`, `KEY=GO ON ...`; tests: `HELD: START`, the console keys and fire ignored; test 3 shows START held |
+| `held-select.flt` | `GTIA_IN = $02` | SELECT stuck down | dead test: not in its sample (first look: SELECT is "tones" there, a fresh press); tests: `HELD: SELECT`, the console keys and fire ignored |
+| `held-option.flt` | `GTIA_IN = $04` | OPTION stuck down | dead test: OPTION is "screen off while held" and not in its sample (first look: the screen may stay dark; the words still come); tests: `HELD: OPTION`, the console keys and fire ignored, the picture back |
+| `console-dead.flt` | `GTIA_IN = $08` | the console keys' cable out, GTIA good | GTIA passes; START, SELECT and OPTION never act; a key or fire goes on (fire is a trigger line, not the console's); test 3 sees no console key |
+| `held-fire1.flt` | `GTIA_IN = $10` | stick 1's fire stuck | dead test: `HELD: FIRE`, `KEY=GO ON ...`; tests: `HELD: FIRE`, the console keys and fire ignored; test 4 shows fire 1 held |
+| `held-fire2.flt` | `GTIA_IN = $20` | stick 2's fire stuck | as fire 1 (the dead test reads both triggers) |
+| `held-stick1-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $01`, `$02`, `$04`, `$08` | stick 1 held that way | dead test: `HELD: STICK`; tests: `HELD: STICK`, both sticks ignored; test 4 shows the direction held |
+| `held-stick2-up.flt`, `-down`, `-left`, `-right` | `STICK_HELD = $10`, `$20`, `$40`, `$80` | stick 2 held that way | dead test: no warning (it samples stick 1 only); tests: `HELD: STICK`, both sticks ignored; test 4 shows stick 2's direction |
+| `worn-stick1.flt` | `STICK_WORN = $0F`, `WORN_TIME = 4` | stick 1 worn: each direction's contact opens at random while pressed, a new level every 16 ms | nothing with no hand on it. Pressed, a direction comes and goes, open half the time: test 4 shows it flicker; a held press in the menu stutters |
+| `worn-stick2.flt` | `STICK_WORN = $F0`, `WORN_TIME = 4` | stick 2 worn | the same on stick 2 |
+| `worn-stick1-up-held.flt` | `STICK_HELD = $01`, `STICK_WORN = $01`, `WORN_TIME = 4` | stick 1 up held through a worn contact: up comes and goes by itself | first look: each sample sees it down or up by chance: the dead test's `HELD: STICK` in about half the rounds; the tests' sample ends at the first look that reads it up, so it is mostly not marked held, and up then acts by itself (menu up, flash). Test 4 shows up flickering |
+
+The worn contacts' levels come from a random sequence that starts again
+at every reset (F10, and F9 on an XL/XE): one file gives the same flicker
+from every reset, as long as the program does the same.
+
+### Two chips out
+
+The scout's pairs of input chips (and ANTIC) out together, with bank 1
+good: what each leaves the user. They are first looks: v0.16.28's dead
+test may end in its loop with some of them (the diag's three-ways plan,
+its Task 2c, makes every pair go on to the tests). Note what is shown,
+spoken and beeped, and whether anything goes on. Run each on a 400/800
+(random reads) and on an XL/XE at 64K ($FF reads).
+
+| File | Sets | Left to see and hear | Left to press | Expect (v0.16.28, first look) |
+|---|---|---|---|---|
+| `pokey-pia-out.flt` | `FLAGS0 = $11` | the picture, the speaker | the console keys | `POKEY BAD: BEEPS ON THE SPEAKER` and the code on the speaker; POKEY out loops by itself (`POKEY OUT: NO KEYS, IT LOOPS BY ITSELF`); cartridge only (no disk: no SIO) |
+| `pokey-gtia-out.flt` | `FLAGS0 = $81` | nothing | the sticks | black and silent; the MiSTer's menu works. Nothing for a user: the simulator checks its flow |
+| `gtia-pia-out.flt` | `FLAGS0 = $90` | POKEY's sound | the keyboard | black; POKEY's words; on an XL/XE at 64K "P I A bad" at about 40 s (as `overvolt.flt` without its RAM and OS faults) |
+| `antic-pokey-out.flt` | `FLAGS0 = $01`, `FLAGS1 = $01` | the speaker | the console keys, the sticks | black; the code on the console speaker; the POKEY-out loop |
+| `antic-gtia-out.flt` | `FLAGS0 = $80`, `FLAGS1 = $01` | POKEY's sound | the keyboard, the sticks | black; POKEY's words or tones each round |
+| `antic-pia-out.flt` | `FLAGS0 = $10`, `FLAGS1 = $01` | POKEY's sound, the speaker | the keyboard, the console keys | black; the words and the speaker; on an XL/XE at 64K "P I A bad" at about 40 s |
+
+The single chips are `antic-out.flt`, `gtia-out.flt`, `pia-out.flt` and
+the menu's "POKEY out".
 
 ## Making your own faults file
 
@@ -503,7 +592,10 @@ python sim/flt.py --selftest
   but `make` would not write ("not canonical", with the reason).
 - **`--raw offset=value`** sets one byte of the finished file (offset
   0-47) with no check and no new checksum: it is how a wrong file is
-  made on purpose (`bad-version.flt` is `--raw 4=2`).
+  made on purpose (`bad-version.flt` is `--raw 4=3`).
+- **The version:** `make` writes version 1 when no input field is set
+  (every build of the core reads it) and version 2 when one is (only the
+  builds from 2026-12-19 read it).
 
 ### The fields
 
@@ -533,10 +625,16 @@ bank 1), bit 3 is D3 (or bank 4), and so on.
 | `RAM_FLAKY_AT` | bank mask | the banks with flaky RAM bits |
 | `RAM_FLAKY` | bit mask | the RAM data bits that flip on a random half of the reads |
 | `RAM_FLAKY_START` | 0-65535 | seconds after a reset before the RAM bits turn flaky; 0 at once |
+| `STICK_HELD` | bit mask | version 2. The sticks' lines held (pressed): 0x01 stick 1 up, 0x02 down, 0x04 left, 0x08 right; 0x10-0x80 the same on stick 2 |
+| `STICK_WORN` | bit mask | version 2. Those lines' contacts worn: each opens at random while pressed (a worn line alone shows only under a hand; with `STICK_HELD` it comes and goes by itself) |
+| `WORN_TIME` | 0-7 | version 2. n: a worn contact's level lasts 2^n ms of machine time, 1 to 128 ms (needs `STICK_WORN`) |
+| `GTIA_IN` | bits | version 2. 0x01 START held; 0x02 SELECT held; 0x04 OPTION held; 0x08 the console keys dead; 0x10 fire 1 held; 0x20 fire 2 held |
+| `KEY_HELD` | 0x80 + KBCODE | version 2. The key with that KBCODE held: 0x80 is "on" (KBCODE 0 is L). SPACE $21, RETURN $0C, Y $2B, N $23, T $2D, F $38, R $28, S $3E, X $16, HELP $11 (XL/XE) |
+| `KEY_KR2` | bits | version 2. 0x01 SHIFT held; 0x02 CONTROL held; 0x04 BREAK held; 0x08 the keyboard dead |
 
 The seconds are machine time, counted from each cold reset (on an XL/XE
 F9 too); a second is 1.009 s on PAL. The full format, byte by byte, is in
-[`faults-design.md`](faults-design.md), section 16.2.
+[`faults-design.md`](faults-design.md), sections 16.2 and 17.2 (version 2).
 
 ### Examples
 
@@ -546,13 +644,16 @@ python sim/flt.py make warm-d2.flt RAM_FLAKY_AT=0x0F RAM_FLAKY=0x04 RAM_FLAKY_ST
 python sim/flt.py make gtia-pokey.flt FLAGS0=0x81
 python sim/flt.py make a1-late.flt PIA_SEL=0x08 PIA_LATE=60
 python sim/flt.py make noise.flt NOISE=8
+python sim/flt.py make held-y.flt KEY_HELD=0xAB
+python sim/flt.py make fire-and-right.flt GTIA_IN=0x10 STICK_HELD=0x08
 python sim/flt.py show nibble.flt
 ```
 
 In order: a 4-bit-wide DRAM in bank 1 with its four bits stuck at 0 (a
 600XL's 16Kx4 chip); RAM bit D2 turning flaky in every bank 5 minutes
 after the reset; GTIA and POKEY both out; the PIA's A1 line letting go at
-0 a minute after the reset; one flipped bit in about 256 reads.
+0 a minute after the reset; one flipped bit in about 256 reads; Y held;
+stick 1 held right with its fire.
 
 ### The rules `make` keeps
 
@@ -573,7 +674,11 @@ field it sets does something. It refuses:
   `RAM_FLAKY_AT`. (`EMPTY` alone is allowed: it sets the bus model for
   whatever the menu picks.)
 - one data bit stuck both at 0 and at 1 in the same pair (RAM, OS,
-  cartridge or bus).
+  cartridge or bus);
+- `KEY_HELD` without its 0x80 (no key held); `WORN_TIME` without
+  `STICK_WORN`; a key, SHIFT, CONTROL or BREAK held with the keyboard
+  dead, or START, SELECT or OPTION held with the console keys dead (dead
+  wins, so the held part does nothing).
 
 Why it matters: in the core, any field set counts as a fault, and while
 a fault is on the core's own empty reads follow the file's empty-reads
