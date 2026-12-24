@@ -119,11 +119,13 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
           before it, is at most OSD_TEXT_COLS characters: a text line
           doesn't scroll, so wider text is cut;
         - an option (O) line, masked or not: for each value,
-          1 + len(label) + len(value) <= OPTION_COLS. menu.cpp writes
+          1 + len(label) + len(value) <= OPTION_COLS (CHIP2_COLS, one
+          more, for "Chip 2": see below). menu.cpp writes
           " " + label + ":", pads to 28 columns and puts the value last; when
           " " + label + value is over 27 it cuts the label (a long value
           turns " Chip fault" into " Chip faul" or " C"), and over 26 the
-          space after the colon goes.
+          space after the colon goes. "Chip 2" with a 20-character value is
+          27: it shows whole, without that space.
       - The menu mask's order (ruling FR13). hps_io's status_menumask is 16
         bits ([15:0] in sys/hps_io.sv). Atari800.sv's
         ".status_menumask({ ... })" lists fmask first, then upstream's 13
@@ -137,7 +139,8 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       - The values after the label in the P6O[127:123] line (CHIP_HEAD)
         are CHIP_ORDER: None, spec 6's 21 faults, the two "from 30s"
         entries (answer 6), then ANTIC and GTIA not there (the scout's
-        part 1).
+        part 1). P6_PAGE holds the "Chip 2" line, P6O[106:102], to the same
+        list (Task C2).
       - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
         names, through CHIP_LABELS, the label at index n, and every name in
         CHIP_LABELS has its constant. So the menu and the block agree on
@@ -219,6 +222,10 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
         as it can't be checked);
       - no use of the whole status but its declaration and hps_io's
         .status(status).
+      The PokeyMax PSG options' bits, 99-106, are upstream's without the
+      macro, and "Chip 2"'s (106:102) with it (Task C2): the same three
+      rules hold for them in every line both builds compile, and inside the
+      `ifdef only "Chip 2"'s own option names them.
       An upstream change that takes one of these bits fails the check.
 
 flt  (Part B's Task 2; ruling PB7) The faults file's format has three
@@ -799,14 +806,17 @@ SV = "Atari800.sv"
 FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
 MACRO = "ATARI800_FAULTS"
 RESERVED = set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6)
+PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip 2" (Task C2)
 OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
 OPTION_COLS = 26    # an O line: 1 + label + value; over 26 loses the space after ':', over 27 cuts the label
+CHIP2_COLS = 27     # "Chip 2" may lose that space: the 20-character values are "Chip"'s own, word for word
 HPS_IO = "sys/hps_io.sv"
 FAULT_CONFIG = "rtl/fault_config.vhd"
 MENU_BITS = 13      # upstream's status_menumask bits, C down to 0
 
 P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
 CHIP_HEAD = "P6O[127:123],Chip,"
+CHIP2_HEAD = "P6O[106:102],Chip 2,"
 
 # The Chip fault labels, in code order (spec 6; answer 6 for 22 and 23).
 CHIP_ORDER = [
@@ -864,6 +874,7 @@ P6_PAGE = [
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
     "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
+    CHIP2_HEAD + ",".join(CHIP_ORDER) + ";",   # Task C2: the same options
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
     "hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ]
@@ -1036,11 +1047,12 @@ def check_confstr():
         o = OPTION6.match(x[1])
         if o:
             label = o.group(1)
+            cols = CHIP2_COLS if x[1].startswith(CHIP2_HEAD) else OPTION_COLS
             for value in o.group(2).split(","):
-                if 1 + len(label) + len(value) > OPTION_COLS:
+                if 1 + len(label) + len(value) > cols:
                     problems.append(f"{SV}:{x[0]}: {label!r}: value {value!r}: 1 + {len(label)} + "
                                     f"{len(value)} = {1 + len(label) + len(value)} columns, over "
-                                    f"{OPTION_COLS} (27 loses the space after ':', more cuts the label)")
+                                    f"{cols} (27 loses the space after ':', more cuts the label)")
     for x in pv:
         if PAGE6.match(x[1]):
             problems.append(f"{SV}:{x[0]}: without {MACRO}, a page 6 entry: {x[1]!r}")
@@ -1212,15 +1224,21 @@ def check_bits():
     lines, sides = read_sv(problems)
     options = indexes = 0
     for n, (l, side) in enumerate(zip(lines, sides), 1):
-        if side in ("faults", "dead", "directive"):
+        if side in ("dead", "directive"):
             continue
+        # the bits a line may not name: the page's own in an `else, the PSG's too in a shared line, the
+        # PSG's inside the `ifdef (the "Chip 2" entry apart, which confstr holds word for word)
+        taken = PSG if side == "faults" else RESERVED if side == "plain" else RESERVED | PSG
+        if side == "faults" and CHIP2_HEAD in l:
+            continue
+        where = ("inside" if side == "faults" else "outside") + f" `ifdef {MACRO}"
         for s in STRING.finditer(l):
             for m in OPTION.finditer(s.group(1)):
                 options += 1
-                hit = bit_range(*m.groups()) & RESERVED
+                hit = bit_range(*m.groups()) & taken
                 if hit:
                     problems.append(f"{SV}:{n}: {m.group(0)} in {s.group(0)} takes bit(s) "
-                                    f"{sorted(hit)} outside `ifdef {MACRO}")
+                                    f"{sorted(hit)} {where}")
         bare = STRING.sub(lambda m: " " * len(m.group(0)), l)
         for m in STATUS_INDEX.finditer(bare):
             indexes += 1
@@ -1228,10 +1246,10 @@ def check_bits():
             if r is None:
                 problems.append(f"{SV}:{n}: {m.group(0)}: not a constant index, can't be checked")
                 continue
-            hit = bit_range(*r.groups()) & RESERVED
+            hit = bit_range(*r.groups()) & taken
             if hit:
-                problems.append(f"{SV}:{n}: {m.group(0)} takes bit(s) {sorted(hit)} outside `ifdef {MACRO}")
-        if STATUS_WHOLE.search(bare) and not any(p.search(bare) for p in STATUS_WHOLE_OK):
+                problems.append(f"{SV}:{n}: {m.group(0)} takes bit(s) {sorted(hit)} {where}")
+        if side != "faults" and STATUS_WHOLE.search(bare) and not any(p.search(bare) for p in STATUS_WHOLE_OK):
             problems.append(f"{SV}:{n}: the whole status used outside `ifdef {MACRO}: {l.strip()}")
     if options == 0 or indexes == 0:
         problems.append(f"{SV}: {options} options and {indexes} status[..] seen outside `ifdef {MACRO}: "

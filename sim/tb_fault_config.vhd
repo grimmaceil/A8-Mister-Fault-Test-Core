@@ -16,6 +16,8 @@
 --                  five fault fields of dut_a's STATUS (127:123, 122:121,
 --                  120:118, 109:107, 117:116); fields_b to fields_d the
 --                  same for dut_b to dut_d
+--   chip2_a(c)     dut_a's second chip slot, "Chip 2" (106:102) (chip2_e
+--                  the same for dut_e); fields_x leaves it as it is
 --   bit_a(i, v)    dut_a's STATUS(i) <= v (bit_b to bit_d the same)
 --   edges          the rising edges of STATUS_SET as hps_io sees them: a
 --                  clock with STATUS_SET '1' after one with '0'. At each,
@@ -26,7 +28,7 @@
 --                  so far, and STATUS_SET '1' for n clocks so far (one
 --                  per edge); chk_b, chk_c, chk_d the same
 --   SETTLE         every instance's SETTLE_CLKS: fault_ok rises once the
---                  slot fields (127:121) have read zero for SETTLE clocks
+--                  slot fields (127:121, 106:102) have read zero for SETTLE clocks
 --                  in a row in state 2 (ruling FR9)
 -- dut_a runs the load sequence case after case; dut_b runs no_saved_fault.
 -- dut_c (an addition to the brief) runs hps_send_order, Main_MiSTer's own
@@ -41,6 +43,8 @@
 -- audio mute (N8). Its first case, file_needs_no_fault_ok, runs before
 -- its STATUS(0) has ever risen. chk_e also holds AUDIO_MUTE to bit
 -- B_AUDIO_MUTE of the expected vector.
+-- second_chip (Task C2), on dut_e too: "Chip 2" alone, every pair of
+-- picks, the .flt pairs, two picks with a file.
 -- ff_f and dut_f (an addition; Task 2's review) are fault_file feeding
 -- fault_config, as Atari800.sv is to wire them: popup_and_latch sets each
 -- popup beside what the latch took, the two one-clock corners included.
@@ -167,10 +171,10 @@ architecture sim of tb_fault_config is
 		return s;
 	end bin;
 
-	-- a fault field's bit: 127:116 or 109:107
+	-- a fault field's bit: 127:116, 109:107 or 106:102
 	function is_field(i : natural) return boolean is
 	begin
-		return i >= 116 or (i >= 107 and i <= 109);
+		return i >= 116 or (i >= 102 and i <= 109);
 	end is_field;
 
 	constant NO_FAULTS : fault_vec := (others => '0');
@@ -210,7 +214,8 @@ architecture sim of tb_fault_config is
 	end file_byte;
 
 	-- the 16-bit menu config (make_config's layout) for STATUS field bit i
-	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3
+	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3, and "Chip 2"
+	-- as "Chip", 106:102 -> 15:11
 	function config_bit(i : natural) return std_logic_vector is
 		variable v : std_logic_vector(15 downto 0) := x"0000";
 	begin
@@ -218,11 +223,27 @@ architecture sim of tb_fault_config is
 			v(i - 112) := '1';
 		elsif i >= 116 then
 			v(i - 115) := '1';
+		elsif i <= 106 then
+			v(i - 91) := '1';
 		else
 			v(i - 104) := '1';
 		end if;
 		return v;
 	end config_bit;
+
+	-- a .flt file's 40 body bytes (run.py runs in the repo's root)
+	type char_file is file of character;
+	procedure read_flt(name : string; v : out fault_vec) is
+		file f     : char_file open read_mode is name;
+		variable c : character;
+	begin
+		for i in 0 to 47 loop
+			read(f, c);
+			if i >= 8 then
+				v(8 * (i - 8) + 7 downto 8 * (i - 8)) := std_logic_vector(to_unsigned(character'pos(c), 8));
+			end if;
+		end loop;
+	end read_flt;
 
 begin
 
@@ -418,6 +439,7 @@ begin
 		variable menu_e : fault_vec;
 		variable want_d, want_e, want_f : std_logic;
 		variable base : std_logic_vector(15 downto 0);
+		variable v1, v2, want, file_v : fault_vec;   -- second_chip
 
 		procedure start_case(n : string) is
 		begin
@@ -459,6 +481,12 @@ begin
 			set_fields(sc, chip, ram, bank, dbit, empty);
 			status_c <= sc;
 		end fields_c;
+
+		procedure chip2_a(chip : natural) is
+		begin
+			sa(106 downto 102) := std_logic_vector(to_unsigned(chip, 5));
+			status_a <= sa;
+		end chip2_a;
 
 		procedure bit_a(i : natural; v : std_logic) is
 		begin
@@ -545,6 +573,12 @@ begin
 			status_e <= se;
 		end bit_e;
 
+		procedure chip2_e(chip : natural) is
+		begin
+			se(106 downto 102) := std_logic_vector(to_unsigned(chip, 5));
+			status_e <= se;
+		end chip2_e;
+
 		-- dut_e's CONFIG = c, and AUDIO_MUTE is c's B_AUDIO_MUTE bit
 		procedure chk_e(c : fault_vec; n : natural) is
 		begin
@@ -564,6 +598,27 @@ begin
 			clocks(3);
 			areset_e <= '0';
 		end reset_e;
+
+		-- dut_e with the picks c1 and c2 (RAM None, D0, "Like hardware")
+		-- and the file f, a reset: CONFIG = c
+		procedure chk_two(c1, c2 : natural; f, c : fault_vec) is
+		begin
+			fields_e(c1, 0, 0, 0, 0);
+			chip2_e(c2);
+			file_e <= f;
+			reset_e;
+			chk_e(c, 1);
+		end chk_two;
+
+		-- two chips out: line 1 and 2 either way round = the .flt's body
+		procedure chk_flt(c1, c2 : natural; name : string) is
+			variable v : fault_vec;
+		begin
+			read_flt("faults/" & name & ".flt", v);
+			assert v /= NO_FAULTS report cname.all & ": " & name & " is empty" severity error;
+			chk_two(c1, c2, NO_FAULTS, v);
+			chk_two(c2, c1, NO_FAULTS, v);
+		end chk_flt;
 
 		-- the pair: dut_f's CONFIG = c, AUDIO_MUTE its bit, ff_f's FILE_FAULTS
 		-- = f, and np_f popups so far, the last with INFO = code
@@ -607,9 +662,9 @@ begin
 		-- equal to STATUS in that clock
 		procedure chk_req(dut : string; req, st : std_logic_vector(127 downto 0)) is
 		begin
-			assert req(127 downto 116) = x"000" and req(109 downto 107) = "000"
+			assert req(127 downto 116) = x"000" and req(109 downto 102) = x"00"
 				report cname.all & ": " & dut & " STATUS_IN fields not zeroed: 127:116 " & bin(req(127 downto 116))
-				       & ", 109:107 " & bin(req(109 downto 107))
+				       & ", 109:102 " & bin(req(109 downto 102))
 				severity error;
 			for i in 0 to 127 loop
 				if not is_field(i) then
@@ -668,6 +723,13 @@ begin
 				if ram = 1 or ram = 2 or (chip >= 4 and chip <= 7) then want_e := '1'; else want_e := '0'; end if;
 				if ram /= 0 or (chip >= 1 and chip <= 25) then want_f := '1'; else want_f := '0'; end if;
 				chk_mask(ram, chip, want_f & want_e & want_d);
+				-- the same pick on "Chip 2" alone, then beside a "Chip"
+				-- that needs E and F (4) or F alone (25)
+				chip2_a(chip);
+				chk_mask(ram, 0, want_f & want_e & want_d);
+				chk_mask(ram, 25, '1' & want_e & want_d);
+				chk_mask(ram, 4, "11" & want_d);
+				chip2_a(0);
 			end loop;
 		end loop;
 		fields_a(0, 0, 0, 0, 0);
@@ -821,18 +883,22 @@ begin
 
 		---------------------------------------------------------------
 		-- (addition) dut_c, continued (FR9): one slot bit still '1' (each
-		-- of 127:121 in turn) keeps fault_ok '0' however long it stays;
+		-- of 127:121 and 106:102 in turn) keeps fault_ok '0' however long it stays;
 		-- the other fields, all 1s here, play no part
 		start_case("fault_ok_waits_for_the_slots");
-		for i in 121 to 127 loop
-			fields_c(0, 0, 7, 7, 3);
-			bit_c(i, '1');
-			clocks(SETTLE + 2);
-			areset_c <= '1';
-			clocks(3);
-			areset_c <= '0';
-			chk_c(NO_FAULTS, 1);
+		for i in 102 to 127 loop
+			if i <= 106 or i >= 121 then
+				fields_c(0, 0, 7, 7, 3);
+				sc(106 downto 102) := "00000";
+				bit_c(i, '1');
+				clocks(SETTLE + 2);
+				areset_c <= '1';
+				clocks(3);
+				areset_c <= '0';
+				chk_c(NO_FAULTS, 1);
+			end if;
 		end loop;
+		sc(106 downto 102) := "00000";
 		-- the slots zero and the other fields left at 1s: fault_ok after
 		-- SETTLE clocks, and the latch takes the fields as they are
 		fields_c(0, 0, 7, 7, 3);
@@ -855,7 +921,7 @@ begin
 		chk_c(menu_to_wide(x"AAA6"), 1);
 
 		---------------------------------------------------------------
-		-- (addition) dut_c, continued: each of the 15 field bits reaches
+		-- (addition) dut_c, continued: each of the 20 field bits reaches
 		-- the latch, and in its own place. A bank bit or a data bit alone
 		-- gives an all-zero vector (no slot uses it), so those six are
 		-- set on top of "RAM bit stuck at 0" (ruling PB3): every bit then
@@ -864,6 +930,7 @@ begin
 		start_case("latch_each_bit");
 		for i in 0 to 127 loop
 			if is_field(i) then
+				sc(106 downto 102) := "00000";
 				if (i >= 118 and i <= 120) or (i >= 107 and i <= 109) then
 					base := make_config(0, RAM_STUCK0, 0, 0, 0);
 					fields_c(0, RAM_STUCK0, 0, 0, 0);
@@ -1018,6 +1085,79 @@ begin
 		chk_e(with_byte(REF_VEC, F_VCOUNT, 1), 1);
 		reset_e;
 		chk_e(menu_e, 1);          -- the menu alone: its RAM group and its "Empty reads" count again
+
+		---------------------------------------------------------------
+		-- Task C2: "Chip 2" (106:102), the same codes as "Chip"
+		start_case("second_chip");
+		-- each code on line 2 alone = the same code on line 1 alone, with
+		-- the RAM slot, the data bit and "Empty reads" beside it; and the
+		-- same pick on both lines is that one fault
+		for c in 0 to 31 loop
+			menu_e := menu_to_wide(make_config(c, RAM_STUCK1, 3, 5, 1));
+			fields_e(0, RAM_STUCK1, 3, 5, 1);
+			chip2_e(c);
+			reset_e;
+			chk_e(menu_e, 1);
+			fields_e(c, RAM_STUCK1, 3, 5, 1);
+			reset_e;
+			chk_e(menu_e, 1);
+		end loop;
+		chk_two(0, 0, NO_FAULTS, NO_FAULTS);
+		assert not any_fault(config_e) report cname.all & ": None and None is a fault" severity error;
+		-- the scout's pairs, against the files themselves
+		chk_flt(CHIP_POKEY_OUT, CHIP_PIA_OUT, "pokey-pia-out");
+		chk_flt(CHIP_POKEY_OUT, CHIP_GTIA_OUT, "pokey-gtia-out");
+		chk_flt(CHIP_GTIA_OUT, CHIP_PIA_OUT, "gtia-pia-out");
+		chk_flt(CHIP_ANTIC_OUT, CHIP_POKEY_OUT, "antic-pokey-out");
+		chk_flt(CHIP_ANTIC_OUT, CHIP_GTIA_OUT, "antic-gtia-out");
+		chk_flt(CHIP_ANTIC_OUT, CHIP_PIA_OUT, "antic-pia-out");
+		chk_two(CHIP_PIA_DDR_FF, CHIP_POKEY_OUT, NO_FAULTS, with_byte(NO_FAULTS, F_FLAGS0, 16#21#));
+		chk_two(CHIP_POKEY_OUT, CHIP_PIA_DDR_FF, NO_FAULTS, with_byte(NO_FAULTS, F_FLAGS0, 16#21#));
+		-- two flaky OS parts: both, in the one data bit (D0)
+		want := with_byte(with_byte(NO_FAULTS, F_OS_FLAKY_AT, 16#0A#), F_OS_FLAKY, 1);
+		chk_two(CHIP_OS_D800_FLAKY, CHIP_OS_F000_FLAKY, NO_FAULTS, want);
+		chk_two(CHIP_OS_F000_FLAKY, CHIP_OS_D800_FLAKY, NO_FAULTS, want);
+		-- one line, two values: "Chip" is used
+		chk_two(CHIP_VCOUNT_0, CHIP_VCOUNT_200, NO_FAULTS, with_byte(NO_FAULTS, F_VCOUNT, 1));
+		chk_two(CHIP_VCOUNT_200, CHIP_VCOUNT_0, NO_FAULTS, with_byte(NO_FAULTS, F_VCOUNT, 2));
+		chk_two(CHIP_PIA_A0_0, CHIP_PIA_A0_1, NO_FAULTS, with_byte(NO_FAULTS, F_PIA_SEL, 2));
+		chk_two(CHIP_PIA_A0_1, CHIP_PIA_A0_0, NO_FAULTS, with_byte(NO_FAULTS, F_PIA_SEL, 3));
+		chk_two(CHIP_PIA_A1_0, CHIP_PIA_A1_1_LATE, NO_FAULTS, with_byte(NO_FAULTS, F_PIA_SEL, 8));
+		chk_two(CHIP_PIA_A1_1_LATE, CHIP_PIA_A1_0, NO_FAULTS,
+		        with_byte(with_byte(NO_FAULTS, F_PIA_SEL, 12), F_PIA_LATE, 30));
+		-- A0 and A1 are two lines: both held
+		chk_two(CHIP_PIA_A0_1, CHIP_PIA_A1_1, NO_FAULTS, with_byte(NO_FAULTS, F_PIA_SEL, 15));
+		-- every pair: the two vectors ORed, but for those three rules
+		for c1 in 0 to 31 loop
+			for c2 in 0 to 31 loop
+				v1 := menu_to_wide(make_config(c1, 0, 0, 0, 0));
+				v2 := menu_to_wide(make_config(c2, 0, 0, 0, 0));
+				if fbyte(v1, F_VCOUNT) /= x"00" then
+					v2 := with_byte(v2, F_VCOUNT, 0);
+				end if;
+				if v1(8 * F_PIA_SEL + 1) = '1' then        -- A0 held
+					v2(8 * F_PIA_SEL + 1 downto 8 * F_PIA_SEL) := "00";
+				end if;
+				if v1(8 * F_PIA_SEL + 3) = '1' then        -- A1 held, at once or late
+					v2(8 * F_PIA_SEL + 3 downto 8 * F_PIA_SEL + 2) := "00";
+					v2 := with_byte(v2, F_PIA_LATE, 0);
+				end if;
+				chk_two(c1, c2, NO_FAULTS, v1 or v2);
+			end loop;
+		end loop;
+		-- two picks and a file: the three add up
+		read_flt("faults/pia-out.flt", file_v);
+		chk_two(CHIP_POKEY_OUT, CHIP_ANTIC_OUT, file_v,
+		        with_byte(with_byte(NO_FAULTS, F_FLAGS0, 16#11#), F_FLAGS1, 1));
+		chk_two(CHIP_VCOUNT_0, CHIP_POKEY_OUT, REF_VEC,
+		        with_byte(with_byte(REF_VEC, F_FLAGS0, 16#91#), F_VCOUNT, 1));
+		-- the file's flaky OS group still wins, over both lines (PB20)
+		chk_two(CHIP_OS_D800_FLAKY, CHIP_OS_F000_FLAKY, REF_VEC, REF_VEC);
+		-- and the 130XE's floating bus still comes last (N13)
+		xe_e <= '1';
+		chk_two(0, CHIP_POKEY_OUT, NO_FAULTS, with_byte(with_byte(NO_FAULTS, F_FLAGS0, 1), F_EMPTY, 3));
+		xe_e <= '0';
+		chk_two(0, 0, NO_FAULTS, NO_FAULTS);
 
 		---------------------------------------------------------------
 		-- fault_file gives 0 while a file is loading: a reset in that time

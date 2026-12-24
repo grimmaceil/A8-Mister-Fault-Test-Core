@@ -13,14 +13,22 @@
 -- or bundled with anything sold.
 ---------------------------------------------------------------------------
 -- The Faults page's fields in hps_io's status (design section 6), all 0 =
--- no fault: 127:123 chip fault, 122:121 RAM fault, 120:118 RAM bank,
--- 117:116 empty reads, 109:107 data bit.
+-- no fault: 127:123 chip fault, 106:102 the second chip fault ("Chip 2",
+-- the same codes; upstream's PokeyMax PSG options have those bits in the
+-- normal core, and Atari800.sv leaves them out here), 122:121 RAM fault,
+-- 120:118 RAM bank, 117:116 empty reads, 109:107 data bit.
 --
 -- The latch: on each clock with ARESET '1', CONFIG takes a 320-bit fault
 -- vector (fault_inject_pkg's fault_vec), made in three steps.
 --   1. The menu's part: menu_to_wide of the fields in make_config's order
 --      (15:11 chip, 10:9 RAM, 8:6 bank, 5:3 data bit, 2:1 empty reads, 0
---      spare '0'), or all zero while fault_ok is '0'.
+--      spare '0'), or all zero while fault_ok is '0'. "Chip 2" goes
+--      through the same decoder, with the same other fields, and
+--      merge_faults(its vector, "Chip"'s) joins the two: the flags add up,
+--      and where both lines set one thing two ways (VCOUNT; the PIA's A0;
+--      its A1, delay and all) "Chip" is used. Its flaky OS group is one
+--      line's, never both, so the parts are ORed here: two flaky picks
+--      share the data bit, and both parts are flaky.
 --   2. merge_faults(FILE_FAULTS, the menu's part). FILE_FAULTS is
 --      fault_file's: the loaded .flt file's 40 body bytes, or all zero
 --      (no file, a refused one, or one still loading). The two are ORed
@@ -59,9 +67,9 @@
 -- then to fall (state 1). At that fall it moves to state 2 and holds
 -- STATUS_SET '1' for one clock: hps_io takes STATUS_IN, the status with
 -- the fault fields zeroed, and Main_MiSTer writes it back.
--- fault_ok turns '1' in state 2 once the slot fields (127:121, the chip
--- and RAM slots) have read zero for SETTLE_CLKS clocks in a row; any slot
--- bit at '1' restarts the count. Then it stays '1'. Until then the latch
+-- fault_ok turns '1' in state 2 once the slot fields (127:121 and 106:102,
+-- the RAM and the two chip slots) have read zero for SETTLE_CLKS clocks in
+-- a row; any slot bit at '1' restarts the count. Then it stays '1'. Until then the latch
 -- takes 0 for the menu's part, so a pick saved in the settings file is
 -- never latched.
 -- The wait (ruling FR9): with an MGL <option>, Main_MiSTer sends the
@@ -70,16 +78,17 @@
 -- the earlier zeros, and the saved slots arrive a few microseconds later;
 -- atari800_init's REG_RESET pulse can follow at once. The default, 2^20
 -- clocks (about 37 ms at 28.6 MHz), spans that send. Only the slots count:
--- with both slots None the other fields do nothing (fault_inject is a
+-- with every slot None the other fields do nothing (fault_inject is a
 -- wire), so one left non-zero must not hold fault_ok back.
 -- A later pulse of bit 0 (the OSD's Reset (Detach All)) clears nothing.
 --
 -- The menu masks (status_menumask D, E, F), from the live status, so the
 -- page follows a pick at once:
 --   D (RAM bank)    the RAM slot is not None
---   E (data bit)    a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7)
---   F (empty reads) either slot is not None, as fault_inject reads it: the
---                   RAM slot not 0, or the chip slot 1-25 (26-31 are spare
+--   E (data bit)    a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7,
+--                   on either line)
+--   F (empty reads) a slot is not None, as fault_inject reads it: the RAM
+--                   slot not 0, or a chip slot 1-25 (26-31 are spare
 --                   codes, no fault; ruling FR10)
 --
 -- Every register has its power-up value in its declaration; there is no
@@ -121,15 +130,17 @@ architecture rtl of fault_config is
 	signal menu_cfg   : std_logic_vector(15 downto 0);            -- the fields, in make_config's order
 
 	alias chip : std_logic_vector(4 downto 0) is STATUS(127 downto 123);
+	alias chip2 : std_logic_vector(4 downto 0) is STATUS(106 downto 102);
 	alias ram  : std_logic_vector(1 downto 0) is STATUS(122 downto 121);
 
 	signal slots_zero : boolean;
 begin
-	slots_zero <= STATUS(127 downto 121) = "0000000";
+	slots_zero <= STATUS(127 downto 121) = "0000000" and chip2 = "00000";
 	menu_cfg   <= STATUS(127 downto 123) & STATUS(122 downto 121) & STATUS(120 downto 118)
 	            & STATUS(109 downto 107) & STATUS(117 downto 116) & '0';
 
 	process(CLK)
+		variable chip_v, chip2_v : fault_vec;   -- each Chip line's vector, the RAM slot in both
 		variable menu_v : fault_vec;   -- the menu's part
 		variable v      : fault_vec;   -- the vector to latch
 	begin
@@ -157,7 +168,11 @@ begin
 
 			if ARESET = '1' then
 				if fault_ok = '1' then
-					menu_v := menu_to_wide(menu_cfg);
+					chip_v  := menu_to_wide(menu_cfg);
+					chip2_v := menu_to_wide(chip2 & menu_cfg(10 downto 0));
+					menu_v  := merge_faults(chip2_v, chip_v);   -- "Chip" wins a clash
+					menu_v(8 * F_OS_FLAKY_AT + 7 downto 8 * F_OS_FLAKY_AT) :=
+						fbyte(chip_v, F_OS_FLAKY_AT) or fbyte(chip2_v, F_OS_FLAKY_AT);   -- both parts
 				else
 					menu_v := (others => '0');
 				end if;
@@ -173,11 +188,13 @@ begin
 	CONFIG     <= config_reg;
 	AUDIO_MUTE <= config_reg(8 * F_FLAGS1 + B_AUDIO_MUTE);
 	STATUS_SET <= set_reg;
-	STATUS_IN  <= x"000" & STATUS(115 downto 110) & "000" & STATUS(106 downto 0);
+	STATUS_IN  <= x"000" & STATUS(115 downto 110) & x"00" & STATUS(101 downto 0);
 
 	MENU_MASK(0) <= '1' when unsigned(ram) /= 0 else '0';                                    -- D
 	MENU_MASK(1) <= '1' when unsigned(ram) = 1 or unsigned(ram) = 2
-	                      or (unsigned(chip) >= 4 and unsigned(chip) <= 7) else '0';           -- E
+	                      or (unsigned(chip) >= 4 and unsigned(chip) <= 7)
+	                      or (unsigned(chip2) >= 4 and unsigned(chip2) <= 7) else '0';         -- E
 	MENU_MASK(2) <= '1' when unsigned(ram) /= 0
-	                      or (unsigned(chip) >= 1 and unsigned(chip) <= 25) else '0';          -- F
+	                      or (unsigned(chip) >= 1 and unsigned(chip) <= 25)
+	                      or (unsigned(chip2) >= 1 and unsigned(chip2) <= 25) else '0';        -- F
 end rtl;
