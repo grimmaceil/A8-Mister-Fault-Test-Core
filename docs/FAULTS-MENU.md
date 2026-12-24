@@ -19,7 +19,7 @@ the step-by-step check of a build on a MiSTer is
 2. [The Faults page](#the-faults-page)
 3. [When a fault takes effect, and how to end it](#when-a-fault-takes-effect-and-how-to-end-it)
 4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit)
-5. [Chip](#chip)
+5. [Chip and Chip 2](#chip)
 6. [Empty reads](#empty-reads)
 7. [Load faults: the faults files](#load-faults-the-faults-files)
 8. [The popups](#the-popups)
@@ -92,12 +92,23 @@ It is the last page in the main menu, "Faults". In order:
 | **RAM fault** | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF. Shows only while RAM fault is not None |
 | **Chip** | None, or one of 25 chip faults, grouped by chip; ANTIC and GTIA not there are the last two |
-| **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks |
-| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while either slot is not None |
+| **Chip 2** | a second chip fault, from the same list as Chip (from the build of 2026-12-24) |
+| **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks, on either Chip line |
+| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while RAM fault, Chip or Chip 2 is not None |
 
-The menu has two slots: **one RAM fault and one chip fault** at a time.
-They share the data bit, so a stuck RAM bit and a flaky OS bit together
-are the same bit number. A faults file has no such limits.
+The menu can have **one RAM fault and two chip faults** at a time. They
+share the data bit, so a stuck RAM bit and a flaky OS bit together are the
+same bit number. A faults file has no such limits.
+
+This core has no PokeyMax PSG options on its Audio page: Chip 2 uses their
+place in the settings, and the PSGs stay at their defaults. The normal
+core keeps those options, and its settings file is a different one
+(`ATARI800.CFG`; this core's is `ATARI800_v90.CFG`), so a pick here
+changes nothing there. The older fault cores do share this one's
+settings file: if you save the settings with a Chip 2 pick and then load
+one of them (20261219 or before), its PSG options come up changed. That
+does nothing while PokeyMax is Off/Mono; set them back on its Audio page
+if you use PokeyMax.
 
 The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
@@ -116,7 +127,8 @@ faults" and the build date.
 - **A pick saved with "Save settings" is cleared when the core loads,**
   so the core always starts healthy from the menu. A faults file is the
   way to have faults from the first boot.
-- **To end a menu fault:** set RAM fault and Chip to None, then F10.
+- **To end a menu fault:** set RAM fault, Chip and Chip 2 to None, then
+  F10.
 - **To end a file's faults:** load `none.flt`, then F10. Setting the
   page to None does not end them. (Or: open "Load faults", press
   Backspace in the file list, and load the core again.)
@@ -155,9 +167,30 @@ fault is in what comes back.
 
 ## Chip
 
-One chip fault at a time. "With RAM" is the machine's RAM good (RAM fault
-None); "No RAM" is RAM fault "Bank missing", RAM bank "All", plus the
-chip fault.
+The tables below give each chip fault by itself, on either line. "With
+RAM" is the machine's RAM good (RAM fault None); "No RAM" is RAM fault
+"Bank missing", RAM bank "All", plus the chip fault.
+
+**Two chip faults at once.** Pick one on Chip and one on Chip 2, then
+F10: both are in force. Which one is on which line doesn't matter, but for
+the clashes below. The same pick on both lines is that one fault. Two
+chips out are the same as the `.flt` file of that pair: POKEY out with PIA
+out is `pokey-pia-out.flt`, and so on ([two chips out](#two-chips-out) has
+what the dead test should show for each).
+
+| Both lines name | What you get |
+|---|---|
+| two "OS ... bit flaky" parts | both parts flaky, in the one Data bit |
+| two VCOUNT faults | Chip's; Chip 2's is ignored |
+| the PIA's A0 pin at 0 and at 1 | Chip's |
+| the PIA's A1 pin twice (at 0, at 1, or "from 30s") | Chip's, with its own timing |
+| anything else, the PIA's A0 and A1 pins too | both |
+
+**One fault can hide the other.** A chip that is out answers nothing, so a
+smaller fault in the same chip can't be seen beside it: "PIA out" hides
+"PIA DDRs read FF", "POKEY out" hides "POKEY RANDOM+T1 dead", and "ANTIC
+not there" hides the VCOUNT faults. Both are on, but the machine acts as
+with the chip out alone.
 
 **By machine.** With "Empty reads: Like hardware" a chip that is out, or
 RAM that isn't there, reads a random byte on a 400/800 and on the 130XE
@@ -331,7 +364,9 @@ The popups show in the top-left corner for about 2 seconds.
 ## The menu and a file together
 
 Both apply, at the same reset. For example (the test script's step 21),
-`pia-out.flt` with Chip "VCOUNT stuck at 0" puts both faults on: the
+`pia-out.flt` with Chip "VCOUNT stuck at 0" puts both faults on (and a
+Chip 2 pick makes three; in the table below "the menu's pick" is the two
+Chip lines together): the
 popup shows the file is in force, the Faults page the menu's pick. What
 the dead test then names depends on the machine: on a 400/800 ("Like
 hardware", random reads) PIA out by itself names nothing (the Chip

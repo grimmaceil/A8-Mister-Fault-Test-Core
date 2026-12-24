@@ -83,10 +83,13 @@ The last page in the main menu is "Faults". Its options:
 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF |
 | Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there |
+| Chip 2 | a second chip fault: the same list as Chip (from the build of 2026-12-24) |
 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 | Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
 
-- The menu has two slots: one RAM fault and one chip fault at a time.
+- The menu can have one RAM fault and two chip faults at a time: Chip and
+  Chip 2 both apply. This core has no PokeyMax PSG options, whose place in
+  the settings Chip 2 uses.
   "RAM bank", "Data bit" and "Empty reads" show only when a pick uses
   them.
 - **A pick takes effect at the next cold reset (F10).** On an XL/XE the
@@ -96,7 +99,8 @@ The last page in the main menu is "Faults". Its options:
 - **A pick saved with "Save settings" is cleared when the core loads,** so
   the core always starts healthy from the menu. A faults file is the way
   to have faults from the first boot.
-- To end a menu fault: set both slots to None and press F10.
+- To end a menu fault: set RAM fault, Chip and Chip 2 to None and press
+  F10.
 
 ## Faults files (.flt)
 

@@ -423,6 +423,8 @@ package body fault_inject_pkg is
 	--     So are the inputs (bytes 28-39): ORed with the menu's zeros.
 	--   F_EMPTY: the file's if the file has any byte set, else the menu's
 	--     (PB21).
+	-- fault_config also joins the page's two Chip lines with it, "Chip 2" as
+	-- file_v and "Chip" as menu_v: a rule changed here changes theirs too.
 	function merge_faults(file_v, menu_v : fault_vec) return fault_vec is
 		constant NONE : fault_vec := (others => '0');
 		variable r   : fault_vec;

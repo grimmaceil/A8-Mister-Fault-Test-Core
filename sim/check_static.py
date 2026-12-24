@@ -225,7 +225,9 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       The PokeyMax PSG options' bits, 99-106, are upstream's without the
       macro, and "Chip 2"'s (106:102) with it (Task C2): the same three
       rules hold for them in every line both builds compile, and inside the
-      `ifdef only "Chip 2"'s own option names them.
+      `ifdef only "Chip 2"'s own option names them. And each of the five
+      pokeymax_psg_* wires is tied, inside the `ifdef, to what its `else
+      line gives with status 0 (PokeyMax's defaults).
       An upstream change that takes one of these bits fails the check.
 
 flt  (Part B's Task 2; ruling PB7) The faults file's format has three
@@ -908,6 +910,7 @@ BUILD_DATE = re.compile(r"^,\s*`BUILD_DATE\b")
 CHIP_CONST = re.compile(r"^\s*constant\s+(CHIP_\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
 OPTION = re.compile(r"[ORTort]\[(\d+)(?::(\d+))?\]")
 STATUS_INDEX = re.compile(r"(?<![\w.$])status\s*\[([^\]]*)\]")
+PSG_WIRE = re.compile(r"^\s*wire\s*(?:\[(\d+):0\])?\s*(pokeymax_psg_\w+)\s*=\s*([^;]*);")
 STATUS_WHOLE = re.compile(r"(?<![\w.$])status\b(?!\s*\[)")
 STATUS_WHOLE_OK = [re.compile(r"^\s*wire\s*\[\s*127\s*:\s*0\s*\]\s*status\s*;\s*$"),
                    re.compile(r"\.status\s*\(\s*status\s*\)")]
@@ -1223,6 +1226,7 @@ def check_bits():
     problems = []
     lines, sides = read_sv(problems)
     options = indexes = 0
+    psg = {}   # wire -> {side: its value with status 0}
     for n, (l, side) in enumerate(zip(lines, sides), 1):
         if side in ("dead", "directive"):
             continue
@@ -1239,6 +1243,10 @@ def check_bits():
                 if hit:
                     problems.append(f"{SV}:{n}: {m.group(0)} in {s.group(0)} takes bit(s) "
                                     f"{sorted(hit)} {where}")
+        w = PSG_WIRE.match(l)
+        if w:   # status[..] is 0, 2'b01 a number; Python's ~ and + cut to the wire's width
+            v = re.sub(r"\d+'b([01]+)", r"0b\1", STATUS_INDEX.sub("0", w.group(3)))
+            psg.setdefault(w.group(2), {})[side] = eval(v) & (2 << int(w.group(1) or 0)) - 1
         bare = STRING.sub(lambda m: " " * len(m.group(0)), l)
         for m in STATUS_INDEX.finditer(bare):
             indexes += 1
@@ -1251,6 +1259,11 @@ def check_bits():
                 problems.append(f"{SV}:{n}: {m.group(0)} takes bit(s) {sorted(hit)} {where}")
         if side != "faults" and STATUS_WHOLE.search(bare) and not any(p.search(bare) for p in STATUS_WHOLE_OK):
             problems.append(f"{SV}:{n}: the whole status used outside `ifdef {MACRO}: {l.strip()}")
+    if len(psg) != 5:
+        problems.append(f"{SV}: {len(psg)} pokeymax_psg_ wires, not 5")
+    for name, v in psg.items():
+        if set(v) != {"faults", "plain"} or v["faults"] != v["plain"]:
+            problems.append(f"{SV}: {name} with status 0: {v}; the `ifdef's constant must equal the `else's value")
     if options == 0 or indexes == 0:
         problems.append(f"{SV}: {options} options and {indexes} status[..] seen outside `ifdef {MACRO}: "
                         f"the file wasn't read as expected")

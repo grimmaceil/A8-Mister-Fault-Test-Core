@@ -99,6 +99,8 @@ decides, not either model.
   keyboard's KR1/KR2 into POKEY, the sticks into the PIA's port A, and
   the console keys and triggers into GTIA. Chip codes 24 and 25 put ANTIC
   and GTIA not there on the menu.
+- **"Chip 2" (2026-12-24, section 6).** A third slot: a second chip fault
+  from the menu, with the same list.
 
 ## 3. Licence
 
@@ -218,6 +220,10 @@ single-digit index (0 and 2 to 9 are taken or reserved by upstream, 7 for
 the SID data; Main_MiSTer reads one index character after `FC`). Ruling
 PB13 has Main_MiSTer's lines for it. Status bit 1 is still free and still
 left to upstream.
+
+**The second chip line (2026-12-24).** With no bit free, "Chip 2" takes
+106:102 from upstream's PokeyMax PSG options (99 to 106), in the faults
+build only: section 6.
 
 ## 5. Where each fault goes
 
@@ -510,7 +516,7 @@ three changes that the paragraphs below mark:
   merged with the menu's picks (16.5). The 16-bit `CONFIG` survives only
   as the menu's own fields, in `make_config`'s order, on their way into
   `menu_to_wide`.
-- "None" in both slots means "no menu pick", not "no faults". A loaded
+- "None" in every slot means "no menu pick", not "no faults". A loaded
   file may be in force; the popup at each reset says so (16.4).
 
 Fields, all 0 = no fault:
@@ -518,6 +524,7 @@ Fields, all 0 = no fault:
 | Status bits | Field | Values |
 |---|---|---|
 | 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24 ANTIC not there; 25 GTIA not there (the scout's part 1, 17.3); 26-31 spare |
+| 106:102 | Second chip fault (OSD label "Chip 2") | the same codes as 127:123 |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
@@ -528,12 +535,48 @@ Chip codes 1 to 25 are a fault and 26 to 31 are None (1 to 23 and 24 to
 `menu_to_wide` that reads the codes (`fault_inject.vhd:328-357`);
 `fault_inject` sees only the vector.
 
-Two slots: one RAM fault and one chip fault at once from the menu (a
+Three slots: one RAM fault and two chip faults at once from the menu (a
 faults file has no such limit). They share the data
 bit, so a stuck RAM bit and a flaky OS bit together are the same bit
 number. The chip list is 26 entries long to step through; it is grouped by
 chip, but for ANTIC and GTIA not there, added last (part 1) so that the
 codes before them keep their numbers.
+
+**"Chip 2" (2026-12-24; Mike: two chip error lines with the same
+options).**
+- **The bits.** The page's 15 were all used, so its five come from options
+  this core doesn't need: the PokeyMax PSGs' (106:99; the diag's set-up is
+  PokeyMax Off/Mono, where they are greyed out). It takes 106:102, next to
+  the data bit; 101:99 are unused. With the macro, `Atari800.sv` leaves
+  the five PSG entries out of CONF_STR and ties their signals to what
+  status 0 gives, so an old saved setting can't act. Without the macro the
+  source is as it was. The settings file is this core's own
+  (`ATARI800_v90.CFG`, section 9), so a pick saved here never reaches the
+  normal core's PSG options.
+- **The logic.** `fault_config` puts each line through `menu_to_wide`,
+  with the same RAM, data bit and empty-reads fields, and joins them with
+  `merge_faults(Chip 2's, Chip's)`, the merge a file uses (16.5) with
+  "Chip" in the menu's place. Flags add up; for `F_VCOUNT` and each half
+  of `F_PIA_SEL` (A1 with its `F_PIA_LATE`) "Chip" is used if it sets
+  them, else "Chip 2". That merge keeps one side's OS flaky group, so its
+  part bits, `F_OS_FLAKY_AT`, are then ORed: the data bit is shared, so
+  two flaky picks are both parts flaky in that bit. A file is merged after
+  this, by 16.5's rules, with the two lines as "the menu".
+- **Around it.** The clear at core load zeroes 106:102 too, `fault_ok`
+  waits for them, and masks E and F follow either line.
+- **The label.** "Chip 2" with a 20-character value is 27 columns: whole,
+  but without the space after the colon (FR11, below). The options stay
+  word for word "Chip"'s; `check_static.py confstr` allows this line 27.
+- **Tests.** `tb_fault_config`'s `second_chip`: each code on line 2 alone
+  against line 1 alone, all 1,024 pairs, the six pairs against their
+  `.flt` files, the clashes, two picks with a file, the 130XE.
+  `check_static.py`'s `bits` keeps 99-106 to one build's use each, and
+  holds the five tied PSG values to what status 0 gives.
+- **The build** (10.1's way, `d50f2c9`): no negative slack on any clock;
+  the smallest is 0.131 ns (HDMI setup, upstream's; 0.207 in part 1).
+  Worst through `fault1` 5.214 ns (5.563). `Atari800_Faults_20261224.rbf`,
+  4,203,468 bytes, md5 `b9d4baf91de2a0db219d7c4450353da6`, version
+  `faults 261224`.
 
 The Faults page, inside `` `ifdef ATARI800_FAULTS `` in CONF_STR (no
 commas or semicolons inside a label):
@@ -549,6 +592,7 @@ commas or semicolons inside a label):
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
+	"P6O[106:102],Chip 2,<the same options, word for word>;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
@@ -663,16 +707,17 @@ What `fault_config` does:
 - **The masks,** from the live `status`, so the page follows a pick at
   once:
   - D, RAM bank: the RAM slot is not None.
-  - E, Data bit: a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7).
-  - F, Empty reads: either slot is not None, as `fault_inject` reads it:
-    the RAM slot not 0, or the chip slot 1 to 25 (ruling FR10; 1 to 23
+  - E, Data bit: a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7, on
+    either line).
+  - F, Empty reads: a slot is not None, as `fault_inject` reads it:
+    the RAM slot not 0, or a chip slot 1 to 25 (ruling FR10; 1 to 23
     until the scout's part 1). It shows
     for any fault because of answer 12: with a fault on, the core's own
     empty reads follow "Empty reads" too.
 - **The latch:** on each clock with `areset` high, `CONFIG` takes the
   fault vector (`fault_config.vhd:158-169`). Part B made it three steps:
   1. The menu's part: `menu_to_wide` of the five fields in the order
-     below, or all 0 while `fault_ok` is 0.
+     below, joined with "Chip 2"'s (above), or all 0 while `fault_ok` is 0.
   2. `merge_faults` of the faults file's vector with it (16.5). The file
      is not gated by `fault_ok`: the clear below is for the menu's picks
      only.
@@ -682,18 +727,18 @@ What `fault_config` does:
   `user_io_init` holds status bit 0 high while it sends the saved
   settings, then drops it. At that first fall the block raises
   `status_set` for one clock, and `hps_io` takes `status_in`: the status
-  with bits 127:116 and 109:107 zeroed. Main_MiSTer writes it back, so the
+  with bits 127:116 and 109:102 zeroed. Main_MiSTer writes it back, so the
   page reads None. A later pulse of bit 0 (the OSD's "Reset (Detach All)")
   clears nothing.
-- **`fault_ok`** (ruling FR9) rises once the slot fields, bits 127:121,
-  have read zero for `SETTLE_CLKS` clocks in a row after that clear was
+- **`fault_ok`** (ruling FR9) rises once the slot fields, bits 127:121
+  and 106:102, have read zero for `SETTLE_CLKS` clocks in a row after that clear was
   asked for, and then stays 1. The default is 2^20 clocks: 36.6 ms at
   28.636 MHz. Any slot bit at 1 restarts the count. The wait is for an MGL
   `<option>`: there Main_MiSTer sends the status with bit 0 already 0 and
   the low word first, so bit 0 falls while the upper words still hold
   zeros, and the saved slots arrive a few microseconds later. Without the
-  wait a saved fault could be latched. Only the slots count: with both
-  slots None the other fields do nothing.
+  wait a saved fault could be latched. Only the slots count: with every
+  slot None the other fields do nothing.
 
 The menu's fields inside the VHDL (`menu_cfg`, `fault_config.vhd:129-130`;
 before Part B this was `CONFIG` itself): 15:11 chip fault, 10:9 RAM fault,
@@ -710,7 +755,8 @@ CONF_STR grows by 894 bytes, from 3654 to 4548: 785 for the first build
 and 109 for Part B's file entry, its `P6-;` and the `I` entry
 (Main_MiSTer reads up to 10 KiB, and 2 KiB per entry; the chip line is
 428). The scout's part 1 adds 31 to the chip line (",ANTIC not
-there,GTIA not there"): 4579. `hps_io` keeps CONF_STR
+there,GTIA not there"): 4579. "Chip 2" adds its line and the five PSG
+entries go: 4817. `hps_io` keeps CONF_STR
 in logic (`CONF_STR_BRAM=0`, a byte mux). `CONF_STR_BRAM=1` is no way out
 if the fit gets tight: the block RAM is full (553 of 553 blocks).
 
@@ -936,7 +982,8 @@ only (the qsf has multicorner analysis off).
 | Atari800, macro off, Part B (34dbaaa) | 2026-11-28 | 25.1std.0 Build 1129 Lite | 71:10, two builds at once | 22,504 / 41,910 (54 %) | 27,526 | 4,810,754 | 72 | 4.788 ns | 0.242 ns |
 | Atari800_Faults, Part B (34dbaaa): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
 | Atari800, macro off, part 1 (0839080): synthesis only | 2026-12-19 | 25.1std.0 Build 1129 Lite | 7:47 | (23,071 estimated) | 26,921 (its parent's too) | 4,810,754 | 77 (before the fitter) | | |
-| Atari800_Faults, the scout's part 1 (0839080): the test build now | 2026-12-19 | 25.1std.0 Build 1129 Lite | 60:01 | 23,299 / 41,910 (56 %) | 28,583 | 4,810,754 | 72 | 4.886 ns | 0.242 ns |
+| Atari800_Faults, the scout's part 1 (0839080) | 2026-12-19 | 25.1std.0 Build 1129 Lite | 60:01 | 23,299 / 41,910 (56 %) | 28,583 | 4,810,754 | 72 | 4.886 ns | 0.242 ns |
+| Atari800_Faults, "Chip 2" (d50f2c9): the test build now | 2026-12-24 | 25.1std.0 Build 1129 Lite | 67:21 | 23,382 / 41,910 (56 %) | 28,584 | 4,810,754 | 72 | 4.700 ns | 0.240 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
@@ -1478,6 +1525,9 @@ Mike approved the design: "add 4 back. and I approve". The coordinator's
 proposed answers stand, except 4, which Mike put back in.
 
 1. **Two at once** (one RAM fault, one chip or ROM fault): enough.
+   *2026-12-24:* no longer. Mike asked for two chip faults from the menu,
+   "two chip error lines that are the same options": "Chip 2" (section
+   6).
    *Part B:* that is still the menu's limit. A faults file sets any
    number at once.
 2. **The $F000 chip out**: kept, though it shows only a dark screen, as a
@@ -1508,7 +1558,8 @@ proposed answers stand, except 4, which Mike put back in.
      CRC32", every run or nearly.
 5. **"Like hardware" on an XL/XE**: $FF, from Altirra's help. It stays a
    menu choice, so other readings can be tried.
-6. **A fault that starts later**: all 15 free status bits are in use, so
+6. **A fault that starts later**: all 15 free status bits are in use
+   ("Chip 2"'s five, later, are the PokeyMax PSG options'), so
    the "from 30 s" variants go into the chip list's spare entries as
    "PIA A1 pin at 0 from 30 s" and "PIA A1 pin at 1 from 30 s" (sim.py's
    `--piaaat 30`). A counter in the block counts machine cycles
