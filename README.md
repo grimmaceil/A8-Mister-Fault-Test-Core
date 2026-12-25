@@ -42,9 +42,9 @@ README follows below, under "Upstream README".
 
 ## Install
 
-1. Copy `releases/Atari800_Faults_20261128b.rbf` to the SD card's
+1. Copy `releases/Atari800_Faults_20261224.rbf` to the SD card's
    `_Computer` folder, or any folder whose name starts with `_` (for
-   example `_faultcore`). Its sha256 starts `e44929ca`.
+   example `_faultcore`). Its sha256 starts `455580e5`.
 2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
    inside it such as `games/ATARI800/faults/`. "Load faults" opens its
    file browser in `games/ATARI800`.
@@ -177,7 +177,7 @@ in `docs/faults-design.md`, sections 16.2 and 17.2 (version 2).
 ## The hardware test script
 
 [`docs/TEST-SCRIPT.txt`](docs/TEST-SCRIPT.txt) is the step-by-step check
-of this build on a MiSTer, with the diag suite's 8 Mbit cartridge
+of the `20261128b` build on a MiSTer, with the diag suite's 8 Mbit cartridge
 (`diag-cart-8mbit-v0.16.car`). Each step says what to do and what to
 expect on the screen and the speaker. It covers the menu, the normal
 paths with faults off, warm and cold reset, the faults file and its
@@ -186,8 +186,10 @@ disks, executables and cartridges with a fault active. It uses the first
 nine sample files.
 
 Status: the first build booted and ran the diag cartridge on a MiSTer and
-the dead test passed with no faults. This build (`20261128b`) fixed that
-build's menu, which was one row off; the script is its full check.
+the dead test passed with no faults. `20261128b` fixed that build's menu,
+which was one row off; the script is its full check. `20261224` adds the
+second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
+the input faults with their sample files; the script doesn't cover those yet.
 
 ## Building
 
