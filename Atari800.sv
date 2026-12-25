@@ -228,7 +228,9 @@ localparam CONF_STR = {
 	// here, after the last row (sim/check_static.py menumap).
 	"v,90;",
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
-	"V,faults ",`BUILD_DATE
+	// upstream's release this fork is based on, then the fork's own version: only that
+	// one goes up with a build (28 of the About page's 30 characters with the name)
+	"V,v260823 faults v0.4"
 `else
 	"V,v",`BUILD_DATE
 `endif

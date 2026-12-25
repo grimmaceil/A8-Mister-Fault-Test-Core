@@ -99,11 +99,12 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
       - With the macro, there is one "v," entry, "v,90;", from inside the
         `ifdef (the Faults core's own ATARI800_v90.CFG). Without it, there
         is no "v," entry at all.
-      - With the macro, the last is "V,faults " followed by `BUILD_DATE, from
-        inside the `ifdef; without it, "V,v" followed by `BUILD_DATE, from
-        its `else. Each build has one "V," entry.
+      - With the macro, the last is "V,v<upstream's release, yymmdd> faults
+        v0.<n>" (FORKVER; at most 21 characters after "V,", so that the About
+        page shows it whole behind the name), from inside the `ifdef; without
+        it, "V,v" followed by `BUILD_DATE, from its `else. Each build has one "V," entry.
       - With the macro, CONF_STR ends: the "J," entry, "v,90;", INFO_ENTRY,
-        "V,faults ". Main_MiSTer draws no menu row for v and I but counts
+        the "V," one. Main_MiSTer draws no menu row for v and I but counts
         them when it maps a picked row to its entry, so they come after
         every row (the menumap check; rulings PB31, PB32). parse_config
         reads a v entry wherever it is (user_io.cpp:693-700, in its loop
@@ -907,6 +908,7 @@ MENU_MASK_MAP = re.compile(r"\.MENU_MASK\s*\(([^()]*)\)")
 MENU_MASK_PORT = re.compile(r"^\s*MENU_MASK\s*:\s*out\s+std_logic_vector\s*\(\s*2\s+downto\s+0\s*\)", re.I)
 HPS_MENUMASK = re.compile(r"^\s*input\s+\[\s*15\s*:\s*0\s*\]\s*status_menumask\s*,", re.M)
 BUILD_DATE = re.compile(r"^,\s*`BUILD_DATE\b")
+FORKVER = re.compile(r"V,(?=.{1,21}$)v\d{6} faults v0\.\d+")
 CHIP_CONST = re.compile(r"^\s*constant\s+(CHIP_\w+)\s*:\s*natural\s*:=\s*(\d+)\s*;", re.I)
 OPTION = re.compile(r"[ORTort]\[(\d+)(?::(\d+))?\]")
 STATUS_INDEX = re.compile(r"(?<![\w.$])status\s*\[([^\]]*)\]")
@@ -1013,19 +1015,20 @@ def check_confstr():
             or tail[2][1] != INFO_ENTRY or not tail[3][1].startswith("V,")):
         got = ", ".join(repr(x[1][:12]) for x in tail)
         problems.append(f"{SV}: with {MACRO}, CONF_STR ends {got}; expected the \"J,\" entry, \"v,90;\", "
-                        f"the \"I,\" entry and \"V,faults \" (v and I after every menu row)")
+                        f"the \"I,\" entry and the \"V,\" one (v and I after every menu row)")
     for n, text, _, _ in pv:
         if text.startswith("v,"):
             problems.append(f"{SV}:{n}: without {MACRO}, a \"v,\" entry: {text!r} "
                             f"(the normal core keeps ATARI800.CFG)")
 
-    for view, seq, want, side, where in (("with", fv, "V,faults ", "faults", inside),
+    for view, seq, want, side, where in (("with", fv, FORKVER.pattern, "faults", inside),
                                          ("without", pv, "V,v", "plain", "in its `else")):
         last = seq[-1] if seq else None
-        if last is None or last[1] != want or last[2] != side or not BUILD_DATE.match(last[3]):
+        if (last is None or not re.fullmatch(want, last[1]) or last[2] != side
+                or bool(BUILD_DATE.match(last[3])) != (side == "plain")):
             got = f"{SV}:{last[0]}: {last[1]!r} {last[3]}" if last else "nothing"
             problems.append(f"{view} {MACRO}, CONF_STR ends {got}, "
-                            f"not \"{want}\",`BUILD_DATE {where}")
+                            f"not \"{want}\"{',`BUILD_DATE' * (side == 'plain')} {where}")
 
     after = [i for i, x in enumerate(fv) if x[1] == P5_LAST]
     if len(after) != 1:
