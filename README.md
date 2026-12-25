@@ -42,9 +42,9 @@ README follows below, under "Upstream README".
 
 ## Install
 
-1. Copy `releases/Atari800_Faults_20261224.rbf` to the SD card's
+1. Copy `releases/Atari800_260823_Faults_v0.4.rbf` to the SD card's
    `_Computer` folder, or any folder whose name starts with `_` (for
-   example `_faultcore`). Its sha256 starts `455580e5`.
+   example `_faultcore`). Its sha256 starts `3595f9d7`.
 2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
    inside it such as `games/ATARI800/faults/`. "Load faults" opens its
    file browser in `games/ATARI800`.
@@ -67,7 +67,8 @@ the machine, RAM and video once and use "Save settings".
 
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
-the About page say "ATARI800 faults" and the build date.
+the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
+fork is based on, then the fork's own version.
 
 ## The Faults page
 
@@ -190,6 +191,7 @@ the dead test passed with no faults. `20261128b` fixed that build's menu,
 which was one row off; the script is its full check. `20261224` adds the
 second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
+v0.4 is the same core with the new version text and name.
 
 ## Building
 
@@ -220,8 +222,16 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
    quartus_sh --flow compile Atari800_Faults
    ```
 
-   The result is `output_files\Atari800_Faults.rbf`. Add the date to its
-   name when you copy it to the MiSTer.
+   The result is `output_files\Atari800_Faults.rbf`. Copy it to the MiSTer
+   as `Atari800_<upstream's release, yymmdd>_Faults_v0.<n>.rbf`.
+
+**Versions.** Upstream's release number stays as it is until newer upstream
+code is merged in. The fork's own version comes after it and goes up by one
+with each fault build: in the `V` line of `Atari800.sv` and in the `.rbf`'s
+name, `Atari800_260823_Faults_v0.4.rbf`. The release has six digits there
+because the MiSTer's menu cuts a core's name at the first `_20`: with
+`_20260823_` it would read `Atari800`, like the normal core. The builds
+before v0.4 have dates as names; `20261224` was the third.
 
 The `Atari800` revision builds the normal core from the same sources:
 the fault code sits behind the Verilog macro `ATARI800_FAULTS`, which only

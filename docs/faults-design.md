@@ -654,7 +654,9 @@ Where that text shows, in Main_MiSTer's `menu.cpp` (master, 2026-11-27):
 - **In the help line and the About page.** The `V` text goes after the name
   only into `OsdCoreNameSet`, which feeds the help line that scrolls along
   the main page's bottom and the About page (centred, up to 30 characters).
-  Both read "ATARI800 faults 261128", whole. The help line starts to
+  Both read "ATARI800 faults 261128", whole. (Since v0.4: "ATARI800
+  v260823 faults v0.4", 28 characters: upstream's release, then the
+  fork's own version, which alone goes up with a build.) The help line starts to
   scroll after about 10 s with no key pressed (`helptext_timeouts`,
   10000 ms), on every page of the menu.
 - `OsdSetTitle`'s limit (a character starts only below column 120) would
@@ -907,8 +909,8 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
   once and use "Save settings". If upstream ever adds a `v` entry, keep
   this one's number different.
 - **The name shown.** The OSD's title bar reads `ATARI800`, CONF_STR's name,
-  as on the normal core. The help line and the About page read "ATARI800
-  faults" and the build date (section 6).
+  as on the normal core. The help line and the About page read "ATARI800",
+  upstream's release and the fork's own version (section 6).
 - **The .rbf.** Quartus names it after the revision. New files:
   - `Atari800_Faults.qpf`: `QUARTUS_VERSION = "17.0"`,
     `PROJECT_REVISION = "Atari800_Faults"` (the folder already holds two
@@ -926,8 +928,9 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
     `rtl/fault_config.vhd` (`:86`), before the `rtl/atari800top.vhd` line:
     only the faults revision instantiates those two.
 - **Output:** `output_files\Atari800_Faults.rbf`. On the MiSTer:
-  `/media/fat/_Computer/Atari800_Faults_YYYYMMDD.rbf` (the menu hides the
-  date), beside the normal `Atari800_*.rbf`.
+  `/media/fat/_Computer/Atari800_260823_Faults_v0.<n>.rbf`, beside the normal
+  `Atari800_*.rbf`. Main_MiSTer cuts a core's name at its first `_20`
+  (`file_io.cpp`, the datecode), so upstream's release has six digits here.
 
 ## 10. The build
 
@@ -983,7 +986,8 @@ only (the qsf has multicorner analysis off).
 | Atari800_Faults, Part B (34dbaaa): the test build now | 2026-11-28 | 25.1std.0 Build 1129 Lite | 69:49, two builds at once | 23,183 / 41,910 (55 %) | 28,538 | 4,810,754 | 72 | 4.831 ns | 0.240 ns |
 | Atari800, macro off, part 1 (0839080): synthesis only | 2026-12-19 | 25.1std.0 Build 1129 Lite | 7:47 | (23,071 estimated) | 26,921 (its parent's too) | 4,810,754 | 77 (before the fitter) | | |
 | Atari800_Faults, the scout's part 1 (0839080) | 2026-12-19 | 25.1std.0 Build 1129 Lite | 60:01 | 23,299 / 41,910 (56 %) | 28,583 | 4,810,754 | 72 | 4.886 ns | 0.242 ns |
-| Atari800_Faults, "Chip 2" (d50f2c9): the test build now | 2026-12-24 | 25.1std.0 Build 1129 Lite | 67:21 | 23,382 / 41,910 (56 %) | 28,584 | 4,810,754 | 72 | 4.700 ns | 0.240 ns |
+| Atari800_Faults, "Chip 2" (d50f2c9) | 2026-12-24 | 25.1std.0 Build 1129 Lite | 67:21 | 23,382 / 41,910 (56 %) | 28,584 | 4,810,754 | 72 | 4.700 ns | 0.240 ns |
+| Atari800_Faults, v0.4, the version text (7687f0b): the test build now | 2026-12-25 | 25.1std.0 Build 1129 Lite | 45:02 | 23,366 / 41,910 (56 %) | 28,660 | 4,810,754 | 72 | 4.113 ns | 0.240 ns |
 
 The upstream baseline uses all 553 RAM blocks (M10K) and 3 of the 6 PLLs.
 Its one negative slack is the HDMI clock's setup (`pll_hdmi` `counter[0]`,
@@ -1041,7 +1045,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
    with a newline, so it is on a line of its own. Otherwise it joins the
    last assignment's line.
 5. **The `.rbf`** is `output_files\Atari800_Faults.rbf` in the copy. Copy
-   it with the date added, `Atari800_Faults_YYYYMMDD.rbf`.
+   it as `Atari800_260823_Faults_v0.<n>.rbf` (README, "Versions").
 
 **What to compare.** The 17.0.2 baseline isn't directly comparable with a
 25.1 build, so the macro-off build on the same Quartus is the reference:

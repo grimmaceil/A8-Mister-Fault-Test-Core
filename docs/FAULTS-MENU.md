@@ -112,8 +112,9 @@ if you use PokeyMax.
 
 The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
-along the bottom of the main page and the About page say "ATARI800
-faults" and the build date.
+along the bottom of the main page and the About page say `ATARI800 v260823
+faults v0.4`: the MiSTer release the core is based on, then the fault core's
+own version.
 
 ## When a fault takes effect, and how to end it
 
