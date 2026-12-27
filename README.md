@@ -42,7 +42,7 @@ README follows below, under "Upstream README".
 
 ## Install
 
-1. Copy `releases/Atari800_260823_Faults_v0.4.rbf` to the SD card's
+1. Copy `releases/Atari800_Faults_v0.4.rbf` to the SD card's
    `_Computer` folder, or any folder whose name starts with `_` (for
    example `_faultcore`). Its sha256 starts `3595f9d7`.
 2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
@@ -223,15 +223,15 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
    ```
 
    The result is `output_files\Atari800_Faults.rbf`. Copy it to the MiSTer
-   as `Atari800_<upstream's release, yymmdd>_Faults_v0.<n>.rbf`.
+   as `Atari800_Faults_v0.<n>.rbf`.
 
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
-with each fault build: in the `V` line of `Atari800.sv` and in the `.rbf`'s
-name, `Atari800_260823_Faults_v0.4.rbf`. The release has six digits there
-because the MiSTer's menu cuts a core's name at the first `_20`: with
-`_20260823_` it would read `Atari800`, like the normal core. The builds
-before v0.4 have dates as names; `20261224` was the third.
+with each fault build. The `V` line of `Atari800.sv` has both, `v260823
+faults v0.4`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.4.rbf`, so that the MiSTer's core list tells
+the builds apart: the list hides a date in a name (it cuts at the first
+`_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
 The `Atari800` revision builds the normal core from the same sources:
 the fault code sits behind the Verilog macro `ATARI800_FAULTS`, which only

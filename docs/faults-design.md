@@ -928,9 +928,9 @@ if the fit gets tight: the block RAM is full (553 of 553 blocks).
     `rtl/fault_config.vhd` (`:86`), before the `rtl/atari800top.vhd` line:
     only the faults revision instantiates those two.
 - **Output:** `output_files\Atari800_Faults.rbf`. On the MiSTer:
-  `/media/fat/_Computer/Atari800_260823_Faults_v0.<n>.rbf`, beside the normal
+  `/media/fat/_Computer/Atari800_Faults_v0.<n>.rbf`, beside the normal
   `Atari800_*.rbf`. Main_MiSTer cuts a core's name at its first `_20`
-  (`file_io.cpp`, the datecode), so upstream's release has six digits here.
+  (`file_io.cpp`, the datecode), so no date here: dated builds look the same.
 
 ## 10. The build
 
@@ -1045,7 +1045,7 @@ builds moved to the Quartus already installed: Quartus Prime Lite
    with a newline, so it is on a line of its own. Otherwise it joins the
    last assignment's line.
 5. **The `.rbf`** is `output_files\Atari800_Faults.rbf` in the copy. Copy
-   it as `Atari800_260823_Faults_v0.<n>.rbf` (README, "Versions").
+   it as `Atari800_Faults_v0.<n>.rbf` (README, "Versions").
 
 **What to compare.** The 17.0.2 baseline isn't directly comparable with a
 25.1 build, so the macro-off build on the same Quartus is the reference:
