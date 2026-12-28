@@ -209,6 +209,10 @@ has been built from it: both are the next steps, then a MiSTer.
   is compared with its old self clock by clock (`tb_decoder_same`).
 - The TurboFreezer has no load line in the test core: "Incognito flash" has
   its place. The normal core keeps it.
+- The normal core has no Incognito. Both cores keep their settings in one
+  file, so a saved "RAM 800 = Incognito" reaches it: there it is the
+  plain 800 that value always was, the menu showing no
+  value until one is picked.
 
 **What is modelled** is the board's CPLD, logic version **JED 2.0** (the
 maker's file `Incognito_031021.jed`), written from the chip's decoded
@@ -233,6 +237,10 @@ equations and compared with them cycle by cycle (`sim/incog.py`):
 - Writing the flash: the BIOS's updater and UFLASH do nothing here.
 - CompactFlash, the PBI BIOS and SIDE: there is no hard disk.
 - The I/O shadow ($D380 bit 5) and EXTSEL.
+- "Load XEX" and "Boot D1" of the MiSTer menu: their loader's ROM at $D800
+  can't be reached while the board is on. Load programs from a disk image.
+- VBXE: its registers lie under the board's I/O RAM, and its MEMAC window is
+  not in the board's map. Leave VBXE off with the Incognito.
 - **Everything electrical and all timing in ns.** This is the board's
   logic on the core's ideal bus: it says nothing about a real cartridge's
   levels or the moment its lines are looked at.

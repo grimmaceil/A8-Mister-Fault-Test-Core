@@ -2354,7 +2354,7 @@ Incognito board. The user's guide is the README's "The Incognito board".
 | `atari800core.vhd` | `POWER_RESET` to the decoder |
 | `atari800core_simple_sdram.vhd` | the RESET key (RNMI) also resets the core while `incog` |
 | `ultime.vhdl` | the clock chip wakes with 16 settings bytes at $20-$2F and a date; a Sunday from the MiSTer (0) is stored as 7 |
-| `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5 |
+| `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5. Normal core only: a saved RAM 800 value 6 is latched as 7 (both builds share the "ATARI800" settings file; 6 and 7 were the same `when others` 800), so `incog` and the RESET line can't be reached there |
 
 - **SDRAM.** Base 64K at 0 as ever, the board's I/O RAM being the base RAM
   at its own address. The 1 MB: `$0010000 + bank * $4000`, the place of

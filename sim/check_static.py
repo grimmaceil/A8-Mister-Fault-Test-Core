@@ -1834,7 +1834,13 @@ INCOG_SV = [
     ("wire incognito_rom_index = 1'b0;", "plain"),
     ("wire turbofreezer_rom_index = ioctl_index[5:0] == 3;", "plain"),
     ("incognito_rom_index ? {7'b1100000, ioctl_addr[18:0]} :", None),                   # SDRAM $1000000, 512K
+    # both builds are "ATARI800" and share one saved settings file: a 6 saved by the test core is latched as 7 in
+    # the plain one (6 and 7 were the same 800 there before the board), so incog and RESET_N_CORE can't be reached
+    ("ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);", "faults"),
+    ("ram_config <= menu_mode800 ? (status[37:35] | (status[37:36] == 2'b11)) : status[15:13];", "plain"),
 ]
+SDRAM_CORE = "rtl/common/a8core/atari800core_simple_sdram.vhd"
+INCOG_RESET = "RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)));"
 INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "110" else '0';"""
 INCOG_ROM = 'SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);'
 
@@ -1854,6 +1860,9 @@ def check_incognito():
     for want in (INCOG_ON, INCOG_ROM):
         if dec.count(want) != 1:
             problems.append(f"{DECODER}: {want!r} is there {dec.count(want)} times, not once")
+    top = [l.split("--")[0].strip() for l in read_lines(SDRAM_CORE)]
+    if top.count(INCOG_RESET) != 1 or sum("RESET_N_CORE <=" in l for l in top) != 1:   # = RESET_N unless RAM_SELECT is 110
+        problems.append(f"{SDRAM_CORE}: RESET_N_CORE is not the one line {INCOG_RESET!r}")
     for qip in ("files800.qip", "files5200.qip"):
         if "VHDL_FILE rtl/common/a8core/incognito.vhd" not in (ROOT / qip).read_text(encoding="latin-1"):
             problems.append(f"{qip}: incognito.vhd is not named")

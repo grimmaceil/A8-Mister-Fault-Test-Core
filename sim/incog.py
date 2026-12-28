@@ -190,13 +190,13 @@ def setup(rnd):
     for _ in range(rnd.randrange(4)):                       # PORTB by its control bit: DDR, latch
         seq += [w(0xD303 + 4 * rnd.randrange(8), rnd.choice((0x00, 0x04, 0x3C, 0x38))),
                 w(0xD301, rnd.choice((0xFF, 0x00, 0x7F, 0xFD, 0xFE, 0xEF, rnd.randrange(256))))]
-    if rnd.random() < .5:
-        seq.append(w(0xCFFF, rnd.choice((0x00, 0x01, 0x20, 0x3F, 0x40, 0x80, 0xFF, rnd.randrange(256)))))
+    if rnd.random() < .5:                                   # the bank register is $CFFF alone: its neighbours must not write it
+        seq.append(w(rnd.choice((0xCFFF, 0xCFFF, 0xCFFF, 0xCFFE, 0xCFEF, 0xC7FF)), rnd.choice((0x00, 0x01, 0x20, 0x3F, 0x40, 0x80, 0xFF, rnd.randrange(256)))))
     if rnd.random() < .5:
         seq.append(w(0xD01D, rnd.choice((0x00, 0x04))))
     seq.append(w(0xD380, rnd.randrange(256) & ~0x20 | rnd.choice((0, 0x80, 0x80))))
     if rnd.random() < .6:                                   # after the lock: what still writes
-        seq.append(w(rnd.choice((0xCFFF, 0xFFC0 + rnd.randrange(64), 0xFFC0 + rnd.randrange(40), 0xD5E0, 0xD301)), rnd.randrange(256)))
+        seq.append(w(rnd.choice((0xCFFF, 0xCFFE, 0xFFC0 + rnd.randrange(64), 0xFFC0 + rnd.randrange(40), 0xFF80 + rnd.randrange(64), 0xD5E0, 0xD301)), rnd.randrange(256)))
         seq.append(w(0xD500, rnd.choice((0xD0, 0x50)), car))
     return seq
 
@@ -211,7 +211,8 @@ def sweep(rnd):
 
 
 REGS = (0xD380, 0xD381, 0xD382, 0xD383, 0xD384, 0xD301, 0xD303, 0xD305, 0xD37F, 0xD5E0, 0xD500, 0xCFFF,
-        0xD01D, 0xD03D, 0xD3E2, 0xD013, 0xD033, 0xD1FF, 0xD1BF)
+        0xD01D, 0xD03D, 0xD3E2, 0xD013, 0xD033, 0xD1FF, 0xD1BF,
+        0xCFFE, 0xCFEF, 0xC7FF, 0xFFBF, 0xFF80)             # just outside the Axlon ($CFFF) and Mosaic ($FFC0-$FFFF) registers
 
 
 def randoms(rnd, n):

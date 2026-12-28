@@ -963,7 +963,11 @@ always @(posedge clk_sys) if(areset) begin
 	splashpbi <= status[43];
 	bootpbi <= status[54:52];
 	drivesmodepbi <= status[51:44];
+`ifdef ATARI800_FAULTS
 	ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);
+`else   // both builds save their settings as "ATARI800": the test core's 6 (Incognito) is 7 here, the same plain 800 that 6 was
+	ram_config <= menu_mode800 ? (status[37:35] | (status[37:36] == 2'b11)) : status[15:13];
+`endif
 	pal_video <= ~menu_ntsc;
 	pal_hz <= status[113];
 	ntsc_hz <= status[112:111];
