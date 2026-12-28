@@ -14,6 +14,9 @@ hardware checks are still to come (16.12).
 Brought up to date on 2026-12-19 with the fault scout's part 1, the
 inputs (section 17: the keys, console keys, triggers and sticks held,
 dead or worn, as `.flt` version 2; ANTIC and GTIA not there on the menu).
+Brought up to date on 2026-12-28 with v0.6 (section 19): the RAM faults
+reach the extra banks of every RAM expansion, and the MMU's port B lines
+can be held (the Chip lists' last six codes, `.flt` byte 33).
 Branch `faults` of a clone of
 <https://github.com/MiSTer-devel/Atari800_MiSTer> at 87b8f40 ("Altirra OS
 roms as default (#94)"). Published on 2026-11-28 as branch `main` of
@@ -531,7 +534,8 @@ Fields, all 0 = no fault:
 | 109:107 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 
 Chip codes 1 to 25 are a fault and 26 to 31 are None (1 to 23 and 24 to
-31 until the scout's part 1). Since Part B it is
+31 until the scout's part 1; since v0.6 all of 1 to 31 are faults, and RAM
+bank has two more values: section 19). Since Part B it is
 `menu_to_wide` that reads the codes (`fault_inject.vhd:328-357`);
 `fault_inject` sees only the vector.
 
@@ -2233,7 +2237,8 @@ body bytes, byte for byte. The header's version byte is 1 or 2.
 | 43-47 | 35-39 | reserved | `00` | part 2 |
 
 The scout's layout for bytes 33 and 35-39 and `F_FLAGS1` bit 7 is kept for
-part 2. The rules beside 16.2's:
+part 2. (v0.6 took byte 33 for `F_MMU`: 19.2. Part 2 has 35-39 and
+`F_FLAGS1` bit 7 left.) The rules beside 16.2's:
 
 - **The core reads versions 1 and 2** (`FLT_VERSION` = 2). A version-1
   file's bytes 28-39 must still be 0 (`FLT_V1_BYTES` = 28); a version-2
@@ -2260,7 +2265,8 @@ part 2. The rules beside 16.2's:
 ### 17.3 The menu: ANTIC and GTIA not there
 
 Chip code 24 is "ANTIC not there" (`B_ANTIC_OUT`, N14) and 25 "GTIA not
-there" (`B_GTIA_OUT`, N6), in `menu_to_wide`; 26 to 31 are spare. Each
+there" (`B_GTIA_OUT`, N6), in `menu_to_wide`; 26 to 31 are spare (until
+v0.6: 19.3). Each
 acts as `antic-out.flt` and `gtia-out.flt` do, and ORs with a file's
 flags. The F mask shows "Empty reads" for 1 to 25. They come last in the
 list so that the codes before them, and every saved setting, keep their
@@ -2465,4 +2471,181 @@ first compile of its side of the `ifdef`s.
   no second seed was tried.
 - The `.rbf`: 4,201,384 bytes, md5 `d68845da36cc1b66490efacc2a4a0773`,
   sha256 `be737732...`. It is not in `releases/` and the README's Install
+  line still names v0.4: a release follows the MiSTer.
+
+## 19. The extra banks and the MMU (v0.6)
+
+The diag is to test every bank of a RAM expansion and to have an MMU line
+(its design of 2026-12-28, section 13: "what the fault core must be able to
+break"). v0.6 gives the core those faults, for every RAM setting with extra
+banks: RAM XL 128K to 1088K, "4MB(Axlon)" on both machines, the Incognito.
+The user's guide is `FAULTS-MENU.md`, "The extra banks" and "The MMU".
+
+### 19.1 The extra banks: a tag of their own
+
+Until now a RAM fault met a read only where `READ_SOURCE` said "base RAM"
+(`extended_bank` below 4); an extra bank's byte was "other", like a chip's.
+
+- **`READ_XRAM`**, a new 2-bit port of `address_decoder`, set in the two
+  places a byte of an extra bank is put on the bus: bit 0 where
+  `extended_bank(8 downto 2)` is not 0 (any XL/XE size by port B, the Axlon
+  register) and where the Incognito's 1 MB answers (`inc_ext`); bit 1 where
+  that bank is SDRAM bank 6 (`extended_bank` = 6, `inc_ra` = 2), the third
+  extra bank. `READ_SOURCE` is not changed, so the decoder with the faults
+  off is still clock for clock the one before (`tb_decoder_same` compares
+  every old port).
+- **Why the third bank:** it is the one bank every such setting has that is
+  not the first (where a count starts) or the last (where one ends): a
+  130XE's at port B $EB, an Axlon card's and an Incognito's bank 2.
+- **`fault_inject`** takes the tag only with `READ_SOURCE` "other" (`is_x`).
+  A source that lies over the window keeps its own tag: the self-test ROM
+  at $5000 over an open bank is "OS ROM" and gets no RAM fault. Then the
+  bank's read goes through steps 1 and 4 of the order (16.8) as a main
+  bank's does: `miss_hit` and `stuck_hit` each got one more term.
+- **The vector:** bits 4 and 5 of `F_RAM_MISSING` and `F_RAM_STUCK_AT`
+  (masks `0F` to `3F`): 4 the third extra bank, 5 every extra bank. The
+  two registers are 6 bits now. `F_RAM_FLAKY_AT` stays 4 bits (ruling
+  EB3).
+- **The menu:** RAM bank's values 5 "One extra bank" and 6 "All extra
+  banks". 0, "All", is the four main banks as before; 7, which no menu
+  value has, still means the same as 0.
+
+### 19.2 The MMU: port B's lines held
+
+`F_MMU`, body byte 33, mask `B7`. Bit n holds port B's line PBn where the
+MMU reads it; `MMU_SET` (`05`) says which are held at 1.
+
+| Bit | Line | Held at | Chip code, label | The diag's suite number |
+|---|---|---|---|---|
+| 2 | PB2 | 1 | 26 Bank select stuck | N20 |
+| 4 | PB4 | 0 | 27 Bank window open | N21 |
+| 5 | PB5 | 0 | 28 ANTIC bank stuck on | N21 |
+| 0 | PB0 | 1 | 29 OS stays in | N19 (N5's other way) |
+| 1 | PB1 | 0 | 30 BASIC stays in | N19 |
+| 7 | PB7 | 0 | 31 Self-test stays in | N19 |
+
+- **On an XL/XE** it is all in `fault_inject`'s tap on the MMU's copy of
+  port B, where N5 (`B_PB0_LOW`) already was:
+  `PORTB_OUT = (PORTB_IN or (mmu and 05)) and not (mmu and B2)`, then N5's
+  gate, so PB0 low beats PB0 high. The decoder's own lines (the bank
+  equations, `ram_c000`, BASIC's latch, the self-test) are upstream's and
+  untouched. The PIA and the CPU's readback keep the true pins (ruling
+  PB12 stands).
+- **The two bank registers that are not port B** get the byte through a
+  new decoder input, `FAULT_PB` (the block's `PB_STUCK`, `F_MMU`
+  registered). The Axlon register is read through `axlon_bank`, which has
+  bit 2 ORed in, at its two uses (RAM 800 and RAM XL "4MB(Axlon)"). The
+  Incognito gets the whole byte (its port `f`): bit 2 sets its register's
+  bit 2 on every write cycle, which is a flip-flop stuck at 1, since RESET
+  gives 1 as well; and the pins the chip copies from the bus (`n`) pass
+  through the same two gates as on an XL/XE, so in its XL/XE map all six
+  act where the chip decodes them (`r`, and the latched PB7 and PB1). With
+  `f` = 0 the entity is the chip's equations as before (`incog.py`).
+- **What a line means depends on the size,** as on the real boards: PB5 is
+  ANTIC's own window on the 130XE and the Compy sizes and a bank number
+  bit on the Rambo sizes and 1088K; PB1 and PB7 are bank number bits on
+  the larger sizes. The core holds the line; the size decides.
+- **Not in the core:** ROM and RAM answering at once (the diag's N18). It
+  needs a second read a cycle; the diag's simulator proves that text.
+  The other direction of PB4 and PB5 (a window that never opens, ANTIC
+  never in a bank): no program can tell those from a machine without the
+  part, so there is nothing to test.
+
+### 19.3 The file and the menu
+
+- **No new `.flt` version.** Byte 33 and the two masks' bits 4 and 5 sit
+  in room version 2 left. A core before v0.6 refuses a file that sets one
+  of them, by its own masks, which is right; `flt.py` still writes version
+  1 when bytes 28-39 are 0. `merge_faults` ORs `F_MMU` (each bit its own
+  line); the RAM stuck group's rule (PB20) holds for the wider byte.
+- **`flt.py`:** `MMU` (33, `B7`), `RAM_MISSING` and `RAM_STUCK_AT` `3F`;
+  one more canonical rule: `MMU` bit 0 with `FLAGS1` bit 3 is PB0 held
+  both ways (low wins in the core).
+- **The Chip lines are full:** 32 values on five bits, on both lines
+  alike. The labels are at most 20 characters ("Chip 2"'s row), so the
+  diag design's "Bank select bit stuck" and "Bank window stuck open" are
+  "Bank select stuck" and "Bank window open". The F mask ("Empty reads")
+  is now "a chip field is not 0".
+- **Main_MiSTer's limits** (its `user_io.cpp`, master, read 2026-12-28):
+  the whole string goes into `cfgstr[1024 * 10]` and one entry into
+  `buffer[(1024 * 2) + 1]`. The test core's string is 5,069 characters
+  (4,836 in v0.5) and its longest entry, a Chip line, 562. `check_static`
+  `confstr` holds both builds to the two limits.
+- **Nine sample files** (`faults/`): one for each of the six, and
+  `extra-bank-d3`, `extra-banks-d3`, `extra-banks-missing`.
+  `tb_fault_config` holds each to its menu pick.
+
+### 19.4 Rulings
+
+| # | What | Why | Cost if wrong |
+|---|---|---|---|
+| EB1 | The tag is a new port, not new `READ_SOURCE` codes | `tb_decoder_same` and `tb_address_decoder_tags` hold `READ_SOURCE` to what it was; every old case stays as it is | two more wires across the core |
+| EB2 | "One extra bank" is SDRAM bank 6 on every setting | one compare in the decoder; the design's "a 130XE's bank 7, an Axlon's or Incognito's bank 2" | an Incognito's XL/XE map at 576K or 320K never shows bank 6 (it uses the 1 MB's upper banks): "All extra banks" there |
+| EB3 | The flaky group stays the main banks' | not on the design's list, not on the menu; the fewest registers | a file can't make an extra bank fail warm: two more bits and one more term |
+| EB4 | No new file version | the smallest change; an older core refuses the new bits by its masks anyway | a tool can't tell from the header that a file needs v0.6 |
+| EB5 | The six act on the Incognito's XL/XE map too, on its copy of the pins | "every RAM setting with extra banks, the Incognito included"; two gates and one line in the entity, 0 when off | before its BIOS locks the board, a held pin already shows in the copy. PB4 held low then opens no window (the size bits are still 0); not tried with the BIOS |
+| EB6 | N5 (`pb0.flt`) stays the XL/XE decoder's alone, not the Incognito's | every old case unchanged | PB0 low can't be shown on the Incognito's XL/XE map |
+| EB7 | Labels cut to 20 characters | "Chip 2"'s row holds 20 | the words differ from the diag design's |
+
+### 19.5 Tests
+
+Each new case was written first and failed (the benches did not compile
+without the new ports and constants; the static checks named what was
+missing), then the code.
+
+| Check | Says |
+|---|---|
+| `tb_fault_inject` | `x_stuck_one`, `x_stuck_all`, `x_missing`, `x_file_bits`: the tag's two bits against the vector's two, a main bank's fault touching no extra bank, the self-test's byte over the window untouched, ANTIC's read, the order "empty, then stuck"; `mmu_portb`: each of the six on the MMU's port B and on `PB_STUCK`, all six from a file, PB0 low over PB0 high; the identity runs draw the tag at random; `vec_kat`, `masks_kat`, `any_fault_kat` for the new codes, bits and masks |
+| `tb_address_decoder_tags` | `READ_XRAM` on the 130XE (each bank, the window shut, the self-test over the third bank), 320K Rambo, 1088K, and "00" on a 64K XL and an 800 |
+| `tb_decoder_incog` | the tag on the Incognito's Axlon and Mosaic banks and its XL/XE map; the register's bit 2 held in each of the three; the other five on its XL/XE map (ANTIC's at 576K, with an ANTIC read); an Axlon card in a plain 800 and on an XL/XE with and without bit 2 held, and the other five bits doing nothing on the 800's |
+| `tb_fault_config`, `tb_fault_file` | the masks' new bits and byte 33 load and are refused as the table says; each sample file is its menu pick; two of the six on the two Chip lines add up |
+| `tb_decoder_same` | untouched and passing: the decoder with the faults off is the one before the Incognito's hooks |
+| `incog.py` | `incognito.vhd` with `f` = 0: 1,145,631 cycles, 0 differences from the chip's equations |
+| `check_static.py` | the two new wires each from one block to the other alone; the 32 labels and their constants; the masks in three holders; CONF_STR's length |
+| 20 planted errors | each one wrong line in a scratch copy of the three files; each fails its bench |
+| The whole core (`sim/core/xram_probe.py`, `sim/core/README.md`) | a probe program in the OS ROM's place on the 130XE setup, sixteen runs: every pick but two shows in the bytes the CPU reads, through `fault_config`'s latch and through `fault_file`; with no fault, and with "PIA out", the log is v0.5's byte for byte |
+
+Not proven: a MiSTer; the diag's own lines on any of these (the diag that
+tests every bank is not built); "BASIC stays in" and "ANTIC bank stuck on"
+in the whole core (the probe can't see them: unit benches only); the
+Incognito's BIOS with a held pin.
+
+### 19.6 The build
+
+Quartus 25.1 as 10.1 says, at `18f909a` (the commits after it change
+`sim/` and `docs/` only), in a clean copy at
+`C:\Users\you\source\q25build\v0.6-faults`, seed 1: 1 h 4 min with the
+GHDL benches running beside it, `Full Compilation was successful. 0
+errors, 44 warnings`, no critical warning. The macro-off revision: analysis
+and elaboration only, `0 errors, 1 warning` (the framework's).
+
+| | v0.6 | v0.5 | v0.4 |
+|---|---|---|---|
+| ALMs | 23,361 (56 %) | 23,458 | 23,366 |
+| Registers | 28,723 | 28,614 | 28,660 |
+| Block memory bits | 4,809,730 | 4,809,730 | 4,810,754 |
+| RAM blocks | 552 / 553 | 552 / 553 | 553 / 553 |
+| DSPs, PLLs, pins | 72, 3, 145 | the same | the same |
+| Negative slack | none | none | none |
+| `clk_sys` (pll c0, 28.6 MHz) setup / hold | 4.671 / 0.241 ns | 4.099 / 0.236 ns | 4.113 / 0.240 ns |
+| SDRAM clock (pll c1, 114.5 MHz) setup / hold | **1.162** / 0.272 ns | 0.549 / 0.264 ns | 1.238 / 0.270 ns |
+| pll c2 setup / hold | 3.880 / 0.261 ns | 3.951 / 0.259 ns | 3.995 / 0.258 ns |
+| HDMI clock setup / hold | 0.223 / 0.251 ns | 0.268 / 0.260 ns | 0.114 / 0.261 ns |
+| HPS clock (`h2f_user0_clk`) setup / hold | 2.202 / 0.372 ns | 1.690 / 0.336 ns | 2.048 / 0.413 ns |
+| `spi_sck` setup / hold | 5.226 / 0.456 ns | 5.017 / 0.323 ns | 5.652 / 0.355 ns |
+| Worst path through `fault_inject`'s cells | 5.977 ns | - | - |
+| Worst path through the Incognito's cells | 7.291 ns | 6.537 ns | - |
+
+- **No block RAM:** the fault blocks hold 0 memory bits, as before; the
+  design's block memory bits and RAM blocks are v0.5's to the bit.
+- **What it cost:** `fault_inject` 511 ALUTs and 388 registers (510 and
+  368), `fault_config` 235 and 273 (202 and 267), `fault_file` 293 and 340
+  (289 and 316), the Incognito 125 and 59 (104 and 58).
+- **The SDRAM clock is back at 1.162 ns** (v0.5's 0.549 was the smallest it
+  had had). The fitter duplicated the SDRAM state machine's registers
+  again, as in v0.4; that logic is not touched by this work or v0.5's, so
+  the difference is placement. Under 0.8 ns a second fitter seed would
+  have been built; it was not needed.
+- The `.rbf`: 4,202,896 bytes, md5 `2406958ac21ac5931368aa8b4c5de0dd`,
+  sha256 `2bce31af...`. It is not in `releases/` and the README's Install
   line still names v0.4: a release follows the MiSTer.

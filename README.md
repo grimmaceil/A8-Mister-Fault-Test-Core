@@ -68,9 +68,10 @@ the machine, RAM and video once and use "Save settings".
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version. (The sources are at v0.5,
-which adds the Incognito board below. It builds and its `.rbf` exists, but
-it has run on no MiSTer yet, so the release here is still v0.4.)
+fork is based on, then the fork's own version. (The sources are at v0.6:
+v0.5 added the Incognito board below, v0.6 the faults in a RAM expansion's
+banks and on the MMU's lines. Both build and their `.rbf`s exist, but
+neither has run on a MiSTer yet, so the release here is still v0.4.)
 
 ## The Faults page
 
@@ -84,8 +85,8 @@ The last page in the main menu is "Faults". Its options:
 |---|---|
 | Load faults | a `.flt` faults file (see below) |
 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
-| RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF |
-| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there |
+| RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF; from v0.6 One extra bank, All extra banks (the banks of a RAM expansion: RAM XL 128K and up, 4MB(Axlon), the Incognito) |
+| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there; from v0.6 the MMU's six: Bank select stuck; Bank window open; ANTIC bank stuck on; OS stays in; BASIC stays in; Self-test stays in |
 | Chip 2 | a second chip fault: the same list as Chip (from the build of 2026-12-24) |
 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 | Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
@@ -123,7 +124,9 @@ including many the menu doesn't have:
 - the inputs, with their chips answering (file version 2, from
   2026-12-19): a key, SHIFT, CONTROL or BREAK held, the keyboard dead;
   START, SELECT or OPTION held, the console keys dead; fire 1 or 2 held;
-  any direction of stick 1 or 2 held; a worn stick.
+  any direction of stick 1 or 2 held; a worn stick;
+- from v0.6: a RAM expansion's banks with stuck bits or missing, together
+  with the main banks'; several of the MMU's port B lines held at once.
 
 How it works:
 
@@ -165,6 +168,8 @@ The sample files in `faults/`:
 | `held-stick1-up.flt` to `held-stick2-right.flt` (eight) | one direction of stick 1 or 2 held (version 2) |
 | `worn-stick1.flt`, `worn-stick2.flt`, `worn-stick1-up-held.flt` | a worn stick: its contacts open at random while pressed; the last with up held, so up comes and goes by itself (version 2) |
 | `pokey-pia-out.flt`, `pokey-gtia-out.flt`, `gtia-pia-out.flt`, `antic-pokey-out.flt`, `antic-gtia-out.flt`, `antic-pia-out.flt` | two chips out together |
+| `extra-bank-d3.flt`, `extra-banks-d3.flt`, `extra-banks-missing.flt` | v0.6, for a machine with a RAM expansion: D3 stuck at 0 in the third extra bank, in every extra bank; every extra bank missing |
+| `bank-select-stuck.flt`, `bank-window-open.flt`, `antic-bank-on.flt`, `os-stays-in.flt`, `basic-stays-in.flt`, `selftest-stays-in.flt` | v0.6, the MMU: one of its port B lines held (PB2 at 1; PB4, PB5 at 0; PB0 at 1; PB1, PB7 at 0) |
 
 Make your own with `sim/flt.py` (Python 3, no other packages):
 
@@ -175,7 +180,8 @@ python sim/flt.py show my-faults.flt
 
 [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md) has each field, more
 examples and the rules `flt.py` keeps; the file format, byte by byte, is
-in `docs/faults-design.md`, sections 16.2 and 17.2 (version 2).
+in `docs/faults-design.md`, sections 16.2, 17.2 (version 2) and 19
+(v0.6's byte and bits).
 
 ## The Incognito board
 
@@ -253,8 +259,10 @@ equations and compared with them cycle by cycle (`sim/incog.py`):
   levels or the moment its lines are looked at.
 - Other logic versions (the first production one, the experimental ones of
   2021-2023) and what a BIOS other than 4.2 does with this one.
-- Faults: the RAM faults act on the base 64K as before, not on the 1 MB.
-  The OS ROM faults do nothing here, since the OS is in the flash.
+- Faults: the OS ROM faults do nothing here, since the OS is in the flash.
+  (From v0.6 the RAM faults reach the 1 MB through "One extra bank" and
+  "All extra banks", and the MMU's six act on the board's bank register
+  and, in its XL/XE map, on its copy of port B.)
 
 The board's 1 MB and its flash image lie in the SDRAM the core already
 uses (a 32 MB module is enough): nothing else is needed.
@@ -276,7 +284,9 @@ which was one row off; the script is its full check. `20261224` adds the
 second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
 v0.4 is the same core with the new version text and name. v0.5, the
-Incognito board, is built and has run in simulation only, on no MiSTer.
+Incognito board, is built and has run in simulation only, on no MiSTer;
+so has v0.6, the extra banks' and the MMU's faults
+(`docs/faults-design.md`, section 19).
 
 ## Building
 
@@ -313,8 +323,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.5`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.5.rbf`, so that the MiSTer's core list tells
+faults v0.6`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.6.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
@@ -329,6 +339,7 @@ python sim/flt.py --selftest      # the faults file writer and reader
 python sim/check_static.py        # static checks of the sources and the menu
 python sim/run.py                 # the GHDL testbenches
 python sim/incog.py EQ            # the Incognito's logic against its chip's equations
+python -m unittest discover -s sim/core -p "test_core_py.py"   # the whole-core bench's own tools
 ```
 
 `incog.py` needs the equations decoded from `Incognito_031021.jed` (EQ, or
