@@ -10,7 +10,8 @@ from pathlib import Path
 
 CPS = 1789772.5                     # NTSC machine cycles a second (3.579545 MHz / 2)
 FRAME_CYCLES = 262 * 114            # one NTSC frame
-REC = dict(STATUS=1, CART=2, FLT=3, T0=4, KEY=5, SNAP=6, PC=7, READS=8, STOP=9, DMATEST=10, HEARTBEAT=11)
+REC = dict(STATUS=1, CART=2, FLT=3, T0=4, KEY=5, SNAP=6, PC=7, READS=8, STOP=9, DMATEST=10, HEARTBEAT=11,
+           RTC=12, BLKHOLD=13)
 
 # fault_inject.vhd:42-67: CHIP_<NAME>, lowercased, "_" as "-"
 CHIPS = {
@@ -61,6 +62,7 @@ SD_BASIC = 0x700000                          # index 5, Atari800.sv:870, :883
 SD_OS16 = 0x704000                           # index 4, Atari800.sv:868, :881
 SD_OS10 = 0x709800                           # index 6, Atari800.sv:872, :882 (+14'h1800)
 SD_CART = 0x800000                           # index 8, Atari800.sv:888, :896
+SD_FLASH, SD_FLASH_LEN = 0x1000000, 0x80000  # index 3 in the test core: the Incognito's flash, rom_upload_addr
 
 
 def seconds_to_cycles(s):
@@ -71,6 +73,8 @@ def seconds_to_cycles(s):
 def machine_status(machine, ram, os16k=False):
     """The status word's machine bits for Mike's saved settings (NTSC, CPU 1x, PokeyMax
     Off, VBXE Disabled, SIO Emu, bootX Enabled: every other bit 0)."""
+    if machine == "incognito":       # Machine 400/800, RAM 800 = Incognito (value 6): the board has its own sizes
+        return 1 << ST_MODE800 | 1 << ST_NTSC | 6 << ST_RAM_800
     if machine == "400800":
         if ram not in RAM_800:
             raise ValueError(f"RAM 800 is 8, 16, 32, 48 or 52K, not {ram}")
@@ -163,7 +167,11 @@ def sdram_image(machine, os_rom, car, basic=None):
             raise ValueError(f"BASIC is 8K, this one {len(basic)} bytes")
         _put(image, SD_BASIC, basic)
     n = len(os_rom)
-    if machine == "400800" and n == 10240:
+    if machine == "incognito":       # no OS ROM chips on that board: os_rom is its 512K flash image, BIOS and OS slots
+        if n != SD_FLASH_LEN:
+            raise ValueError(f"an Incognito's flash image is 512K, this one {n} bytes")
+        _put(image, SD_FLASH, os_rom)
+    elif machine == "400800" and n == 10240:
         _put(image, SD_OS10, os_rom)
     elif machine in ("400800", "xl", "xe") and n == 16384:
         _put(image, SD_OS16, os_rom)
@@ -186,6 +194,14 @@ def write_mem(path, image):
         lines.append(f"{words[i]} {j - i + 1} " + " ".join(str(image[w]) for w in words[i:j + 1]))
         i = j + 1
     Path(path).write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+
+
+def rtc_word(s):
+    """'YYMMDDhhmmssW' (W the weekday as Main_MiSTer sends it, 0 = Sunday) to hps_io's RTC[55:0], BCD:
+    7:0 s, 15:8 min, 23:16 h, 31:24 day, 39:32 month, 47:40 year, 55:48 weekday (ultime.vhdl's rtc_in)."""
+    if len(s) != 13 or not s.isdigit():
+        raise ValueError(f"the clock is YYMMDDhhmmssW, not {s!r}")
+    return int(s[12] + s[:12], 16)
 
 
 def parse_keys(spec):
@@ -214,7 +230,9 @@ class Case:
     status: int
     cart: int
     flt: bytes = b""
-    t0: int = 0                      # 0: the reset release, 1: the cartridge's entry
+    t0: int = 0                      # 0: the reset release, 1: the cartridge's entry, 2: the Incognito's lock
+    rtc: int = 0                     # hps_io's RTC[63:0], sent once (bit 64 toggled) with the settings; 0: never sent
+    blk_hold: bool = False           # the control: the Incognito's BLK is never cleared
     keys: list = field(default_factory=list)
     snaps: list = field(default_factory=list)
     pcs: list = field(default_factory=list)
@@ -248,4 +266,8 @@ def write_case(path, case):
     if case.dmatest:
         lines.append(f"{r['DMATEST']} 1")
     lines.append(f"{r['HEARTBEAT']} {case.heartbeat}")
+    if case.rtc:
+        lines += [f"{r['RTC']} {i} {case.rtc >> 16 * i & 0xFFFF}" for i in range(4)]
+    if case.blk_hold:
+        lines.append(f"{r['BLKHOLD']} 1")
     Path(path).write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")

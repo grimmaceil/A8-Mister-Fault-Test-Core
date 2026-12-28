@@ -744,6 +744,89 @@ class TestBackends(unittest.TestCase):
             self.assertEqual(ap.parse_args(cmd + ["--backend", "llvm"]).backend, "llvm")
 
 
+# a hand-over as tb_core logs it with --t0 lock: the BIOS parks the loader ($D500), locks ($D380 bit 7,
+# OS slot 1), the OS's first fetch, the cartridge's flag and vector read, its first fetch
+BOOT_LOG = """R 1057857
+W 500 54656 64 1
+W 600 54528 80 1
+W 610 54528 208 1
+W 700 54146 32 1
+W 720 54144 135 1
+L 720
+P 722 1536 108 0 0 0 255 0
+P 727 58487 120 0 0 0 255 0
+D 760 49148 0 0
+D 770 49149 128 128
+D 775 49150 232 232
+D 776 49151 191 191
+P 780 49128 162 0 0 0 255 0
+X 18618 49140
+"""
+
+
+class TestIncognito(unittest.TestCase):
+    """The Incognito in the whole-core bench: the case, the image, the control's one hunk, the verdict."""
+
+    def flash(self):
+        f = bytearray(0x80000)
+        f[0x64000 + 0xE477 - 0xC000] = 120                 # Colleen slot 1: the OS's first opcode
+        f[0x64000 + 0x3FFC:0x64000 + 0x3FFE] = (0xE477).to_bytes(2, "little")
+        return bytes(f)
+
+    def car(self):
+        c = bytearray(0x100000)
+        c[0x1FE8] = 162
+        return bytes(c)
+
+    def test_status_and_image(self):
+        self.assertEqual(machine_status("incognito", 0), 1 << 2 | 1 << 5 | 6 << 35)
+        img = sdram_image("incognito", self.flash(), b"\x55" * 0x2000)
+        self.assertEqual(img[(0x1000000 + 0x64000 + 0x2476) // 2], 120 << 8)
+        self.assertEqual(img[0x704000 // 2], 0xFFFF)       # no OS ROM chips on that board
+        with self.assertRaises(ValueError):
+            sdram_image("incognito", b"\0" * 16384, b"")
+
+    def test_case_records(self):
+        import corecase
+        self.assertEqual(corecase.rtc_word("2612271940000"), 0x00_26_12_27_19_40_00)
+        self.assertEqual(corecase.rtc_word("2701011230595"), 0x05_27_01_01_12_30_59)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "case.txt"
+            write_case(p, Case(status=0, cart=0x10, t0=2, rtc=1 << 60, blk_hold=True))
+            lines = p.read_text().splitlines()
+            self.assertIn("4 2", lines)
+            self.assertIn("12 3 4096", lines)
+            self.assertIn("13 1", lines)
+            write_case(p, Case(status=0, cart=0x10))
+            self.assertFalse([l for l in p.read_text().splitlines() if l.split()[0] in ("12", "13")])
+
+    def test_control_hunk(self):
+        """The control changes one condition of incognito.vhd's copy and nothing else."""
+        (rel, hunks), = core_files.CONTROL_PATCHES.items()
+        (_, (use_old,), (use_new,)), (_, (old,), (new,)) = hunks
+        self.assertEqual(rel, "rtl/common/a8core/incognito.vhd")
+        self.assertEqual(use_new, use_old + " use work.core_probe_pkg.all;")
+        self.assertEqual(new.replace(" and ctl_blk_hold = '0'", ""), old)
+        self.assertIn(rel, core_files.all_patches())
+
+    def test_verdict(self):
+        import corelog
+        import incog_boot
+        with tempfile.TemporaryDirectory() as tmp:
+            good = corelog.parse_log(write_log(tmp, BOOT_LOG))
+            held = corelog.parse_log(write_log(tmp, BOOT_LOG.replace("P 780 49128 162 0 0 0 255 0\n", "")))
+            late = corelog.parse_log(write_log(tmp, BOOT_LOG.replace("P 727 58487 120", "P 727 58487 121")))
+        self.assertEqual(good.lock, 720)
+        ok, lines = incog_boot.verdict(good, self.flash(), self.car())
+        self.assertTrue(ok, lines)
+        self.assertIn("$E477", " ".join(lines))
+        self.assertIn("$BFE8", " ".join(lines))
+        ok, lines = incog_boot.verdict(held, self.flash(), self.car())
+        self.assertFalse(ok)
+        self.assertIn("never entered", " ".join(lines))
+        self.assertFalse(incog_boot.verdict(late, self.flash(), self.car())[0])   # not the slot's byte
+
+
 class TestTaps(unittest.TestCase):
     def test_taps_read_only(self):
         """Each tap line is its old line plus only the probe package's use clause or assignments

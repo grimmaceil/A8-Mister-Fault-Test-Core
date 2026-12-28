@@ -99,7 +99,7 @@ A word in the model holds bytes 2n (bits 7:0) and 2n+1 (bits 15:8): `sdram_state
 | 1 | `i v` | status bits 16i+15..16i = v (i 0-7, v 0-65535) |
 | 2 | `v` | `CART1_SELECT_IN` |
 | 3 | `b` | one byte of the `.flt` file, in order (at most 4096) |
-| 4 | `m` | T0: 0 the reset release, 1 the cartridge entry |
+| 4 | `m` | T0: 0 the reset release, 1 the cartridge entry, 2 the Incognito's lock (the `L` line) |
 | 5 | `c code ext down` | a key: at cycle c, `PS2_KEY` = (down, ext, code) (at most 256) |
 | 6 | `c` | a snap: log ANTIC's fetches for 29868 cycles from c (at most 64) |
 | 7 | `c1 c2` | log each opcode fetch in [c1, c2) (at most 16 windows) |
@@ -107,6 +107,8 @@ A word in the model holds bytes 2n (bits 7:0) and 2n+1 (bits 15:8): `sdram_state
 | 9 | `c` | stop at cycle c |
 | 10 | `1` | the DMA test instead of a run |
 | 11 | `n` | a heartbeat every n cycles |
+| 12 | `i v` | the clock the MiSTer sends, `RTC` bits 16i+15..16i = v (i 0-3); `RTC(64)` toggles once at clock 8192 (added with the Incognito, 2026-12-27) |
+| 13 | `1` | the control: `ctl_blk_hold`, the Incognito's BLK never loads (`core_files.CONTROL_PATCHES`) |
 
 **The memory image** (`mem.txt`): records `w n v1 ... vn`, n ≤ 32: words w..w+n-1 (word w holds bytes 2w and 2w+1), ascending.
 
@@ -124,6 +126,7 @@ A word in the model holds bytes 2n (bits 7:0) and 2n+1 (bits 15:8): `sdram_state
 | `S c v`, `C c v` | `SIO_OUT`, `SIO_CMD` changed to v |
 | `I c code` | an info popup (`fault_file.vhd:87-90`: 1 loaded, 2 REFUSED, 3 no faults, 4 ACTIVE) |
 | `K c code ext down` | a key applied |
+| `L c` | with record 4 = 2: the first write to $D380 with bit 7, the Incognito's lock; T0 |
 | `H c` | a heartbeat (also `report`ed, for the runner's progress line) |
 | `M addr i written dmaread peek` | the DMA test: byte i at DMA address addr |
 | `X c pc` | the end, with the last opcode fetch's address |

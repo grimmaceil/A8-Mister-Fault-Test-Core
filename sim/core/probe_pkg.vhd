@@ -23,6 +23,9 @@
 -- From cpu.vhd's cpu_65xx (its debug ports, open upstream): probe_pc, probe_a,
 -- probe_x, probe_y, probe_s, probe_p. From cpu_65xx: probe_opfetch, '1' in a
 -- clock whose rising edge latches an opcode (cpu_65xx.vhd:978-986).
+-- The other way, the one signal the bench drives into the design (core_files.py's
+-- CONTROL_PATCHES): ctl_blk_hold, '1' in the control run whose Incognito never
+-- clears BLK; '0' in every other run.
 ---------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
@@ -35,4 +38,5 @@ package core_probe_pkg is
 	signal probe_wr_gtia, probe_wr_pokey, probe_wr_pia, probe_wr_antic : std_logic;
 	signal probe_pc : unsigned(15 downto 0);
 	signal probe_a, probe_x, probe_y, probe_s, probe_p : unsigned(7 downto 0);
+	signal ctl_blk_hold : std_logic := '0';
 end core_probe_pkg;

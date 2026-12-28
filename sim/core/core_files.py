@@ -395,6 +395,19 @@ TAP_PATCHES = {
     ],
 }
 
+# The one hunk that reaches into the design, for a control run (run_core.py's --blk-hold): with the bench's
+# ctl_blk_hold '1' the Incognito's BLK never loads, as if the BIOS never parked its loader, and S5 stays off:
+# the hand-over check must then fail on "the cartridge was never entered". The signal is '0' unless a case
+# sets it, and the condition is then the file's own.
+CONTROL_PATCHES = {
+    A8 + "incognito.vhd": [
+        ("(control) incognito.vhd:21: the probe package", ["use ieee.std_logic_1164.all;"],
+         ["use ieee.std_logic_1164.all;" + PROBE_USE]),
+        ("(control) incognito.vhd:104: BLK's load", ['if d(6 downto 4)="101" then blk <= not d(7); end if;'],
+         ['if d(6 downto 4)="101" and ctl_blk_hold = \'0\' then blk <= not d(7); end if;']),
+    ],
+}
+
 # The bench's own VHDL files, in analysis order (they follow the core's).
 BENCH_FILES = ["sim/core/sdram_model.vhd", "sim/core/tb_sdram_model.vhd",
                "sim/core/mister_glue.vhd", "sim/core/tb_mister_glue.vhd",
@@ -428,10 +441,10 @@ def qip_sources(root=ROOT):
 
 
 def all_patches(extra=None):
-    """run.PATCHES, then CORE_PATCHES, then TAP_PATCHES, then extra (LLVM_PATCHES for the LLVM
-    build) if given; one hunk list per file."""
+    """run.PATCHES, then CORE_PATCHES, then TAP_PATCHES, then CONTROL_PATCHES, then extra
+    (LLVM_PATCHES for the LLVM build) if given; one hunk list per file."""
     out = {}
-    for table in (run.PATCHES, CORE_PATCHES, TAP_PATCHES, extra or {}):
+    for table in (run.PATCHES, CORE_PATCHES, TAP_PATCHES, CONTROL_PATCHES, extra or {}):
         for rel, hunks in table.items():
             out.setdefault(rel, []).extend(hunks)
     return out

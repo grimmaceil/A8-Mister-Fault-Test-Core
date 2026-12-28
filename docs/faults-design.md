@@ -2395,4 +2395,74 @@ Incognito board. The user's guide is the README's "The Incognito board".
 | `tb_ultime` | the settings bytes, the start date, Sunday as 7 |
 | `check_static.py incognito` | menu value and load line are the test core's alone; the image's address; both file lists |
 
-Not done here: a BIOS in the whole-core bench, a Quartus build, a MiSTer.
+### 18.4 The BIOS in the whole-core bench
+
+The board's own BIOS 4.2 (the maker's complete 512K image, the user's file,
+never in this repository) in `sim/core`'s bench, the diag 8 Mbit cartridge
+v0.16.34 in the slot, the clock sent as a Sunday (weekday 0). The commands,
+the options and the full output are in `sim/core/README.md`, "The
+Incognito's hand-over". In short:
+
+| | Cycle from the reset | What |
+|---|---|---|
+| first fetch | 3 | $C024 = $78: the image's reset vector at $53FFC and its byte at $50024 |
+| the clock chip read | 602,711 to 619,935 | 476 writes to $D3E2; it holds weekday 7 |
+| the loader parked | 665,543 to 665,571 | $D500 takes $50, $D381 $40 (loader on), $D500 $D0: BLK cleared |
+| the lock | 665,720 (0.372 s) | $D382 = $20 (Colleen), $D380 = $92 (lock, OS slot 0, 48K) |
+| the OS's first fetch | +38 | $E477, the slot's reset vector, the image's byte at $62477 |
+| the cartridge's first fetch | +62 | $BFE8, after the OS read $00 $80 $E8 $BF at $BFFC-$BFFF |
+
+- **The control fails as it must.** With BLK never loaded (`--blk-hold`,
+  one condition in a sim-only copy) the same run locks at the same cycle,
+  the OS starts at $E477, $BFFC reads $FF and no opcode is fetched from
+  the cartridge: `incog_boot: FAIL`, "the cartridge was never entered".
+- **So does a second one, for the clock.** In a scratch copy with
+  `ultime.vhdl`'s Sunday line taken out, the same run reads the clock chip,
+  never writes $D500 and has not locked at 715,900 cycles (0.40 s), where
+  it was stopped. In the real run a dump of the chip's registers shows
+  weekday 7 from the clock the MiSTer's time arrives at. Without that
+  line the board would stop in its BIOS every Sunday.
+- **What this does not say:** whether the diag's verdicts are right on
+  that board (the run ends 0.01 s after the lock), anything about another
+  setting of the board, BIOS 3.02, the RESET key, or a picture.
+
+### 18.5 The build
+
+Quartus 25.1 as 10.1 says, at `716b0ad` (this section's commit changes
+`sim/`, `docs/` and the README only), in a clean copy at
+`C:\Users\you\source\q25build\v0.5-faults`: 53 minutes, `Full Compilation
+was successful. 0 errors, 44 warnings`. The macro-off revision: analysis and
+elaboration only, `0 errors, 1 warning` (the framework's), which is the
+first compile of its side of the `ifdef`s.
+
+| | v0.5 | v0.4 |
+|---|---|---|
+| ALMs | 23,458 (56 %) | 23,366 |
+| Registers | 28,614 | 28,660 |
+| Block memory bits | 4,809,730 | 4,810,754 |
+| RAM blocks | **552 / 553** | 553 / 553 |
+| DSPs, PLLs, pins | 72, 3, 145 | the same |
+| Negative slack | none | none |
+| `clk_sys` (pll c0, 28.6 MHz) setup / hold | 4.099 / 0.236 ns | 4.113 / 0.240 ns |
+| SDRAM clock (pll c1, 114.5 MHz) setup / hold | **0.549** / 0.264 ns | 1.238 / 0.270 ns |
+| pll c2 setup / hold | 3.951 / 0.259 ns | 3.995 / 0.258 ns |
+| HDMI clock setup / hold | 0.268 / 0.260 ns | 0.114 / 0.261 ns |
+| HPS clock (`h2f_user0_clk`) setup / hold | 1.690 / 0.336 ns | 2.048 / 0.413 ns |
+| `spi_sck` setup / hold | 5.017 / 0.323 ns | 5.652 / 0.355 ns |
+| Worst path through the Incognito's cells | 6.537 ns | - |
+
+- **The Incognito:** 104 ALUTs and 55 registers, no memory.
+- **One RAM block fewer** is the TurboFreezer's 128 bytes
+  (`FreezerLogic:freezer|generic_ram_infer:freezer_bram`, 1024 bits): the
+  test core has no load line for its ROM since "Incognito flash" took it,
+  so it can never be switched on and synthesis drops it. The clock chip's
+  128 bytes were and are flip-flops (1,151 registers in both builds).
+- **The SDRAM clock lost 0.69 ns,** more than the five builds before
+  moved it (1.121 to 1.238 ns). The path is inside `sdram_statemachine`,
+  which this work does not touch: its state register to `addr_reg[8]`, two
+  logic levels in both builds, 7.765 ns of data delay then and 8.626 ns
+  now (in v0.4 the fitter had duplicated that register). Timing is met;
+  no second seed was tried.
+- The `.rbf`: 4,201,384 bytes, md5 `d68845da36cc1b66490efacc2a4a0773`,
+  sha256 `be737732...`. It is not in `releases/` and the README's Install
+  line still names v0.4: a release follows the MiSTer.

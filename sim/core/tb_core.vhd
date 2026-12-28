@@ -30,6 +30,8 @@
 --   4096    the .flt bytes, if any, to fault_file: DOWNLOAD '1', one WR
 --           pulse each 4 clocks, then DOWNLOAD '0' (hps_io's ioctl,
 --           Atari800.sv:624-626)
+--   8192    the clock, if the case has one (record 12): RTC(64) toggles once, as
+--           hps_io's command $22 does (sys/hps_io.sv:311, :499)
 --   8192    bit 0 '0'; on STATUS_SET's rising edge the status takes
 --           STATUS_IN (hps_io's status_set, fault_config.vhd:102)
 --   8192 + 2^20 + 1024   the fault fields (127:116, 109:107): the OSD pick,
@@ -43,7 +45,8 @@
 -- The trace is sampled at clk_sys rising edges (the values the core's
 -- flops take there). c counts ANTIC_ENABLE_179 pulses from the release
 -- (one Atari cycle: shared_enable.vhdl). T0 is the release or, with
--- record 4 = 1, the cartridge's entry (the E line); keys, snaps, PC windows
+-- record 4 = 1, the cartridge's entry (the E line), or with 2 the Incognito's
+-- lock (the L line: the first write to $D380 with bit 7); keys, snaps, PC windows
 -- and the stop count from T0. At the stop: the X line, the log closed, the
 -- clock process ends.
 ---------------------------------------------------------------------------
@@ -86,6 +89,8 @@ architecture sim of tb_core is
 		stop : natural;
 		dmatest : boolean;
 		heartbeat : natural;
+		rtc : std_logic_vector(63 downto 0);
+		blk_hold : std_logic;
 	end record;
 
 	impure function read_case(name : string) return case_t is
@@ -98,7 +103,7 @@ architecture sim of tb_core is
 	begin
 		r.status := (others => '0'); r.cart := 0; r.nflt := 0; r.t0 := 0; r.nkeys := 0; r.nsnaps := 0;
 		r.npcs := 0; r.has_reads := false; r.rd_lo := 0; r.rd_hi := 0; r.stop := 0; r.dmatest := false;
-		r.heartbeat := 0;
+		r.heartbeat := 0; r.rtc := (others => '0'); r.blk_hold := '0';
 		r.flt := (others => 0); r.key_c := (others => 0); r.key_code := (others => 0); r.key_ext := (others => 0);
 		r.key_down := (others => 0); r.snap := (others => 0); r.pc1 := (others => 0); r.pc2 := (others => 0);
 		if name = "" then
@@ -125,6 +130,9 @@ architecture sim of tb_core is
 				when 9 => read(l, a); r.stop := a;
 				when 10 => read(l, a); r.dmatest := a /= 0;
 				when 11 => read(l, a); r.heartbeat := a;
+				when 12 => read(l, a); read(l, b);
+					r.rtc(16 * a + 15 downto 16 * a) := std_logic_vector(to_unsigned(b, 16));
+				when 13 => read(l, a); if a /= 0 then r.blk_hold := '1'; end if;
 				when others => assert false report "tb_core: unknown case record " & integer'image(code) severity failure;
 				end case;
 			end if;
@@ -153,6 +161,7 @@ architecture sim of tb_core is
 	signal status : std_logic_vector(127 downto 0) := machine_bits(CS.status);
 	signal set_reset, set_pause : std_logic := '1';
 	signal ps2_key : std_logic_vector(10 downto 0) := (others => '0');
+	signal rtc : std_logic_vector(64 downto 0) := '0' & CS.rtc;
 	signal hps_dma_addr : std_logic_vector(25 downto 0) := (others => '0');
 	signal hps_dma_req, hps_dma_read_enable : std_logic := '0';
 	signal hps_dma_data_out : std_logic_vector(7 downto 0) := (others => '0');
@@ -250,7 +259,7 @@ begin
 		PS2_KEY => ps2_key,
 		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
 		PBI_MODE => '0', XEX_LOADER_MODE => '0', WARM_RESET_MENU => warm_reset_menu,
-		COLD_RESET_MENU => cold_reset_menu, RTC => (others => '0'), CLK_CONF => clk_conf,
+		COLD_RESET_MENU => cold_reset_menu, RTC => rtc, CLK_CONF => clk_conf,
 		VBXE_MODE => vbxe_mode, VBXE_PALETTE_RGB => "000", VBXE_PALETTE_INDEX => x"00",
 		VBXE_PALETTE_COLOR => "0000000", FAULT_CONFIG => fault_cfg,
 		CPU_HALT => open,
@@ -259,6 +268,8 @@ begin
 		JOY1 => (others => '0'), JOY2 => (others => '0'), JOY3 => (others => '0'), JOY4 => (others => '0'),
 		SIO_MODE => sio_mode, SIO_IN => '1', SIO_OUT => sio_out, SIO_CLKOUT => open, SIO_CLKIN => '1',
 		SIO_CMD => sio_cmd, SIO_PROC => '1', SIO_MOTOR => open, SIO_IRQ => '1');
+
+	ctl_blk_hold <= CS.blk_hold;
 
 	chip : entity work.sdram_model
 	generic map (MEM_FILE => MEM_FILE, FILL => 0)
@@ -409,6 +420,7 @@ begin
 					end if;
 				else
 					if k = K_BIT0 then status(0) <= '0'; end if;
+					if k = K_BIT0 and unsigned(CS.rtc) /= 0 then rtc(64) <= '1'; end if;
 					if k = K_PICK then
 						status(127 downto 116) <= CS.status(127 downto 116);
 						status(109 downto 107) <= CS.status(109 downto 107);
@@ -459,6 +471,11 @@ begin
 							end case;
 							write(l, string'("W ")); write(l, c); write(l, ' '); write(l, a); write(l, ' ');
 							write(l, slv_nat(probe_wdata)); write(l, ' '); write(l, sl_nat(taken)); emit(l);
+							-- the Incognito's hand-over: the BIOS sets $D380 bit 7 and the board's map is the machine's
+							if CS.t0 = 2 and not t0_known and a = 16#D380# and probe_wdata(7) = '1' then
+								t0 := c; t0_known := true; rel := 0;
+								write(l, string'("L ")); write(l, c); emit(l);
+							end if;
 						end if;
 					else
 						if CS.has_reads and a >= CS.rd_lo and a <= CS.rd_hi then

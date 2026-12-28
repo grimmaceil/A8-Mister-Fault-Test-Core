@@ -470,6 +470,79 @@ The ten ran so, ten at once, in about 14 hours. `--backend llvm` runs them on
 GHDL's LLVM backend (below); `--plan` then estimates with its speed four at
 once.
 
+## The Incognito's hand-over
+
+`--machine incognito` is Machine 400/800 with RAM 800 = Incognito
+(`docs/faults-design.md`, section 18). `--os` (or `A8_INCOG_FLASH`) is then
+the board's 512K flash image, your own file: it goes to SDRAM $1000000,
+where the test core's "Incognito flash" load puts it, and no OS ROM is
+loaded. Three options came with it:
+
+- `--t0 lock`: times count from the BIOS's hand-over, its first write to
+  $D380 with bit 7 set (the `L` line). The cartridge's entry can't be T0
+  there: the BIOS runs for 0.37 s first.
+- `--rtc YYMMDDhhmmssW`: the clock as Main_MiSTer sends it with the
+  settings (W is its weekday, 0 = Sunday), `RTC(64)` toggling once at clock
+  8192. Without it the bench sends no clock, as before.
+- `--blk-hold`: the control. `core_files.CONTROL_PATCHES`, one condition in
+  the sim-only copy of `incognito.vhd`, keeps the board's BLK bit from ever
+  loading, as if the BIOS never parked its loader. It is the only hunk that
+  reaches into the design; `ctl_blk_hold` is '0' in every other run and the
+  condition is then the file's own (`test_control_hunk`).
+
+```
+python sim/core/run_core.py run --lean --backend llvm --machine incognito --os FLASH --car CAR \
+    --t0 lock --seconds 0.01 --pc 0:0.01 --reads 0xBFFC-0xBFFF --rtc 2612271940000 --out RUN
+python sim/core/incog_boot.py RUN FLASH CAR
+```
+
+`incog_boot.py` prints what the log shows and `PASS`, or the first thing
+missing and `FAIL`: (1) the lock, with the board's registers as the BIOS
+left them; (2) the OS's first fetch, the first opcode from $D800 up after
+the lock, which must be the image's byte in the OS slot the BIOS picked;
+(3) the cartridge's first fetch, at the address the CPU read from
+$BFFE/$BFFF, which must be the cartridge's own byte.
+
+**The run** (2026-12-27; the lean build, GHDL 5.0.1's LLVM backend on a
+Linux server, 6,250 s of wall time per Atari second, 42 minutes; BIOS 4.2
+from the maker's complete 512K image, the diag 8 Mbit cartridge v0.16.34;
+the clock sent as Sunday 2026-12-27 19:40:00, weekday 0):
+
+```
+1 locked at cycle 665720 (0.372 s from the reset): $D380 = $92, $D381 = $00, $D382 = $20; $D500 took $50 $D0
+2 the OS's first fetch: $E477 = $4C, 38 cycles after the lock; the image has $4C at $62477, its reset vector is $E477
+3 the cartridge's first fetch: $BFE8 = $8D, 62 cycles after the OS's; $BFFC-$BFFF read as $00 $80 $E8 $BF
+incog_boot: PASS
+```
+
+The same with `--blk-hold`, side by side:
+
+```
+1 locked at cycle 665720 (0.372 s from the reset): $D380 = $92, $D381 = $00, $D382 = $20; $D500 took $50 $D0
+2 the OS's first fetch: $E477 = $4C, 38 cycles after the lock; the image has $4C at $62477, its reset vector is $E477
+FAIL: the cartridge was never entered ($BFFC-$BFFF read as $FF -- -- --; last opcode fetch $F140)
+incog_boot: FAIL
+```
+
+- The BIOS's first fetch after reset is $C024 = $78, the image's reset
+  vector and byte at $50024 (a 0.003 s run from the reset).
+- Its register writes come at the cycles a scratch model of the board's
+  rules gave, to within 0.1 %: $D383 at 89,883 (model 89,878), the lock at
+  665,720 (model 665,059).
+- The clock: a dump of the clock chip's registers shows the start date
+  (Friday 2027-01-01) until clock 8192 and 26-12-27 19:40:00 with weekday
+  **7** from there, a million clocks before the reset's release; the BIOS
+  reads the chip 0.34 s after the release (476 writes to $D3E2) and goes on.
+- A second control, in a scratch copy with `ultime.vhdl`'s Sunday line taken
+  out (weekday 0 reaches the chip as 0): the BIOS reads the clock, writes
+  $D380 = $00, $40 and $D381 = $00 at cycle 624,246 on, never writes $D500
+  and has not locked at 715,900 cycles (0.40 s), where the run was stopped:
+  `FAIL: the BIOS never locked the board`. So the hand-over above is owed
+  to that line, on a Sunday.
+- Not shown: anything after the cartridge's first 0.01 s, any picture, any
+  other setting of the board (XL/XE map, Axlon, Mosaic, BASIC, SDX), BIOS
+  3.02, the RESET key.
+
 ## Tests
 
 ```

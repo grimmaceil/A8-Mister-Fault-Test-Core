@@ -5,6 +5,7 @@ The raw log, one event a line, decimal fields; c is the Atari cycle from the res
     R k                    the reset released at clk_sys count k
     F b0 ... b39           the latched fault vector's 40 bytes (fault_config's CONFIG; 28 before .flt v2)
     E c pc                 the cartridge's entry: the first opcode fetch in $A000-$BFFF
+    L c                    the Incognito's lock: the first write to $D380 with bit 7 set (T0 with --t0 lock)
     W c addr data taken    a CPU write to $D000-$D7FF; taken: the chip's faulted write enable
     D c addr raw seen      a CPU read in the reads range: the bus byte and what the CPU got
     P c pc op a x y s p    an opcode fetch in a PC window
@@ -50,6 +51,7 @@ class CoreLog:
     reset_clk: int = None
     faults: bytes = b""
     entry: tuple = None
+    lock: int = None
     end: tuple = None
     writes: list = field(default_factory=list)      # (c, addr, data, taken)
     reads: list = field(default_factory=list)       # (c, addr, raw, seen)
@@ -77,6 +79,8 @@ def parse_log(path):
             log.faults = bytes(v)
         elif k == "E":
             log.entry = (v[0], v[1])
+        elif k == "L":
+            log.lock = v[0]
         elif k == "W":
             log.writes.append(tuple(v))
         elif k == "D":

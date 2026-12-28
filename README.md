@@ -69,7 +69,8 @@ The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
 fork is based on, then the fork's own version. (The sources are at v0.5,
-which adds the Incognito board below; no `.rbf` of it is built yet.)
+which adds the Incognito board below. It builds and its `.rbf` exists, but
+it has run on no MiSTer yet, so the release here is still v0.4.)
 
 ## The Faults page
 
@@ -183,9 +184,15 @@ it (the 800's memory and OS upgrade: 1 MB of RAM, a 512K flash with its own
 BIOS, OS slots, BASIC and SpartaDOS X). It is there to try a program
 against that board's memory map without owning one.
 
-**Status: logic only.** The board's logic and its hooks in the core pass
-their GHDL benches (below). No BIOS has run in the core yet and no `.rbf`
-has been built from it: both are the next steps, then a MiSTer.
+**Status: simulated and built, not yet on a MiSTer.** The board's logic
+and its hooks pass their GHDL benches (below). In the whole-core GHDL
+bench the board's own BIOS 4.2 starts from reset, reads the clock chip,
+locks the board and hands over to the 800's OS, and a cartridge in the
+slot is entered from there; with the board's cartridge bit never cleared
+the same check fails, as it must (`sim/core/README.md`, "The Incognito's
+hand-over"). v0.5 fits and meets timing in Quartus
+(`docs/faults-design.md`, 18.5). No screen has been seen, no key pressed:
+that is the MiSTer's part.
 
 **To set it**
 
@@ -269,7 +276,7 @@ which was one row off; the script is its full check. `20261224` adds the
 second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
 v0.4 is the same core with the new version text and name. v0.5, the
-Incognito board, is in the sources only and has run on no MiSTer.
+Incognito board, is built and has run in simulation only, on no MiSTer.
 
 ## Building
 

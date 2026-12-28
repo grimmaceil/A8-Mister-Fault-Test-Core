@@ -27,6 +27,12 @@ A8_OS_800 (400800) or A8_OS_XL, --car to A8_CAR, --basic to A8_BASIC if set;
 --ram to 48, 64 or 128. Times are seconds; with --t0 cart (the default) they
 count from the cartridge's entry, else from the reset's release.
 
+--machine incognito: Machine 400/800 with RAM 800 = Incognito. --os (or
+A8_INCOG_FLASH) is then the board's 512K flash image, your own file, at SDRAM
+$1000000; --t0 lock counts from the BIOS's hand-over (its write of $D380 bit
+7); --rtc sends a clock as the MiSTer does; --blk-hold is the control whose
+board never lets the cartridge in. sim/core/incog_boot.py reads the verdict.
+
 dmatest: writes 48 bytes through the core's HPS DMA port at the RAM, the BASIC
 area and the cartridge's end, reads them back and peeks them in the SDRAM chip.
 
@@ -499,11 +505,14 @@ def _env_path(arg, var, what):
     return p
 
 
+OS_VAR = {"400800": "A8_OS_800", "xl": "A8_OS_XL", "xe": "A8_OS_XL", "incognito": "A8_INCOG_FLASH"}
+
+
 def make_case(a):
     """(corecase.Case, the SDRAM image) from run's arguments."""
     import corecase as cc
-    ram = a.ram or {"400800": 48, "xl": 64, "xe": 128}[a.machine]
-    os_rom = _env_path(a.os, "A8_OS_800" if a.machine == "400800" else "A8_OS_XL", "OS ROM").read_bytes()
+    ram = a.ram or {"400800": 48, "xl": 64, "xe": 128, "incognito": 0}[a.machine]
+    os_rom = _env_path(a.os, OS_VAR[a.machine], "OS ROM").read_bytes()
     car = _env_path(a.car, "A8_CAR", "cartridge (.car)").read_bytes()
     basic = None
     if a.basic or os.environ.get("A8_BASIC"):
@@ -522,7 +531,8 @@ def make_case(a):
     if a.reads:
         lo, hi = a.reads.split("-")
         reads = (int(lo, 16), int(hi, 16))
-    case = cc.Case(status=status, cart=sel, flt=flt, t0=1 if a.t0 == "cart" else 0,
+    case = cc.Case(status=status, cart=sel, flt=flt, t0=("reset", "cart", "lock").index(a.t0),
+                   rtc=cc.rtc_word(a.rtc) if a.rtc else 0, blk_hold=a.blk_hold,
                    keys=cc.parse_keys(a.keys), snaps=[sec(float(s)) for s in a.snap.split(",")] if a.snap else [],
                    pcs=pcs, reads=reads, stop=sec(a.seconds), heartbeat=sec(a.heartbeat))
     return case, image
@@ -598,7 +608,7 @@ def cmd_run(a):
     case, image = make_case(a)
     cc.write_case(out / "case.txt", case)
     cc.write_mem(out / "mem.txt", image)
-    os_rom = _env_path(a.os, "A8_OS_800" if a.machine == "400800" else "A8_OS_XL", "OS ROM")
+    os_rom = _env_path(a.os, OS_VAR[a.machine], "OS ROM")
     car = _env_path(a.car, "A8_CAR", "cartridge (.car)")
     (out / "inputs.txt").write_text(inputs_text(os_rom, car, a.lean, b))
     rc = run_ghdl(out, simlib_dir(a.simlib), out.name, a.lean, b)
@@ -652,7 +662,7 @@ def parser():
     r.add_argument("--lean", action="store_true", help=lean_help)
     r.add_argument("--backend", choices=["mcode", "llvm"], default="mcode", help=backend_help)
     r.add_argument("--out", required=True)
-    r.add_argument("--machine", required=True, choices=["400800", "xl", "xe"])
+    r.add_argument("--machine", required=True, choices=["400800", "xl", "xe", "incognito"])
     r.add_argument("--ram", type=int)
     r.add_argument("--os")
     r.add_argument("--car")
@@ -664,7 +674,9 @@ def parser():
     r.add_argument("--empty")
     r.add_argument("--flt")
     r.add_argument("--seconds", type=float, required=True)
-    r.add_argument("--t0", choices=["reset", "cart"], default="cart")
+    r.add_argument("--t0", choices=["reset", "cart", "lock"], default="cart")
+    r.add_argument("--rtc", default="", help="the clock the MiSTer sends with the settings: YYMMDDhhmmssW, W 0 = Sunday")
+    r.add_argument("--blk-hold", action="store_true", help="the control: the Incognito's BLK is never cleared")
     r.add_argument("--keys", default="")
     r.add_argument("--snap", default="")
     r.add_argument("--pc", default="")
