@@ -16,7 +16,7 @@ the step-by-step check of a build on a MiSTer is
 ## Contents
 
 1. [Before you start](#before-you-start)
-2. [The Faults page](#the-faults-page)
+2. [The Faults page](#the-faults-page) and [the Incognito board](#the-incognito-board)
 3. [When a fault takes effect, and how to end it](#when-a-fault-takes-effect-and-how-to-end-it)
 4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit)
 5. [Chip and Chip 2](#chip)
@@ -113,8 +113,31 @@ if you use PokeyMax.
 The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
 along the bottom of the main page and the About page say `ATARI800 v260823
-faults v0.4`: the MiSTer release the core is based on, then the fault core's
+faults v0.4` (v0.5 from the build with the Incognito board): the MiSTer release the core is based on, then the fault core's
 own version.
+
+## The Incognito board
+
+Since v0.5 "RAM 800" on the Hardware & OS page has a seventh value,
+**Incognito**: the 800 with that memory and OS upgrade in it. It is not a
+fault. [The README](../README.md#the-incognito-board) says how to set it
+(you bring the board's 512K flash image and load it with "Incognito
+flash" on the same page), that it models the board's logic version JED 2.0,
+and what is left out. For this page:
+
+- **The Faults page works as before**, with two limits. The RAM faults act
+  on the base 64K only, by the same four banks; the board's 1 MB of extra
+  banks takes no fault yet. The "OS ... chip out" and "bit flaky" picks do
+  nothing, because the OS comes from the board's flash and the 800's ROM
+  chips are not in the machine.
+- **"Empty reads"** covers the board's empty places too: $C000-$CFFF on a
+  48K setting, RAM above the set size, the write-only registers.
+- **F9 resets the whole machine** with this setting, into the board's BIOS,
+  as the board wires the RESET key. A pick still takes effect at F10.
+- The diag cartridge starts only after the BIOS has handed over to the OS.
+  The BIOS uses page 1 from its first instructions on, so with a RAM fault
+  in bank 1 expect a black screen and no dead test (read from the BIOS's
+  code; not tried yet).
 
 ## When a fault takes effect, and how to end it
 

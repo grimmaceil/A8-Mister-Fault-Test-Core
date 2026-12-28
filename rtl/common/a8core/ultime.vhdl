@@ -38,15 +38,22 @@ signal spi_addr_ready: std_logic;
 signal data_count: std_logic_vector(2 downto 0);
 signal spi_write: std_logic;
 
-signal memory: memory_type;
+-- An Incognito keeps its settings in the user RAM at $20-$2F and its BIOS stops in the set-up menu when their
+-- sum is wrong, which all 0 is. So the chip wakes with a valid set: Colleen, 48K, Axlon, Mosaic, BASIC and SDX
+-- off, splash off, and the sum. Settings, not BIOS code; the BIOS's menu changes them until the next core load.
+signal memory: memory_type := (
+	16#20# => x"00", 16#21# => x"52", 16#22# => x"08", 16#23# => x"03", 16#24# => x"00", 16#25# => x"20", 16#26# => x"1F", 16#27# => x"02",
+	16#28# => x"40", 16#29# => x"7F", 16#2F# => x"07", others => x"00");
 signal write_protect : std_logic;
 
 type clock_type is array(0 to 6) of std_logic_vector(7 downto 0);
-signal rt_clock: clock_type;
+-- Friday 1 January 2027, 00:00:00, until the MiSTer sends its time: the Incognito's BIOS stops on a clock that
+-- is no date (weekday 1-7, day and month from 1)
+signal rt_clock: clock_type := (x"00", x"00", x"00", x"05", x"01", x"01", x"27");
 signal seconds_tick : std_logic;
 signal clock_update_flip : std_logic;
 signal clock_update_flip_old : std_logic;
-signal rtc_in_set_old: std_logic;
+signal rtc_in_set_old: std_logic := '0'; -- as the FPGA wakes: the MiSTer's time is taken when it is sent, not at the first clock
 
 begin
 
@@ -198,6 +205,9 @@ begin
 			rt_clock(1) <= rtc_in(15 downto 8); -- minutes
 			rt_clock(2) <= rtc_in(23 downto 16); -- hour
 			rt_clock(3) <= rtc_in(55 downto 48); -- week day
+			if rtc_in(50 downto 48) = "000" then -- the MiSTer counts Sunday as 0, a DS1305 counts 1-7
+				rt_clock(3) <= x"07";
+			end if;
 			rt_clock(4) <= rtc_in(31 downto 24); -- day
 			rt_clock(5) <= rtc_in(39 downto 32); -- month
 			rt_clock(6) <= rtc_in(47 downto 40); -- year 

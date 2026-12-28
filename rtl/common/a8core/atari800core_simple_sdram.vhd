@@ -198,6 +198,10 @@ ARCHITECTURE vhdl OF atari800core_simple_sdram IS
 		
 	-- GTIA
 	signal GTIA_TRIG : std_logic_vector(3 downto 0);
+
+	-- Incognito (400/800, RAM 800's value 6): the board ties the RESET key to the 800's power-on reset line,
+	-- so the key is a reset of the whole machine there, into the board's BIOS, and not only the RNMI interrupt
+	signal RESET_N_CORE : std_logic;
 	
 	-- ANTIC
 	signal ANTIC_LIGHTPEN : std_logic;
@@ -410,6 +414,8 @@ PORT MAP (
 RAM_DO(15 downto 8) <= (others => '0');
 ROM_IN_RAM <= '1' when internal_rom=0 else '0';
 
+RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)));
+
 atari800xl : entity work.atari800core
 GENERIC MAP
 (
@@ -422,7 +428,7 @@ GENERIC MAP
 PORT MAP
 (
 	CLK => CLK,
-	RESET_N => RESET_N,
+	RESET_N => RESET_N_CORE,
 	POWER_RESET => POWER_RESET,
 
 	VIDEO_VS => VIDEO_VS,

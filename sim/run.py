@@ -75,7 +75,7 @@ NO_GHDL = f"""GHDL not found. Tell run.py where ghdl's executable is, in one of 
   3. or put ghdl on the PATH."""
 WORKDIR = "sim/ghdl_sim"
 PATCHDIR = WORKDIR + "/patched"
-FLAGS = ["--std=93c", "-fsynopsys", "-frelaxed", "--workdir=" + WORKDIR]
+FLAGS = ["--std=93c", "-fsynopsys", "-frelaxed", "--workdir=" + WORKDIR, "-P" + WORKDIR]   # -P: library "base"
 TAIL_LINES = 20
 TIMEOUT_S = 600  # per GHDL call: a testbench that never stops its clock
 
@@ -85,8 +85,15 @@ DECODER_CHAIN = [  # Task 0 step 7's five files
     "rtl/common/a8core/freezer_logic.vhd",
     "rtl/common/a8core/pbi_rom.vhdl",
     "rtl/common/a8core/cart_logic.vhd",
+    "rtl/common/a8core/incognito.vhd",
     "rtl/common/a8core/address_decoder.vhdl",
 ]
+
+# tb_decoder_same's other side: the decoder and its chain as they were before the Incognito's hooks, taken from
+# git at BASE_REV into GHDL's library "base" (the same FR1 patches; nothing of it is kept in the tree).
+BASE_REV = "57874c2fbac95bebfbdd7cd3ff706bd80b1ec6c8"
+BASE_CHAIN = [f for f in DECODER_CHAIN if not f.endswith("incognito.vhd")]
+WITH_BASE = ["tb_decoder_same"]
 
 # Each testbench's files, in analysis order; the last is the testbench itself.
 TESTBENCHES = {
@@ -97,6 +104,12 @@ TESTBENCHES = {
     "tb_fault_config": [FAULT_INJECT, "rtl/fault_file.vhd", "rtl/fault_config.vhd", "sim/tb_fault_config.vhd"],
     # fault_inject.vhd for fault_inject_pkg: the .flt format's constants and byte_mask
     "tb_fault_file": [FAULT_INJECT, "rtl/fault_file.vhd", "sim/tb_fault_file.vhd"],
+    # the decoder with the Incognito on: each of the board's windows
+    "tb_decoder_incog": [FAULT_INJECT] + DECODER_CHAIN + ["sim/tb_decoder_incog.vhd"],
+    # the clock chip's content at core load, and Sunday
+    "tb_ultime": ["rtl/common/a8core/ultime.vhdl", "sim/tb_ultime.vhd"],
+    # the decoder with the Incognito off: clock for clock what it was (library "base")
+    "tb_decoder_same": DECODER_CHAIN + ["sim/tb_decoder_same.vhd"],
 }
 
 # FR1's sim-only patches: file -> [(why, old lines, new lines)]. Old lines
@@ -169,6 +182,23 @@ def source_for(rel):
     return PATCHDIR + "/" + Path(rel).name
 
 
+def base_library():
+    """Analyze BASE_REV's decoder chain into library "base"; (rc, GHDL's output)."""
+    sources = []
+    for rel in BASE_CHAIN:
+        p = subprocess.run(["git", "show", f"{BASE_REV}:{rel}"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if p.returncode != 0:
+            return p.returncode, f"git show {BASE_REV}:{rel}: " + p.stdout.decode("utf-8", "replace")
+        text = p.stdout.decode("latin-1")
+        if rel in PATCHES:
+            text = apply_patches(text, PATCHES[rel], rel)
+        out = ROOT / PATCHDIR / ("base_" + Path(rel).name)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="latin-1", newline="\n")
+        sources.append(PATCHDIR + "/base_" + Path(rel).name)
+    return ghdl(["-a"] + FLAGS + ["--work=base"] + sources)
+
+
 def ghdl(args):
     try:
         p = subprocess.run([GHDL] + args, cwd=ROOT, stdout=subprocess.PIPE,
@@ -198,6 +228,10 @@ def run_tb(tb):
     except PatchError as e:
         return fail(tb, f"PATCH FAILED: {e}")
     (ROOT / WORKDIR).mkdir(parents=True, exist_ok=True)
+    if tb in WITH_BASE:
+        rc, out = base_library()
+        if rc != 0:
+            return fail(tb, out + f"\n(library base: exited {rc})")
     rc, out = ghdl(["-a"] + FLAGS + sources)
     if rc != 0:
         return fail(tb, out + f"\n(ghdl -a exited {rc})")

@@ -289,8 +289,9 @@ loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
         index 1 download takes the block's else (ioctl_wait <= 0) and asks
         the DMA for nothing.
       - No line inside an `ifdef names ioctl_, dma_ or sdram (any case),
-        but for HPS_ALLOWED: the select's declaration and fault_file's
-        DOWNLOAD, WR and DATA.
+        but for HPS_ALLOWED: the select's declaration, fault_file's
+        DOWNLOAD, WR and DATA, and the Incognito image's select (menu index
+        3 in TurboFreezer's place; the incognito check has its lines).
       - files800.qip compiles rtl/fault_file.vhd, once, ahead of
         rtl/fault_config.vhd.
 """
@@ -1449,7 +1450,8 @@ DMA_REQ_PORT = ".HPS_DMA_REQ(sdram_erased ? dma_req : sdram_erase_req),"
 HPS_NAMES = re.compile(r"ioctl_|dma_|sdram", re.I)
 # the only HPS names a faults block may hold: the select and fault_file's three inputs
 HPS_ALLOWED = ["wire fault_file_sel = ioctl_index == 8'd1;",
-               ".DOWNLOAD(ioctl_download & fault_file_sel)", ".WR(ioctl_wr)", ".DATA(ioctl_dout)"]
+               ".DOWNLOAD(ioctl_download & fault_file_sel)", ".WR(ioctl_wr)", ".DATA(ioctl_dout)",
+               "wire incognito_rom_index = ioctl_index[5:0] == 3;"]
 
 
 def squeeze(s):
@@ -1821,6 +1823,43 @@ def check_menumap():
     return not problems, summary, problems
 
 
+# the Incognito (README, "The Incognito board"): (the line's code, the side of `ifdef ATARI800_FAULTS it is on)
+INCOG_SV = [
+    ('"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon),Incognito;",', "faults"),   # value 6: the decoder's incog
+    ('"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon);",', "plain"),
+    ('"P2FC3,ROMBIN,Incognito flash;",', "faults"),                                     # in TurboFreezer's place
+    ('"P2FC3,ROMBIN,TurboFreezer;",', "plain"),
+    ("wire incognito_rom_index = ioctl_index[5:0] == 3;", "faults"),
+    ("wire turbofreezer_rom_index = 1'b0;", "faults"),
+    ("wire incognito_rom_index = 1'b0;", "plain"),
+    ("wire turbofreezer_rom_index = ioctl_index[5:0] == 3;", "plain"),
+    ("incognito_rom_index ? {7'b1100000, ioctl_addr[18:0]} :", None),                   # SDRAM $1000000, 512K
+]
+INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "110" else '0';"""
+INCOG_ROM = 'SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);'
+
+
+def check_incognito():
+    """The Incognito's menu value and load line are the test core's alone, the image goes where the decoder
+    reads it, and both file lists name the entity (the 5200's decoder is the same file)."""
+    problems = []
+    lines, sides = read_sv(problems)
+    for want, side in INCOG_SV:
+        hits = [n + 1 for n, l in enumerate(lines) if l.strip() == want]
+        if len(hits) != 1:
+            problems.append(f"{SV}: {want!r} is there {len(hits)} times, not once")
+        elif sides[hits[0] - 1] != side:
+            problems.append(f"{SV}:{hits[0]}: {want!r} is on side {sides[hits[0] - 1]}, not {side}")
+    dec = [l.split("--")[0].strip() for l in read_lines(DECODER)]
+    for want in (INCOG_ON, INCOG_ROM):
+        if dec.count(want) != 1:
+            problems.append(f"{DECODER}: {want!r} is there {dec.count(want)} times, not once")
+    for qip in ("files800.qip", "files5200.qip"):
+        if "VHDL_FILE rtl/common/a8core/incognito.vhd" not in (ROOT / qip).read_text(encoding="latin-1"):
+            problems.append(f"{qip}: incognito.vhd is not named")
+    return not problems, None, problems
+
+
 CHECKS = {
     "tags": check_tags,
     "wiring": check_wiring,
@@ -1829,6 +1868,7 @@ CHECKS = {
     "flt": check_flt,
     "loadpath": check_loadpath,
     "menumap": check_menumap,
+    "incognito": check_incognito,
 }
 
 

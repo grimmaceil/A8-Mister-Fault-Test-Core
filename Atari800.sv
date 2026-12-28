@@ -120,7 +120,11 @@ localparam CONF_STR = {
 	"P2O[2],Machine,XL/XE,400/800;",
 	"d1P2O[110],400/800 OS ROM type,10KB,16KB;",
 	"H1P2O[15:13],RAM XL,64K,128K,320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),1MB,4MB(Axlon);",
+`ifdef ATARI800_FAULTS   // the test core: RAM 800's value 6 is an Incognito board (address_decoder's incog)
+	"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon),Incognito;",
+`else
 	"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon);",
+`endif
 	"d5P2O[42],PBI BIOS,Disabled,Enabled;",
 	"d2P2O[43],PBI splash,Disabled,Enabled;",
 	"d2P2O[54:52],PBI boot drive,Default,APT,D1:,D2:,D3:,D4:,D5:,D6:;",
@@ -130,7 +134,11 @@ localparam CONF_STR = {
 	"P2FC4,ROMBIN,OS 16K;",
 	"P2FC5,ROMBIN,Basic;",
 	"P2FC6,ROMBIN,OS 10K (400/800);",
+`ifdef ATARI800_FAULTS   // the test core: the Incognito's 512K flash image in TurboFreezer's place (no slot is free)
+	"P2FC3,ROMBIN,Incognito flash;",
+`else
 	"P2FC3,ROMBIN,TurboFreezer;",
+`endif
 	"P3,Video;",
 	"P3-;",
 	"P3O[5],Video mode,PAL,NTSC;",
@@ -230,7 +238,7 @@ localparam CONF_STR = {
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	// upstream's release this fork is based on, then the fork's own version: only that
 	// one goes up with a build (28 of the About page's 30 characters with the name)
-	"V,v260823 faults v0.4"
+	"V,v260823 faults v0.5"
 `else
 	"V,v",`BUILD_DATE
 `endif
@@ -887,12 +895,21 @@ wire basic_rom_index = ioctl_index[7:0] == 8'b01000000 || ioctl_index[5:0] == 5;
 wire osab_rom_index = ioctl_index[7:0] == 8'b10000000 || ioctl_index[5:0] == 6;
 // boot3.rom (no menu index for this!)
 wire pbi_rom_index = ioctl_index[7:0] == 8'b11000000;
+`ifdef ATARI800_FAULTS
+// the test core: menu index 3 is the Incognito's flash image, the user's own 512K file, to SDRAM $1000000
+// (the upper 16 MB, which nothing else uses); the TurboFreezer has no load line there
+wire incognito_rom_index = ioctl_index[5:0] == 3;
+wire turbofreezer_rom_index = 1'b0;
+`else
+wire incognito_rom_index = 1'b0;
 wire turbofreezer_rom_index = ioctl_index[5:0] == 3;
+`endif
 // sid_data.bin
 //wire siddata_rom_index = ioctl_index[5:0] == 7; // wire currently unused
 
 wire[25:0] rom_upload_addr;
 assign rom_upload_addr =
+	incognito_rom_index ? {7'b1100000, ioctl_addr[18:0]} :
 	xl_rom_index ? {10'h270, 2'b01, ioctl_addr[13:0]} :
 	(osab_rom_index ? {10'h270, 2'b10, ioctl_addr[13:0]} + 14'h1800 :
 	(basic_rom_index ? {10'h270, 3'b000, ioctl_addr[12:0]} :

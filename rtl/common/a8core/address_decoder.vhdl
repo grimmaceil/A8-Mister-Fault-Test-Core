@@ -96,6 +96,7 @@ PORT
 	PORTB : IN STD_LOGIC_VECTOR(7 downto 0);
 	
 	reset_n : in std_logic;
+	POWER_RESET : in std_logic := '0'; -- Incognito: power-on (F10), for the flip-flops its RESET doesn't reach
 
 	rom_in_ram : in std_logic;
 
@@ -353,6 +354,14 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal bank1reg : std_logic_vector(1 downto 0);
 	signal bank1next : std_logic_vector(1 downto 0);
 
+	-- Incognito (incognito.vhd)
+	signal incog, inc_own, inc_rd4, inc_rd5 : std_logic;
+	signal inc_io, inc_base, inc_ext, inc_rom, inc_s4, inc_s5, inc_drv : std_logic;
+	signal inc_q : std_logic_vector(7 downto 0);
+	signal inc_ra : std_logic_vector(5 downto 0);
+	signal inc_fa : std_logic_vector(18 downto 12);
+	signal page : std_logic_vector(7 downto 0);
+
 BEGIN
 	-- register
 	process(clk,reset_n)
@@ -437,6 +446,23 @@ BEGIN
 			end if;
 		end if;
 	end process;
+
+	-- The Incognito board in a 400/800: RAM 800's value 6. Its CPLD sees every CPU and ANTIC cycle and says what
+	-- answers. Where the motherboard's chips or the cartridge do (io, s4, s5), the decode below runs on the page as
+	-- on any 800; where the board itself does, the decode below is given page 00, plain base RAM, and the block
+	-- after it puts the board's RAM bank, flash or register byte in its place. The board's memory is SDRAM that
+	-- nothing else uses: the 1 MB at $0010000 (the XL/XE sizes' extra banks), the 512K flash image at $1000000.
+	incog <= '1' when atari800mode = '1' and ram_select = "110" else '0';
+	inc_rd4 <= emu_cart_enable and emu_cart_rd4;
+	inc_rd5 <= emu_cart_enable and emu_cart_rd5;
+	incognito1 : entity work.incognito
+	port map (clk => clk, ena => atari_clk_enable, reset_n => reset_n, power => POWER_RESET,
+		a => addr_next(15 downto 0), d => data_write_next(7 downto 0), we => write_enable_next, antic => antic_fetch_real_next,
+		rd4 => inc_rd4, rd5 => inc_rd5, sdo => ULTIME_DATA(3),
+		io => inc_io, base => inc_base, ext => inc_ext, rom => inc_rom, s4 => inc_s4, s5 => inc_s5, drv => inc_drv,
+		q => inc_q, ra => inc_ra, fa => inc_fa);
+	inc_own <= incog and not (inc_io or inc_s4 or inc_s5);
+	page <= x"00" when inc_own = '1' else addr_next(15 downto 8);
 
 	-- emulated cart #1, master
 	emu_cart1: entity work.CartLogic
@@ -1072,7 +1098,8 @@ end generate;
 		freezer_enable, freezer_disable_atari, freezer_access_type,
 		freezer_dout, freezer_request_complete,
 		SDRAM_FREEZER_RAM_ADDR, SDRAM_FREEZER_ROM_ADDR,
-		memac_check, memac_data_read, memac_request_complete 
+		memac_check, memac_data_read, memac_request_complete,
+		incog, inc_own, inc_base, inc_ext, inc_rom, inc_drv, inc_q, inc_ra, inc_fa, page
 	)
 	begin
 		MEMORY_DATA_INT <= (others => '1');
@@ -1190,7 +1217,7 @@ end generate;
 --
 --/BASIC = A13 & /BE & /A14 & A15 & /RD5 & REF;
 
-			case addr_next(15 downto 8) is 
+			case page is -- the address's page; 00 where an Incognito answers for itself
 				-- GTIA
 				when X"D0" =>
 					GTIA_WR_ENABLE <= write_enable_next;
@@ -1571,6 +1598,38 @@ end generate;
 					
 				when others =>
 			end case;
+
+			-- The Incognito's own windows. Its base RAM, the I/O RAM under $D1xx and $D5xx-$D7xx included, is the
+			-- base 64K at its own address: the default above. Anything else: nothing answers (the bus keeps its
+			-- last byte), unless it is the 1 MB or the flash. The flash image is never written.
+			if inc_own = '1' and inc_base = '0' then
+				sdram_chip_select <= '0';
+				ram_chip_select <= '0';
+				memac_chip_select <= '0';
+				request_complete <= '1';
+				MEMORY_DATA_INT(7 downto 0) <= last_bus_reg;
+				READ_SOURCE <= "100";
+				if inc_ext = '1' or (inc_rom = '1' and write_enable_next = '0') then
+					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
+					READ_SOURCE <= "000";
+					sdram_chip_select <= start_request;
+					request_complete <= sdram_request_COMPLETE;
+				end if;
+				if inc_ext = '1' then
+					SDRAM_ADDR(22 downto 14) <= std_logic_vector(to_unsigned(4, 9) + unsigned(inc_ra));
+				elsif inc_rom = '1' then
+					SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);
+				end if;
+			end if;
+			if incog = '1' then
+				if inc_drv = '1' then -- the CPLD's own byte, on top of CCTL too ($D5E0 with the I/O RAM off)
+					MEMORY_DATA_INT(7 downto 0) <= inc_q;
+					READ_SOURCE <= "000";
+				end if;
+				if addr_next(15 downto 0) = x"D3E2" then -- its DS1305: the core's
+					ULTIME_WR_ENABLE <= write_enable_next;
+				end if;
+			end if;
 
 			-- PBI overrides bus!
 			if (pbi_cycle_reg = '1') then

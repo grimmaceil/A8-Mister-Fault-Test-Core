@@ -2339,3 +2339,60 @@ short:
   `fe7dc4cb3239e13927ef6e46adc5681c`), version `faults 261219`. Mike's
   test list for it is in the part 1 report.
 
+## 18. The Incognito board (v0.5)
+
+Not a fault: a second 800 for the diag to be tried on. RAM 800's value 6
+(`ram_select = "110"` with `atari800mode`) makes the 800 one with an
+Incognito board. The user's guide is the README's "The Incognito board".
+
+### 18.1 The parts
+
+| File | What |
+|---|---|
+| `rtl/common/a8core/incognito.vhd` | the board's CPLD, JED 2.0: registers, lock, BLK, the Axlon/Mosaic/PORTB bank register, and one gate for each thing that can answer (io, base, ext, rom, s4, s5, drv) with the RAM bank and flash address. About 70 flip-flops, no memory |
+| `address_decoder.vhdl` | `incog`; the entity; `page`, the case's selector, which is 00 where the board answers for itself; one block after the case for the 1 MB, the flash, empty places and the board's own byte; `POWER_RESET` in |
+| `atari800core.vhd` | `POWER_RESET` to the decoder |
+| `atari800core_simple_sdram.vhd` | the RESET key (RNMI) also resets the core while `incog` |
+| `ultime.vhdl` | the clock chip wakes with 16 settings bytes at $20-$2F and a date; a Sunday from the MiSTer (0) is stored as 7 |
+| `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5 |
+
+- **SDRAM.** Base 64K at 0 as ever, the board's I/O RAM being the base RAM
+  at its own address. The 1 MB: `$0010000 + bank * $4000`, the place of
+  the XL/XE sizes' extra banks, with the bank number the chip's own lines
+  (chip select and RAA18-14), so that two register values that reach the
+  same bank on the board do so here. The flash image: `$1000000`, in the
+  upper 16 MB that nothing used. No block RAM.
+- **Tags.** Base RAM "001" as before, so RAM faults act on it; the 1 MB,
+  the flash and the board's byte "000"; an empty place "100" (the "Empty
+  reads" pick applies).
+- **The plain revision** has the entity too (the decoder is one file, the
+  5200's as well) but no menu value that turns it on and no load line.
+
+### 18.2 Rulings
+
+- **The equations win over the manual and over this design's first reading.**
+  E.g. Colleen at 48K has no I/O RAM (no base RAM at all from $C000);
+  $D5E0 is read back from the board even while CCTL is on; a write to
+  $D013 never gets base RAM.
+- **Held constant** (no such part in the core): REF, EXTSEL, MPD, the MAP
+  pin, $D380 bit 5 (I/O shadow), $D381 bit 2 (PBI/CF). The loader's ROM
+  pages and the recovery OS bit cost nothing and are in.
+- **The flash is "other", not "OS ROM",** to the fault block: an 800 with
+  this board has no OS ROM chips to fail.
+- **`POWER_RESET` (F10) sets the flip-flops RESET doesn't reach** ($D383's
+  power-on flag, $D5E0, the ROMs' view of PB7/PB1, TRIG3) as a power-on
+  does; at core load their initial values do.
+- **The clock chip's initial content is in both revisions:** 16 bytes of
+  its user RAM and a start date, seen by any program that reads that chip.
+
+### 18.3 Tests
+
+| Check | Says |
+|---|---|
+| `sim/incog.py EQ` | `incognito.vhd` = the chip's equations: every output on every cycle, register states x address sweep, then random cycles. `--plant`: one error in a copy is found |
+| `tb_decoder_same` | with the Incognito off, the decoder is clock for clock the one before the hooks (taken from git) |
+| `tb_decoder_incog` | with it on, each window reaches the right SDRAM address, the flash is not written, the motherboard's chips get what is theirs |
+| `tb_ultime` | the settings bytes, the start date, Sunday as 7 |
+| `check_static.py incognito` | menu value and load line are the test core's alone; the image's address; both file lists |
+
+Not done here: a BIOS in the whole-core bench, a Quartus build, a MiSTer.

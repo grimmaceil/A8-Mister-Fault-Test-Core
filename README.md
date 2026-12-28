@@ -68,7 +68,8 @@ the machine, RAM and video once and use "Save settings".
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version.
+fork is based on, then the fork's own version. (The sources are at v0.5,
+which adds the Incognito board below; no `.rbf` of it is built yet.)
 
 ## The Faults page
 
@@ -175,6 +176,74 @@ python sim/flt.py show my-faults.flt
 examples and the rules `flt.py` keeps; the file format, byte by byte, is
 in `docs/faults-design.md`, sections 16.2 and 17.2 (version 2).
 
+## The Incognito board
+
+From v0.5 the test core can be an Atari 800 with an **Incognito** board in
+it (the 800's memory and OS upgrade: 1 MB of RAM, a 512K flash with its own
+BIOS, OS slots, BASIC and SpartaDOS X). It is there to try a program
+against that board's memory map without owning one.
+
+**Status: logic only.** The board's logic and its hooks in the core pass
+their GHDL benches (below). No BIOS has run in the core yet and no `.rbf`
+has been built from it: both are the next steps, then a MiSTer.
+
+**To set it**
+
+1. Hardware & OS: Machine = 400/800, **RAM 800 = Incognito**.
+2. Same page, **Incognito flash**: load the board's flash image. The MiSTer
+   remembers the file and loads it again with the core.
+3. F10.
+
+- **You bring the image.** It is the 512K file (524,288 bytes) that is in
+  the board's flash chip, as its maker's firmware download has it. None is
+  in this repository and none will be: the BIOS is freeware that may not be
+  passed on or changed.
+- **The first start needs no set-up.** The board keeps its settings in its
+  clock chip's memory. The core's clock chip starts with a valid set: an
+  800 ("Colleen"), 48K, with Axlon, Mosaic, BASIC, SpartaDOS X and the
+  splash screen off. Change them in the BIOS's own set-up menu; they last
+  until the core is loaded again.
+- **F9 is the RESET key as that board wires it:** a reset of the whole
+  machine, into the BIOS first. F10 is the power-on.
+- With another RAM 800 value the core is the plain 800 it was: the decoder
+  is compared with its old self clock by clock (`tb_decoder_same`).
+- The TurboFreezer has no load line in the test core: "Incognito flash" has
+  its place. The normal core keeps it.
+
+**What is modelled** is the board's CPLD, logic version **JED 2.0** (the
+maker's file `Incognito_031021.jed`), written from the chip's decoded
+equations and compared with them cycle by cycle (`sim/incog.py`):
+
+- the registers at $D380-$D384 with the lock, $D500 (the built-in
+  loader's, with the bit that keeps the cartridge off until the BIOS
+  clears it), $D5E0 (SpartaDOS X's bank, and whether the cartridge slot is
+  on);
+- the 800 map (16, 32, 48 or 52K, OS at $D800) and the XL/XE map on an 800
+  (64K, 320K, 576K, 1088K by the board's own copy of PORTB; self test,
+  BASIC, TRIG3 from the board);
+- Axlon banks by $CFFF (the window wakes in bank $FF after every RESET, and
+  only $00 is main RAM), Mosaic's 4K banks at $C000;
+- the cartridge: S4 and S5 only while RD4/RD5 are high and the slot is
+  selected, CCTL as the board passes it on; BASIC only where no cartridge
+  holds RD5;
+- the board's I/O RAM under $D1xx and $D5xx-$D7xx.
+
+**What is left out**
+
+- Writing the flash: the BIOS's updater and UFLASH do nothing here.
+- CompactFlash, the PBI BIOS and SIDE: there is no hard disk.
+- The I/O shadow ($D380 bit 5) and EXTSEL.
+- **Everything electrical and all timing in ns.** This is the board's
+  logic on the core's ideal bus: it says nothing about a real cartridge's
+  levels or the moment its lines are looked at.
+- Other logic versions (the first production one, the experimental ones of
+  2021-2023) and what a BIOS other than 4.2 does with this one.
+- Faults: the RAM faults act on the base 64K as before, not on the 1 MB.
+  The OS ROM faults do nothing here, since the OS is in the flash.
+
+The board's 1 MB and its flash image lie in the SDRAM the core already
+uses (a 32 MB module is enough): nothing else is needed.
+
 ## The hardware test script
 
 [`docs/TEST-SCRIPT.txt`](docs/TEST-SCRIPT.txt) is the step-by-step check
@@ -191,7 +260,8 @@ the dead test passed with no faults. `20261128b` fixed that build's menu,
 which was one row off; the script is its full check. `20261224` adds the
 second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
-v0.4 is the same core with the new version text and name.
+v0.4 is the same core with the new version text and name. v0.5, the
+Incognito board, is in the sources only and has run on no MiSTer.
 
 ## Building
 
@@ -228,8 +298,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.4`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.4.rbf`, so that the MiSTer's core list tells
+faults v0.5`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.5.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
@@ -243,7 +313,14 @@ Tests that run without Quartus (Python 3; GHDL for the testbenches):
 python sim/flt.py --selftest      # the faults file writer and reader
 python sim/check_static.py        # static checks of the sources and the menu
 python sim/run.py                 # the GHDL testbenches
+python sim/incog.py EQ            # the Incognito's logic against its chip's equations
 ```
+
+`incog.py` needs the equations decoded from `Incognito_031021.jed` (EQ, or
+the `INCOG_EQ` environment variable). That file is the board maker's
+logic and is not in this repository; without it the check says so and
+compares nothing. `--plant` puts one error into a copy of the logic and
+passes when the comparison finds it.
 
 `run.py` finds GHDL from the `GHDL` environment variable, else from a
 local file `sim/ghdl.path` holding the executable's path on one line
