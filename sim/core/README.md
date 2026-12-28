@@ -565,3 +565,38 @@ The LLVM tests (`TestLLVM`: `test_llvm_identity_800`, `test_llvm_identity_xl`,
 not WSL's default; above, "GHDL's LLVM backend"); the identity tests run the
 lean build on LLVM, then on mcode: 12 to 26 minutes each, five at once with
 other work on the PC.
+
+## The extra banks and the MMU (v0.6)
+
+`xram_probe.py` is a whole-core check that needs nobody's ROM: `make DIR`
+writes a 16K probe program for the OS ROM's place and an 8K cartridge of
+$FF, and `check RUN CASE` judges a run's `reads.txt`. On the 130XE setup
+the program writes each of the four extra banks its own port B byte ($E3,
+$E7, $EB, $EF) at $4000 and $01 to main RAM and reads them back, reads
+$5000 with the self-test asked in and out, and from page 6 asks the OS out
+and reads $E010. Eight reads, each the bus byte and the byte the CPU got
+through `fault_inject`:
+
+```
+python sim/core/xram_probe.py make DIR
+python sim/core/run_core.py run --lean --backend llvm --out RUN --machine xe --os DIR/probe-os.rom \
+    --car DIR/blank.car --t0 reset --seconds 0.002 --reads 0x4000-0x50FF --ramfault stuck0 --bank x1 --dbit 3
+python sim/core/xram_probe.py check RUN x1-stuck0-d3
+```
+
+**The runs** (2026-12-28; the lean build, GHDL 5.0.1's LLVM backend on a
+Linux server, sixteen side by side, 183 s each, 167 s of it the preamble):
+
+| Pick | The eight reads, bus > CPU where they differ | |
+|---|---|---|
+| none | E3 E7 EB EF 01, A5 22, 3C | the same `core.log`, byte for byte, as v0.5's core gives |
+| PIA out (an old fault) | 01 01 01 01 01, 22 22, C3: port B never switches | the same `core.log` as v0.5's |
+| Bit stuck at 0, One extra bank, D3 | EB > E3 | the third bank alone; the same from `extra-bank-d3.flt` |
+| Bit stuck at 1, All extra banks, D4 | E3 > F3, E7 > F7, EB > FB, EF > FF | main RAM's 01 stays |
+| Bank missing, All extra banks, empty reads $FF | E3, E7, EB, EF > FF | main RAM's 01 stays |
+| Bit stuck at 0, bank 2, D0 | 01 > 00 | a main bank's fault touches no extra bank |
+| Bank select stuck | E7 E7 EF EF: two banks are one | the same from `bank-select-stuck.flt` |
+| Bank window open | E3 E7 EB 01 01: main RAM's write went into $EF's bank | |
+| Self-test stays in | A5 A5 | |
+| OS stays in | C3: the ROM's byte, not the RAM's 3C | |
+| BASIC stays in, ANTIC bank stuck on | as none | this program can't see them: the bench has a cartridge at $A000 and the program shows no picture |

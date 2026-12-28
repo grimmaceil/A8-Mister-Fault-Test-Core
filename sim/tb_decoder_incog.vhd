@@ -57,6 +57,8 @@ architecture sim of tb_decoder_incog is
 	signal READ_SOURCE : std_logic_vector(2 downto 0);
 	signal READ_XRAM   : std_logic_vector(1 downto 0);
 	signal FAULT_PB    : std_logic_vector(7 downto 0) := x"00";
+	signal m800        : std_logic := '1';                           -- '0': an XL/XE, for the Axlon register there
+	signal PORTB       : std_logic_vector(7 downto 0) := x"00";
 	signal ANTIC_ADDR  : std_logic_vector(15 downto 0) := x"0000";
 	signal ANTIC_FETCH : std_logic := '0';
 	signal MEMORY_READY_ANTIC : std_logic;
@@ -90,8 +92,8 @@ begin
 		PBI_DATA => x"03", ULTIME_DATA => x"08",                  -- the clock chip's data out is bit 3
 		PBI_TAKEOVER => '0', PBI_RELEASE => '0',
 		RAM_REQUEST_COMPLETE => '0', ROM_REQUEST_COMPLETE => '0', PBI_REQUEST_COMPLETE => '0',
-		PORTB => x"00", reset_n => reset_n, rom_in_ram => '1',
-		atari800mode => '1', atari800mode_16k => '0', pbi_rom_mode => '0', xex_loader_mode => '0',
+		PORTB => PORTB, reset_n => reset_n, rom_in_ram => '1',
+		atari800mode => m800, atari800mode_16k => '0', pbi_rom_mode => '0', xex_loader_mode => '0',
 		cart_select => cart_select, cart2_select => x"00", ram_select => ram_select,
 		CART_RD5 => '0', PBI_MPD_N => '1',
 		MEMORY_DATA => MEMORY_DATA, READ_SOURCE => READ_SOURCE, READ_XRAM => READ_XRAM, FAULT_PB => FAULT_PB,
@@ -447,6 +449,10 @@ begin
 		x("01");
 		w(x"D301", x"01");                     -- bank 0; PB7 = 0 is a bank bit here and switches no self test in
 		mem(x"5000", x"0011000", SRC_OTHER);
+		x("01");
+		w(x"D301", x"09");                     -- PB3 alone: bank 2, the third
+		mem(x"4000", x"0018000", SRC_OTHER);
+		x("11");
 		none(x"D500");                         -- CCTL (I/O RAM off)
 
 		-- v0.6, the MMU's faults on the board. Its bank register's bit 2 held at 1 (FAULT_PB bit 2), Colleen
@@ -566,6 +572,27 @@ begin
 		w(x"CFFF", x"00");
 		mem(x"4123", x"0010123", SRC_OTHER);
 		FAULT_PB <= x"00";
+
+		-- and on an XL/XE (RAM XL = 4MB(Axlon)): the register at $CFFF while the OS is in, the same bit held
+		reset("axlon_xl");
+		m800 <= '0';
+		ram_select <= "111";
+		PORTB <= x"FF";
+		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
+		w(x"CFFF", x"02");
+		mem(x"4123", x"0018123", SRC_OTHER);
+		x("11");
+		mem(x"3FFF", x"0003FFF", SRC_RAM);
+		x("00");
+		FAULT_PB <= x"04";
+		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
+		mem(x"4123", x"0028123", SRC_OTHER);
+		x("01");
+		w(x"CFFF", x"00");
+		mem(x"4123", x"0020123", SRC_OTHER);
+		FAULT_PB <= x"00";
+		m800 <= '1';
+		PORTB <= x"00";
 
 		-- the control: another RAM size is the plain 800 again
 		reset("incognito_off");

@@ -832,6 +832,30 @@ class TestIncognito(unittest.TestCase):
         self.assertFalse(incog_boot.verdict(late, self.flash(), self.car())[0])   # not the slot's byte
 
 
+class TestXramProbe(unittest.TestCase):
+    """xram_probe.py: the probe's ROM, and its verdict on a run's reads."""
+
+    def test_rom(self):
+        import xram_probe
+        rom = xram_probe.rom()
+        self.assertEqual((len(rom), rom[0x3FFC:0x3FFE], rom[0x2100:0x2102]), (0x4000, b"\x00\xE1", b"\x78\xD8"))
+        self.assertEqual((rom[0x1000], rom[0x2010], rom[0x0000]), (0xA5, 0xC3, 0xFF))
+
+    def test_verdict(self):
+        import contextlib
+        import io
+        import xram_probe
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+            reads = [(0x4000, 0xE3, 0xE3), (0x4000, 0xE7, 0xE7), (0x4000, 0xEB, 0xE3), (0x4000, 0xEF, 0xEF),
+                     (0x4000, 0x01, 0x01), (0x5000, 0xA5, 0xA5), (0x5000, 0x22, 0x22), (0x4002, 0x3C, 0x3C)]
+            (Path(tmp) / "reads.txt").write_text("".join(f"0.0001 ${a:04X} bus ${b:02X} cpu ${c:02X}\n" for a, b, c in reads))
+            self.assertEqual(xram_probe.check(tmp, "x1-stuck0-d3"), 0)
+            self.assertEqual(xram_probe.check(tmp, "none"), 1)            # the stuck bit is seen
+            self.assertIn("read 2: bus $EB cpu $E3, wanted bus $EB cpu $EB", out.getvalue())
+            (Path(tmp) / "reads.txt").write_text("")
+            self.assertEqual(xram_probe.check(tmp, "none"), 1)            # a run that read nothing
+
+
 class TestTaps(unittest.TestCase):
     def test_taps_read_only(self):
         """Each tap line is its old line plus only the probe package's use clause or assignments
