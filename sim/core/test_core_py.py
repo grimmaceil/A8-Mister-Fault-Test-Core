@@ -150,17 +150,22 @@ class TestCaseInputs(unittest.TestCase):
         self.assertEqual(fault_status("12"), 12 << 123)
         self.assertEqual(fault_status("pia-out"), 12 << 123)
         self.assertEqual(fault_status("0x6000"), 12 << 123)
+        self.assertEqual(fault_status("bank-sel"), 26 << 123)       # v0.6: the MMU's six, 26-31
+        self.assertEqual(fault_status("selftest-in"), 31 << 123)
+        self.assertEqual(fault_status("0xF800"), 31 << 123)
 
     def test_fault_ram(self):
         v = 1 << 121 | 2 << 118 | 3 << 107
         self.assertEqual(fault_status(None, "stuck0", "2", 3), v)
         self.assertEqual(fault_status("0x0298"), v)
+        self.assertEqual(fault_status(None, "stuck0", "x1", 3), 1 << 121 | 5 << 118 | 3 << 107)   # v0.6: the extra banks
+        self.assertEqual(fault_status(None, "missing", "xall"), 3 << 121 | 6 << 118)
 
     def test_fault_empty(self):
         self.assertEqual(fault_status(None, empty="ff"), 2 << 116)
 
     def test_fault_refused(self):
-        for bad in (("0x0001",), ("0xD000",), ("26",)):   # 24, 25: ANTIC, GTIA not there (the scout's part 1)
+        for bad in (("0x0001",), ("32",), ("0x03C0",), (None, "stuck0", "5")):   # no chip code is spare (v0.6); bank 7 is none
             self.assertRaises(ValueError, fault_status, *bad)
         self.assertRaises(ValueError, fault_status, "0x6000", "stuck0")
 

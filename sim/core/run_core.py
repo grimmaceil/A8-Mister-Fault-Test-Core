@@ -5,7 +5,7 @@
     python sim/core/run_core.py unit TB ... [--simlib DIR]
     python sim/core/run_core.py run [--lean] [--backend mcode|llvm] --out DIR --machine 400800|xl|xe [--ram K]
         [--os FILE] [--car FILE]
-        [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault ...] [--bank ...] [--dbit N]
+        [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault ...] [--bank all|1-4|x1|xall] [--dbit N]
         [--empty hw|last|ff|random] [--flt FILE] --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...]
         [--snap T,...] [--pc T1:T2,...] [--reads LO-HI] [--heartbeat S] [--diag DIR] [--simlib DIR]
     python sim/core/run_core.py dmatest --out DIR [--simlib DIR]

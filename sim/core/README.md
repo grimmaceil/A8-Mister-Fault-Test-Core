@@ -124,7 +124,7 @@ Disabled, SIO to Emu, no joystick or paddle. `--machine 400800` (RAM 8, 16, 32,
 python sim/core/run_core.py run [--lean] [--backend mcode|llvm] --out DIR --machine 400800|xl|xe [--ram K]
     [--os FILE] [--car FILE]
     [--basic FILE] [--fault N|NAME|0xCONFIG] [--ramfault none|stuck0|stuck1|missing]
-    [--bank all|1|2|3|4] [--dbit N] [--empty hw|last|ff|random] [--flt FILE]
+    [--bank all|1|2|3|4|x1|xall] [--dbit N] [--empty hw|last|ff|random] [--flt FILE]
     --seconds S [--t0 reset|cart] [--keys NAME:T[:HOLD],...] [--snap T,...]
     [--pc T1:T2,...] [--reads LO-HI] [--heartbeat S] [--diag DIR] [--simlib DIR]
 python sim/core/run_core.py dmatest --out DIR [--simlib DIR]
@@ -132,9 +132,10 @@ python sim/core/run_core.py dmatest --out DIR [--simlib DIR]
 
 `--os` defaults to `$A8_OS_800` or `$A8_OS_XL`, `--car` to `$A8_CAR`. Times are
 in seconds from T0: the cartridge's entry (`--t0 cart`, the default; sim.py
-starts there) or the reset's release. `--fault` takes a menu code 0-23, a name
-from `corecase.CHIPS` (`fault_inject.vhd:42-65`, e.g. `pokey-out`), or a 16-bit
-CONFIG word (`0x6000`); `--ramfault`, `--bank`, `--dbit` and `--empty` fill the
+starts there) or the reset's release. `--fault` takes a menu code 0-31, a name
+from `corecase.CHIPS` (`fault_inject.vhd`'s `CHIP_` names, e.g. `pokey-out`,
+`bank-sel`), or a 16-bit CONFIG word (`0x6000`); `--ramfault`, `--bank` (`x1`
+the third extra bank, `xall` every extra bank), `--dbit` and `--empty` fill the
 other fields of the Faults page. `--keys START:1:0.25` presses START at 1 s for
 0.25 s. `--snap` logs ANTIC's fetches for one frame from each time. `--pc`
 logs every opcode fetch in the windows, `--reads 0xD000-0xD0FF` every CPU read

@@ -13,16 +13,17 @@ FRAME_CYCLES = 262 * 114            # one NTSC frame
 REC = dict(STATUS=1, CART=2, FLT=3, T0=4, KEY=5, SNAP=6, PC=7, READS=8, STOP=9, DMATEST=10, HEARTBEAT=11,
            RTC=12, BLKHOLD=13)
 
-# fault_inject.vhd:42-67: CHIP_<NAME>, lowercased, "_" as "-"
+# fault_inject.vhd's CHIP_<NAME>, lowercased, "_" as "-" (26-31: v0.6, the MMU's six)
 CHIPS = {
     "none": 0, "os-d800-out": 1, "os-e000-out": 2, "os-f000-out": 3, "os-c000-flaky": 4,
     "os-d800-flaky": 5, "os-e000-flaky": 6, "os-f000-flaky": 7, "pokey-out": 8,
     "pokey-random-t1": 9, "pokey-t4": 10, "pia-ddr-ff": 11, "pia-out": 12, "pia-a0-0": 13,
     "pia-a0-1": 14, "pia-a1-0": 15, "pia-a1-1": 16, "gtia-coll": 17, "vcount-0": 18,
     "vcount-200": 19, "vcount-top128": 20, "cart-byte": 21, "pia-a1-0-late": 22, "pia-a1-1-late": 23,
-    "antic-out": 24, "gtia-out": 25,
+    "antic-out": 24, "gtia-out": 25, "bank-sel": 26, "bank-open": 27, "antic-bank": 28,
+    "os-in": 29, "basic-in": 30, "selftest-in": 31,
 }
-CHIP_MAX = 25
+CHIP_MAX = 31
 
 # PS/2 set 2 codes (code, extended), as ps2_to_atari800.vhdl maps them: the console
 # keys F6 F7 F8 (:227-229), SPACE, RETURN, ESC and the letters and digits (:158-213).
@@ -47,7 +48,7 @@ RAM_800 = {8: 0, 16: 1, 32: 2, 48: 3, 52: 4}
 # (status low bit, CONFIG low bit, width)
 F_CHIP, F_RAM, F_BANK, F_DBIT, F_EMPTY = (123, 11, 5), (121, 9, 2), (118, 6, 3), (107, 3, 3), (116, 1, 2)
 RAMFAULTS = {"none": 0, "stuck0": 1, "stuck1": 2, "missing": 3}
-BANKS = {"all": 0, "1": 1, "2": 2, "3": 3, "4": 4}
+BANKS = {"all": 0, "1": 1, "2": 2, "3": 3, "4": 4, "x1": 5, "xall": 6}   # x1: the third extra bank; xall: every extra bank
 EMPTIES = {"hw": 0, "last": 1, "ff": 2, "random": 3}
 
 # .car types (Main_MiSTer's table, support/atari8bit/atari800.cpp:141, :178-179, :205; its modes
@@ -103,7 +104,7 @@ def _code(table, name, what):
 
 def fault_status(fault=None, ramfault=None, bank=None, dbit=None, empty=None):
     """The Faults page's status bits: 127:123 chip, 122:121 RAM fault, 120:118 bank,
-    109:107 data bit, 117:116 empty reads. fault is None, a chip code "0"-"25", a CHIPS
+    109:107 data bit, 117:116 empty reads. fault is None, a chip code "0"-"31", a CHIPS
     name, or "0x" and a 16-bit CONFIG word (then the other four must be None)."""
     fields = {F_CHIP: 0, F_RAM: 0, F_BANK: 0, F_DBIT: 0, F_EMPTY: 0}
     if fault is not None and str(fault).lower().startswith("0x"):
@@ -129,8 +130,8 @@ def fault_status(fault=None, ramfault=None, bank=None, dbit=None, empty=None):
         fields[F_EMPTY] = _code(EMPTIES, empty, "empty reads")
     if fields[F_CHIP] > CHIP_MAX:
         raise ValueError(f"chip faults go to {CHIP_MAX}, not {fields[F_CHIP]}")
-    if fields[F_BANK] > 4:
-        raise ValueError(f"the RAM bank is 0-4, not {fields[F_BANK]}")
+    if fields[F_BANK] > 6:
+        raise ValueError(f"the RAM bank is 0-6, not {fields[F_BANK]}")
     return sum(v << f[0] for f, v in fields.items())
 
 
