@@ -33,9 +33,11 @@ sim/check_static.py's flt check holds this file to it): 48 bytes. An
 320-bit fault vector byte for byte: the fields of FIELDS and the RESERVED
 bytes, which must be 0. Version 1 has the fields in bytes 0-27 alone (its
 28-39 must be 0); version 2 adds the inputs (bytes 28-32 and 34, the fault
-scout's part 1). pack() writes version 1 when bytes 28-39 are all 0, so an
-older core reads the file too, and version 2 otherwise. Every field's 0 is
-"no fault".
+scout's part 1) and, since the core's v0.6, the MMU's byte 33 and the extra
+banks' bits (4 and 5 of RAM_MISSING and RAM_STUCK_AT), with no new version:
+a core before v0.6 refuses those by its own masks. pack() writes version 1
+when bytes 28-39 are all 0, so an older core reads the file too, and
+version 2 otherwise. Every field's 0 is "no fault".
 
 check() applies the core's own rules (rtl/fault_file.vhd): the core
 refuses a file whole unless it is 48 bytes with the right magic, version
@@ -60,7 +62,7 @@ V1_BYTES = 28                      # a version-1 file's field bytes; its 28-39 m
 BODY_LEN = 40
 FILE_LEN = 48
 HEADER_LEN = FILE_LEN - BODY_LEN   # the body's file offset
-RESERVED = (33, 35, 36, 37, 38, 39)  # body bytes that must be 0 (the scout's part 2)
+RESERVED = (35, 36, 37, 38, 39)    # body bytes that must be 0 (the scout's part 2)
 
 # (name, idx, length, mask): the body byte it starts at, its bytes, and the
 # bits it may set (a field of more than one byte: low byte first). In the
@@ -84,8 +86,8 @@ FIELDS = [
     ("BUS_STUCK0",     17, 1, 0xFF),
     ("BUS_STUCK1",     18, 1, 0xFF),
     ("NOISE",          19, 1, 0x0F),
-    ("RAM_MISSING",    20, 1, 0x0F),
-    ("RAM_STUCK_AT",   21, 1, 0x0F),
+    ("RAM_MISSING",    20, 1, 0x3F),     # 0-3 the main 64K's banks; v0.6: 4 the third extra 16K bank, 5 every extra bank
+    ("RAM_STUCK_AT",   21, 1, 0x3F),
     ("RAM_STUCK0",     22, 1, 0xFF),
     ("RAM_STUCK1",     23, 1, 0xFF),
     ("RAM_FLAKY_AT",   24, 1, 0x0F),
@@ -97,6 +99,7 @@ FIELDS = [
     ("GTIA_IN",        30, 1, 0x3F),     # 0-2 START, SELECT, OPTION held; 3 console keys dead; 4-5 fire 1, 2 held
     ("KEY_HELD",       31, 1, 0xBF),     # bit 7 on, bits 5:0 the KBCODE held
     ("KEY_KR2",        32, 1, 0x0F),     # 0-2 SHIFT, CONTROL, BREAK held; 3 the keyboard dead
+    ("MMU",            33, 1, 0xB7),     # v0.6: port B's bit n held where the MMU reads it: 0, 2 at 1; 1, 4, 5, 7 at 0
     ("WORN_TIME",      34, 1, 0x07),     # n: a worn contact's level lasts 2^n ms (1-128 ms)
 ]
 BY_NAME = {name: (idx, length, mask) for name, idx, length, mask in FIELDS}
@@ -159,6 +162,8 @@ def why_not_canonical(fields):
       WORN_TIME without STICK_WORN; a key, SHIFT, CONTROL or BREAK held with
       the keyboard dead, or a console key held with the console keys dead:
       dead wins in the core, so the held part does nothing.
+    - v0.6: MMU's bit 0 (PB0 held at 1) with FLAGS1's bit 3 (PB0 held at
+      0): low wins in the core.
     """
     sel = fields.get("PIA_SEL", 0)
     if sel & 0x03 == 0x01 or sel & 0x0C == 0x04:
@@ -184,6 +189,8 @@ def why_not_canonical(fields):
         return "the keyboard dead with a key, SHIFT, CONTROL or BREAK held: dead wins"
     if gin & 0x08 and gin & 0x07:
         return "the console keys dead with START, SELECT or OPTION held: dead wins"
+    if fields.get("MMU", 0) & 0x01 and fields.get("FLAGS1", 0) & 0x08:
+        return "PB0 held high and low (MMU bit 0 with FLAGS1 bit 3): low wins"
     return None
 
 
@@ -369,7 +376,7 @@ def selftest():
         assert at != V1_BYTES or name == "RAM_FLAKY_START"
     while at in RESERVED:
         at += 1
-    assert at == BODY_LEN and len(FIELDS) == 31 and len(BY_NAME) == 31
+    assert at == BODY_LEN and len(FIELDS) == 32 and len(BY_NAME) == 32
     assert len(body_masks()) == BODY_LEN and not any(body_masks()[i] for i in RESERVED)
     assert HEADER_LEN == 8 and len(MAGIC) == 4 and VERSION == 2
 
@@ -472,8 +479,23 @@ def selftest():
     assert check(pack(REFERENCE, {4: 2})) == (True, "accepted")
     ok, why = check(pack({"STICK_HELD": 0x01}, {4: 1}))
     assert not ok and "reserved in version 1" in why, why
-    ok, why = check(pack({}, {8 + 33: 1, 6: 1, 4: 2}))
+    ok, why = check(pack({}, {8 + 35: 1, 6: 1, 4: 2}))
     assert not ok and why.endswith("a reserved byte"), why
+    # v0.6: the MMU's byte (33: port B's bit n held, as the MMU sees it) and the extra banks' bits (4: the
+    # third extra bank, 5: all of them) in RAM_MISSING and RAM_STUCK_AT
+    data = pack({"MMU": 0xB7})
+    assert data[4] == 2 and data[8 + 33] == 0xB7 and check(data) == (True, "accepted")
+    refuses({"MMU": 0x08}, "outside its mask")
+    refuses({"MMU": 0x40}, "outside its mask")
+    refuses({"MMU": 0x01, "FLAGS1": 0x08}, "PB0 held high and low")
+    pack({"MMU": 0x04, "FLAGS1": 0x08})
+    data = pack({"RAM_STUCK_AT": 0x10, "RAM_STUCK0": 0x08})
+    assert data[4] == 1 and data[8 + 21] == 0x10 and check(data) == (True, "accepted")
+    assert check(pack({"RAM_MISSING": 0x20}))[0] and check(pack({"RAM_MISSING": 0x3F}))[0]
+    refuses({"RAM_MISSING": 0x40}, "outside its mask")
+    refuses({"RAM_STUCK_AT": 0x80, "RAM_STUCK0": 1}, "outside its mask")
+    refuses({"RAM_FLAKY_AT": 0x10, "RAM_FLAKY": 1}, "outside its mask")   # the flaky group: the main banks only
+    refuses({"RAM_STUCK_AT": 0x20}, "no bit to apply")
     for name, value in (("GTIA_IN", 0x37), ("KEY_HELD", 0xBF), ("KEY_KR2", 0x07), ("STICK_HELD", 0xFF)):
         assert check(pack({name: value}))[0], name
     pack({"KEY_KR2": 0x08})

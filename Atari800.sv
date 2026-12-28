@@ -219,9 +219,9 @@ localparam CONF_STR = {
 	"P6FC1,FLT,Load faults;",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
-	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
-	"P6O[106:102],Chip 2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
+	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,One extra bank,All extra banks;",
+	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Bank select stuck,Bank window open,ANTIC bank stuck on,OS stays in,BASIC stays in,Self-test stays in;",
+	"P6O[106:102],Chip 2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Bank select stuck,Bank window open,ANTIC bank stuck on,OS stays in,BASIC stays in,Self-test stays in;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 `endif
@@ -238,7 +238,7 @@ localparam CONF_STR = {
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	// upstream's release this fork is based on, then the fork's own version: only that
 	// one goes up with a build (28 of the About page's 30 characters with the name)
-	"V,v260823 faults v0.5"
+	"V,v260823 faults v0.6"
 `else
 	"V,v",`BUILD_DATE
 `endif

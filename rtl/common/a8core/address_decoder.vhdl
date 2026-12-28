@@ -118,6 +118,8 @@ PORT
 	-- Memory read mux output
 	MEMORY_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
 	READ_SOURCE : out std_logic_vector(2 downto 0); -- faults: byte 0's source: 000 other, 001 base RAM, 010 OS ROM, 011 cartridge, 100 none (last_bus_reg)
+	READ_XRAM : out std_logic_vector(1 downto 0); -- faults: with source 000: bit 0 the byte is an extra 16K bank's (SDRAM bank 4 up), bit 1 bank 6's, the third
+	FAULT_PB : in std_logic_vector(7 downto 0) := x"00"; -- faults: fault_inject's PB_STUCK (F_MMU). Bit 2 holds bit 2 of the Axlon register and the Incognito's; all go to the Incognito
 	
 	-- Flash and internal RAM take 2 cycles to access. SRAM takes 1 cycle.
 	-- Allow us to say we're not ready for a cycle
@@ -226,6 +228,8 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal has_ram : std_logic;
 	signal axlon_bank_reg : std_logic_vector(7 downto 0);
 	signal axlon_bank_next : std_logic_vector(7 downto 0);
+	signal axlon_bank : std_logic_vector(7 downto 0); -- faults: the register as the card's decoder reads it
+	signal x_third, inc_third : std_logic; -- faults: the bank is SDRAM bank 6
 	
 	-- even though we have 3 targets (flash, ram, rom) and 3 masters, only allow access to one a a time - simpler.
 	signal state_next : std_logic_vector(2 downto 0);
@@ -460,7 +464,7 @@ BEGIN
 		a => addr_next(15 downto 0), d => data_write_next(7 downto 0), we => write_enable_next, antic => antic_fetch_real_next,
 		rd4 => inc_rd4, rd5 => inc_rd5, sdo => ULTIME_DATA(3),
 		io => inc_io, base => inc_base, ext => inc_ext, rom => inc_rom, s4 => inc_s4, s5 => inc_s5, drv => inc_drv,
-		q => inc_q, ra => inc_ra, fa => inc_fa);
+		q => inc_q, ra => inc_ra, fa => inc_fa, f => FAULT_PB);
 	inc_own <= incog and not (inc_io or inc_s4 or inc_s5);
 	page <= x"00" when inc_own = '1' else addr_next(15 downto 8);
 
@@ -898,7 +902,11 @@ BEGIN
 	extended_access_cpu <= (extended_access_addr and cpu_fetch_real_next and not(portb(4)));
 	extended_access_either <= extended_access_addr and not(portb(4));
 	
-	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode,atari800mode_16k,axlon_bank_reg)
+	axlon_bank <= axlon_bank_reg(7 downto 3) & (axlon_bank_reg(2) or FAULT_PB(2)) & axlon_bank_reg(1 downto 0); -- faults: a select bit stuck: banks n and n+4 are one
+	x_third <= '1' when extended_bank = "000000110" else '0';
+	inc_third <= '1' when inc_ra = "000010" else '0';
+
+	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode,atari800mode_16k,axlon_bank)
 	begin	
 		extended_bank <= "0000000"&addr_next(15 downto 14);
 		extended_self_test <= '1';
@@ -925,7 +933,7 @@ BEGIN
 					has_ram <= not(addr_next(15)) or not(addr_next(14));
 					-- Plus full Axlon extension
 					if (extended_access_addr='1') then
-						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
+						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank(7 downto 0)));
 					end if;
 				when others =>
 			end case;
@@ -966,7 +974,7 @@ BEGIN
 					basic_latched_when_banking <= '0';
 				when "111" => -- 4MB Axlon!	
 					if (extended_access_addr='1') then
-						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank_reg(7 downto 0)));
+						extended_bank <= std_logic_vector("000000100" + unsigned('0'&axlon_bank(7 downto 0)));
 					end if;
 				when others =>
 					-- TODO - portc!
@@ -1099,11 +1107,13 @@ end generate;
 		freezer_dout, freezer_request_complete,
 		SDRAM_FREEZER_RAM_ADDR, SDRAM_FREEZER_ROM_ADDR,
 		memac_check, memac_data_read, memac_request_complete,
-		incog, inc_own, inc_base, inc_ext, inc_rom, inc_drv, inc_q, inc_ra, inc_fa, page
+		incog, inc_own, inc_base, inc_ext, inc_rom, inc_drv, inc_q, inc_ra, inc_fa, page,
+		x_third, inc_third
 	)
 	begin
 		MEMORY_DATA_INT <= (others => '1');
 		READ_SOURCE <= "000";
+		READ_XRAM <= "00";
 		
 		ROM_ADDR <= (others=>'0');
 		RAM_ADDR <= addr_next(18 downto 0);
@@ -1173,6 +1183,7 @@ end generate;
 			request_complete <= memac_request_complete;
 		else
 			if (has_ram='1') then
+				READ_XRAM <= x_third & or_reduce(extended_bank(8 downto 2)); -- faults: where READ_SOURCE is "000" below; a later source over the window keeps its own tag
 				if (extended_bank>=std_logic_vector(to_unsigned(sdram_start_bank,9))) then
 					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
 					READ_SOURCE <= "00" & not(or_reduce(extended_bank(8 downto 2)));
@@ -1616,6 +1627,7 @@ end generate;
 					request_complete <= sdram_request_COMPLETE;
 				end if;
 				if inc_ext = '1' then
+					READ_XRAM <= inc_third & '1';
 					SDRAM_ADDR(22 downto 14) <= std_logic_vector(to_unsigned(4, 9) + unsigned(inc_ra));
 				elsif inc_rom = '1' then
 					SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);

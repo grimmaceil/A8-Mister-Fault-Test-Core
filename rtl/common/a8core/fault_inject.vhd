@@ -25,6 +25,8 @@ package fault_inject_pkg is
 	-- The Faults page's two picks, as a 16-bit menu config (make_config):
 	-- 15:11 chip, 10:9 RAM fault, 8:6 RAM bank, 5:3 data bit, 2:1 empty
 	-- reads, 0 spare. menu_to_wide turns it into the fault vector.
+	-- RAM bank: 0 (and 7) the four main banks, 1-4 one of them, 5 the third
+	-- extra bank, 6 every extra bank (v0.6; the vector's bits 4, 5).
 	-----------------------------------------------------------------------
 	-- RAM fault, bits 10:9
 	constant RAM_NONE    : natural := 0;
@@ -38,7 +40,7 @@ package fault_inject_pkg is
 	constant EMPTY_FF       : natural := 2;
 	constant EMPTY_RANDOM   : natural := 3;
 
-	-- chip fault, bits 15:11, in the OSD list's order; 26-31 spare = no fault
+	-- chip fault, bits 15:11, in the OSD list's order; all 32 codes used since v0.6
 	constant CHIP_NONE : natural := 0;
 	constant CHIP_OS_D800_OUT : natural := 1;
 	constant CHIP_OS_E000_OUT : natural := 2;
@@ -65,6 +67,13 @@ package fault_inject_pkg is
 	constant CHIP_PIA_A1_1_LATE : natural := 23;
 	constant CHIP_ANTIC_OUT : natural := 24;   -- B_ANTIC_OUT (N14), on the menu since the scout's part 1
 	constant CHIP_GTIA_OUT : natural := 25;    -- B_GTIA_OUT (N6)
+	-- v0.6, the MMU's six: each one bit of F_MMU, a port B line held where the MMU reads it
+	constant CHIP_BANK_SEL : natural := 26;    -- PB2 at 1: two banks are one
+	constant CHIP_BANK_OPEN : natural := 27;   -- PB4 at 0: the CPU's bank window never shuts
+	constant CHIP_ANTIC_BANK : natural := 28;  -- PB5 at 0: ANTIC always in the bank (where it has a line of its own)
+	constant CHIP_OS_IN : natural := 29;       -- PB0 at 1: the OS ROM stays in
+	constant CHIP_BASIC_IN : natural := 30;    -- PB1 at 0: BASIC stays in
+	constant CHIP_SELFTEST_IN : natural := 31; -- PB7 at 0: the self-test ROM stays in
 
 	-- the menu's "Cart byte varies": bank 21 $BEFF, padding that selfchk CRC-checks (diag 0.16's 8 Mbit .car)
 	constant CART_BYTE : natural := 16#2BEFF#;
@@ -83,8 +92,11 @@ package fault_inject_pkg is
 	-- body length (40), the 16-bit sum of the 40 body bytes; then the body,
 	-- these 40 bytes. Version 1 has only bytes 0-27; its 28-39 must be 0.
 	-- Version 2 (the fault scout's part 1, 2026-12-19) adds the inputs,
-	-- bytes 28-32 and 34; 33 and 35-39 stay reserved (0) for part 2. A bit
-	-- outside a byte's "may set" mask (byte_mask) refuses the whole file.
+	-- bytes 28-32 and 34; 35-39 stay reserved (0) for part 2. v0.6 uses the
+	-- room version 2 left, with no new version: byte 33 (the MMU) and bits
+	-- 5:4 of bytes 20 and 21 (the extra banks); an older core refuses such a
+	-- file by its own masks. A bit outside a byte's "may set" mask
+	-- (byte_mask) refuses the whole file.
 	--
 	-- idx, may set, meaning ("value only": the byte alone is no fault):
 	--   0  F_FLAGS0           FF  the B_ flags below, bits 0-7
@@ -110,9 +122,13 @@ package fault_inject_pkg is
 	--  17  F_BUS_STUCK0       FF  data bits stuck on every read
 	--  18  F_BUS_STUCK1       FF
 	--  19  F_NOISE            0F  n: one bit flips on a read with chance 2^-n
-	--  20  F_RAM_MISSING      0F  banks missing: bit 0 $0000-$3FFF to bit 3
-	--                             $C000-$FFFF
-	--  21  F_RAM_STUCK_AT     0F  the banks the two stuck masks apply to
+	--  20  F_RAM_MISSING      3F  banks missing: bit 0 $0000-$3FFF to bit 3
+	--                             $C000-$FFFF of the main 64K; bit 4 the
+	--                             third extra 16K bank (SDRAM bank 6: a
+	--                             130XE's at port B $EB, an Axlon card's
+	--                             or an Incognito's bank 2), bit 5 every
+	--                             extra bank (SDRAM bank 4 up)
+	--  21  F_RAM_STUCK_AT     3F  the banks the two stuck masks apply to
 	--  22  F_RAM_STUCK0       FF  data bits stuck at 0
 	--  23  F_RAM_STUCK1       FF  data bits stuck at 1
 	--  24  F_RAM_FLAKY_AT     0F  the banks with flaky bits
@@ -131,7 +147,16 @@ package fault_inject_pkg is
 	--  31  F_KEY_HELD         BF  bit 7 on, bits 5:0 the key's KBCODE: held
 	--  32  F_KEY_KR2          0F  the B_ bits below: SHIFT, CONTROL, BREAK
 	--                             held; the keyboard dead
-	--  33                     00  reserved (part 2)
+	--  33  F_MMU              B7  port B's lines held where the MMU reads
+	--                             them, bit n the line PBn: 0 (the OS ROM
+	--                             stays in) and 2 (a bank select) at 1; 1
+	--                             (BASIC stays in), 4 (the CPU's bank
+	--                             window open), 5 (ANTIC in the bank) and
+	--                             7 (the self-test stays in) at 0. Bit 2
+	--                             also holds bit 2 of an Axlon card's and
+	--                             an Incognito's bank register; on an
+	--                             Incognito in its XL/XE map all six hold
+	--                             the board's own copy of the pins
 	--  34  F_WORN_TIME        07  n: a worn contact's level lasts 2^n ms of
 	--                             machine time (1-128 ms). Value only
 	--  35-39                  00  reserved (part 2)
@@ -168,6 +193,7 @@ package fault_inject_pkg is
 	constant F_GTIA_IN : natural := 30;
 	constant F_KEY_HELD : natural := 31;
 	constant F_KEY_KR2 : natural := 32;
+	constant F_MMU : natural := 33;
 	constant F_WORN_TIME : natural := 34;
 
 	-- F_FLAGS0's bits
@@ -201,6 +227,8 @@ package fault_inject_pkg is
 	constant B_CONTROL_HELD : natural := 1;
 	constant B_BREAK_HELD : natural := 2;
 	constant B_KBD_DEAD : natural := 3;
+	-- F_MMU's bits held at 1 (PB0, PB2); its other four (PB1, PB4, PB5, PB7: x"B2") are held at 0
+	constant MMU_SET : std_logic_vector(7 downto 0) := x"05";
 
 	constant FLT_MAGIC    : std_logic_vector(31 downto 0) := x"4C463841";  -- "A8FL", first byte in bits 7:0
 	constant FLT_VERSION  : natural := 2;   -- the newest this core reads; it reads 1 too
@@ -217,7 +245,7 @@ package fault_inject_pkg is
 	function fbyte(v : fault_vec; idx : natural) return std_logic_vector;         -- 7 downto 0
 	-- v with byte idx = val (for testbenches)
 	function with_byte(v : fault_vec; idx, val : natural) return fault_vec;
-	-- the bits a version-2 .flt body byte 0..39 may set; x"00" for the reserved 33, 35..39
+	-- the bits a version-2 .flt body byte 0..39 may set; x"00" for the reserved 35..39
 	function byte_mask(idx : natural) return std_logic_vector;                    -- 7 downto 0
 	-- a byte is set, other than a "value only" one
 	function any_fault(v : fault_vec) return boolean;
@@ -296,30 +324,31 @@ package body fault_inject_pkg is
 	end with_byte;
 
 	-- bit by bit: bits 1:0 of every field byte but F_OS_OUT's bit 0; bit 2
-	-- unless the byte is a 2-bit one; bit 3 unless it is a 2- or 3-bit one;
-	-- bits 5:4 unless it is a 2-, 3- or 4-bit one or F_OS_OUT; bit 6
-	-- unless, besides, it is F_GTIA_IN or F_KEY_HELD; bit 7 unless,
-	-- besides, it is F_FLAGS1, the cartridge offset's top byte or
-	-- F_GTIA_IN. The reserved bytes are no field
+	-- unless the byte is a 2-bit one; bit 3 unless it is a 2- or 3-bit one
+	-- or F_MMU; bits 5:4 unless it is a 2-, 3- or 4-bit one or F_OS_OUT; bit
+	-- 6 unless, besides, it is a 6-bit one (F_GTIA_IN, F_RAM_MISSING,
+	-- F_RAM_STUCK_AT), F_KEY_HELD or F_MMU; bit 7 unless, besides, it is
+	-- F_FLAGS1, the cartridge offset's top byte or a 6-bit one. The
+	-- reserved bytes are no field
 	function byte_mask(idx : natural) return std_logic_vector is
-		variable field, two, three, four, os_out, six, seven : boolean;
+		variable field, two, three, four, os_out, six, seven, mmu : boolean;
 		variable m : std_logic_vector(7 downto 0);
 	begin
-		field  := idx <= F_KEY_KR2 or idx = F_WORN_TIME;
+		field  := idx <= F_WORN_TIME;
 		two    := idx = F_VCOUNT or idx = F_EMPTY;
 		three  := idx = F_WORN_TIME;
-		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_MISSING
-		          or idx = F_RAM_STUCK_AT or idx = F_RAM_FLAKY_AT or idx = F_KEY_KR2;
+		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_FLAKY_AT or idx = F_KEY_KR2;
 		os_out := idx = F_OS_OUT;
-		six    := idx = F_GTIA_IN;
+		six    := idx = F_GTIA_IN or idx = F_RAM_MISSING or idx = F_RAM_STUCK_AT;
 		seven  := idx = F_FLAGS1 or idx = F_CART_BYTE + 2;
+		mmu    := idx = F_MMU;
 		m(0) := to_sl(field and not os_out);
 		m(1) := to_sl(field);
 		m(2) := to_sl(field and not two);
-		m(3) := to_sl(field and not two and not three);
+		m(3) := to_sl(field and not two and not three and not mmu);
 		m(4) := to_sl(field and not two and not three and not four and not os_out);
 		m(5) := to_sl(field and not two and not three and not four and not os_out);
-		m(6) := to_sl(field and not two and not three and not four and not os_out and not six and not (idx = F_KEY_HELD));
+		m(6) := to_sl(field and not two and not three and not four and not os_out and not six and not (idx = F_KEY_HELD) and not mmu);
 		m(7) := to_sl(field and not two and not three and not four and not os_out and not six and not seven);
 		return m;
 	end byte_mask;
@@ -344,7 +373,7 @@ package body fault_inject_pkg is
 		variable ram   : natural range 0 to 3;
 		variable bank  : natural range 0 to 7;
 		variable dbit  : std_logic_vector(7 downto 0) := (others => '0');
-		variable banks : std_logic_vector(3 downto 0);
+		variable banks : std_logic_vector(5 downto 0);
 		variable late  : boolean;
 	begin
 		chip := to_integer(unsigned(cfg(15 downto 11)));
@@ -352,13 +381,15 @@ package body fault_inject_pkg is
 		bank := to_integer(unsigned(cfg(8 downto 6)));
 		dbit(to_integer(unsigned(cfg(5 downto 3)))) := '1';
 		for k in 0 to 3 loop
-			-- the bank field: 1-4 is bank k + 1, 0 and 5-7 are all four
-			banks(k) := to_sl(bank = k + 1 or bank = 0 or bank > 4);
+			-- the bank field: 1-4 is bank k + 1, 0 and 7 are all four
+			banks(k) := to_sl(bank = k + 1 or bank = 0 or bank = 7);
 		end loop;
+		banks(4) := to_sl(bank = 5);   -- the third extra bank
+		banks(5) := to_sl(bank = 6);   -- every extra bank
 
 		-- the RAM slot
 		if ram = RAM_STUCK0 or ram = RAM_STUCK1 then
-			v(8 * F_RAM_STUCK_AT + 3 downto 8 * F_RAM_STUCK_AT) := banks;
+			v(8 * F_RAM_STUCK_AT + 5 downto 8 * F_RAM_STUCK_AT) := banks;
 		end if;
 		if ram = RAM_STUCK0 then
 			v(8 * F_RAM_STUCK0 + 7 downto 8 * F_RAM_STUCK0) := dbit;
@@ -367,10 +398,10 @@ package body fault_inject_pkg is
 			v(8 * F_RAM_STUCK1 + 7 downto 8 * F_RAM_STUCK1) := dbit;
 		end if;
 		if ram = RAM_MISSING then
-			v(8 * F_RAM_MISSING + 3 downto 8 * F_RAM_MISSING) := banks;
+			v(8 * F_RAM_MISSING + 5 downto 8 * F_RAM_MISSING) := banks;
 		end if;
 
-		-- the chip slot (0 and 26-31: nothing)
+		-- the chip slot (0: nothing)
 		for k in 1 to 3 loop
 			v(8 * F_OS_OUT + k) := to_sl(chip = CHIP_OS_D800_OUT + k - 1);
 		end loop;
@@ -398,6 +429,12 @@ package body fault_inject_pkg is
 		end if;
 		v(8 * F_VCOUNT + 0) := to_sl(chip = CHIP_VCOUNT_0 or chip = CHIP_VCOUNT_TOP128);        -- 1, 2, 3
 		v(8 * F_VCOUNT + 1) := to_sl(chip = CHIP_VCOUNT_200 or chip = CHIP_VCOUNT_TOP128);
+		v(8 * F_MMU + 2) := to_sl(chip = CHIP_BANK_SEL);       -- F_MMU's bit n: PBn
+		v(8 * F_MMU + 4) := to_sl(chip = CHIP_BANK_OPEN);
+		v(8 * F_MMU + 5) := to_sl(chip = CHIP_ANTIC_BANK);
+		v(8 * F_MMU + 0) := to_sl(chip = CHIP_OS_IN);
+		v(8 * F_MMU + 1) := to_sl(chip = CHIP_BASIC_IN);
+		v(8 * F_MMU + 7) := to_sl(chip = CHIP_SELFTEST_IN);
 		v(8 * F_FLAGS1 + B_CART_BYTE) := to_sl(chip = CHIP_CART_BYTE);
 		if chip = CHIP_CART_BYTE then
 			v(8 * F_CART_BYTE + 23 downto 8 * F_CART_BYTE) := std_logic_vector(to_unsigned(CART_BYTE, 24));
@@ -410,7 +447,8 @@ package body fault_inject_pkg is
 
 	-- Decision 4 of the Part B plan, with rulings PB19 to PB21:
 	--   ORed: both flag bytes, F_OS_OUT, the OS, cartridge and bus stuck
-	--     masks, F_CART_OPEN, F_RAM_MISSING, F_RAM_FLAKY_AT, F_RAM_FLAKY.
+	--     masks, F_CART_OPEN, F_RAM_MISSING, F_RAM_FLAKY_AT, F_RAM_FLAKY,
+	--     F_MMU (v0.6: each bit its own line).
 	--   A group is one fault, so it is never mixed (PB20): the RAM stuck
 	--     group (F_RAM_STUCK_AT, _STUCK0, _STUCK1) is the file's if the
 	--     file's F_RAM_STUCK_AT is not 0, else the menu's; the OS flaky
@@ -420,7 +458,7 @@ package body fault_inject_pkg is
 	--   F_CART_BYTE: the file's if the file has B_CART_BYTE, else the
 	--     menu's.
 	--   The file's: F_NOISE, F_RAM_FLAKY_START, which no menu pick sets.
-	--     So are the inputs (bytes 28-39): ORed with the menu's zeros.
+	--     So are the inputs (bytes 28-32, 34): ORed with the menu's zeros.
 	--   F_EMPTY: the file's if the file has any byte set, else the menu's
 	--     (PB21).
 	-- fault_config also joins the page's two Chip lines with it, "Chip 2" as
@@ -500,6 +538,7 @@ port (
 	ATARI800MODE   : in  std_logic;                     -- 1: 400/800
 	ADDR           : in  std_logic_vector(15 downto 0); -- PBI_ADDR_INT (the decoder's addr_next)
 	READ_SOURCE    : in  std_logic_vector(2 downto 0);  -- SRC_x
+	READ_XRAM      : in  std_logic_vector(1 downto 0);  -- with SRC_OTHER: 0 the byte is an extra 16K bank's, 1 the third one's
 	CART_OFFSET    : in  std_logic_vector(22 downto 0); -- SDRAM_ADDR on a cartridge read
 	DATA_IN        : in  std_logic_vector(7 downto 0);  -- MEMORY_DATA(7 downto 0)
 	DATA_OUT       : out std_logic_vector(7 downto 0);  -- to the CPU, ANTIC and GTIA
@@ -524,6 +563,7 @@ port (
 	RDY_OUT        : out std_logic;
 	PORTB_IN       : in  std_logic_vector(7 downto 0);  -- the PIA's port B
 	PORTB_OUT      : out std_logic_vector(7 downto 0);  -- to the MMU
+	PB_STUCK       : out std_logic_vector(7 downto 0);  -- F_MMU, registered: to the decoder's own bank registers
 	COLOUR_IN      : in  std_logic_vector(7 downto 0);  -- GTIA's colour
 	COLOUR_OUT     : out std_logic_vector(7 downto 0);
 	SPEAKER_IN     : in  std_logic;                     -- GTIA_SOUND, the console speaker: '0' at rest
@@ -551,8 +591,24 @@ end fault_inject;
 -- fault_config acts on. Every byte but a "value only" one makes any_fault
 -- true, and that puts the core's own empty reads on F_EMPTY's model
 -- (ruling PB16): so does a flag that changes only an output here
--- (B_SEROUT_DEAD, B_VIDEO_OFF, B_PB0_LOW, B_RDY_HELD), and so does
+-- (B_SEROUT_DEAD, B_VIDEO_OFF, B_PB0_LOW, B_RDY_HELD, F_MMU), and so does
 -- B_AUDIO_MUTE.
+--
+-- The extra banks (v0.6). The decoder tags a byte of an extra 16K bank
+-- (SDRAM bank 4 up: an XL/XE size's by port B, an Axlon card's, the
+-- Incognito's 1 MB) on READ_XRAM, beside READ_SOURCE's "other": bit 0, and
+-- bit 1 for SDRAM bank 6, the third of them, the one bank every size has
+-- (a 130XE's four are 4-7). F_RAM_MISSING's and F_RAM_STUCK_AT's bit 4
+-- name that bank, bit 5 all of them, and the read then takes steps 1 and 4
+-- below as a main bank's does. Where another source's byte lies over the
+-- window (the self-test at $5000) the tag is not "other", and no bank's.
+-- The flaky group stays the main banks'.
+--
+-- The MMU (v0.6). F_MMU's bit n holds port B's line n on PORTB_OUT, the
+-- MMU's copy alone (the PIA and the CPU's readback keep the true pin):
+-- bits 0 and 2 at 1, bits 1, 4, 5, 7 at 0. B_PB0_LOW beats bit 0. The
+-- registered byte also goes out as PB_STUCK: an Axlon card's and the
+-- Incognito's bank registers are the decoder's, not port B.
 --
 -- Time is the seconds counter: ENABLE_179 pulses (machine cycles, whatever
 -- the CPU's speed) divided by CYCLES_PER_SECOND, in 16 bits that stop at
@@ -640,8 +696,8 @@ architecture vhdl of fault_inject is
 	signal last_bus : std_logic_vector(7 downto 0) := (others => '0');
 
 	-- FAULTS in registers, one clock behind it. Base RAM and empty reads:
-	signal ram_miss_r   : std_logic_vector(3 downto 0) := (others => '0'); -- F_RAM_MISSING: bit k, ADDR(15:14) = k
-	signal ram_stuck_r  : std_logic_vector(3 downto 0) := (others => '0'); -- F_RAM_STUCK_AT, the same
+	signal ram_miss_r   : std_logic_vector(5 downto 0) := (others => '0'); -- F_RAM_MISSING: bit k, ADDR(15:14) = k; 4 the third extra bank, 5 all
+	signal ram_stuck_r  : std_logic_vector(5 downto 0) := (others => '0'); -- F_RAM_STUCK_AT, the same
 	signal ram_clr_r    : std_logic_vector(7 downto 0) := (others => '0'); -- F_RAM_STUCK0: the data bits stuck at 0
 	signal ram_set_r    : std_logic_vector(7 downto 0) := (others => '0'); -- F_RAM_STUCK1: the data bits stuck at 1
 	signal ram_flaky_r  : std_logic_vector(3 downto 0) := (others => '0'); -- F_RAM_FLAKY_AT, bit k as above
@@ -686,6 +742,7 @@ architecture vhdl of fault_inject is
 	signal antic_out_r : std_logic := '0'; -- B_ANTIC_OUT
 	signal serout_r    : std_logic := '0'; -- B_SEROUT_DEAD
 	signal pb0_r       : std_logic := '0'; -- B_PB0_LOW
+	signal mmu_r       : std_logic_vector(7 downto 0) := (others => '0'); -- F_MMU: bit n holds PBn
 	signal blank_r     : std_logic := '0'; -- B_VIDEO_OFF, B_GTIA_OUT or B_ANTIC_OUT: no colour
 	signal rdy_held_r  : std_logic := '0'; -- B_RDY_HELD
 	-- the inputs (.flt version 2)
@@ -720,12 +777,13 @@ architecture vhdl of fault_inject is
 
 	-- per access
 	signal is_ram, is_os, is_cart, is_empty : std_logic;
+	signal is_x      : std_logic; -- an extra bank's byte
 	signal os_rng    : std_logic_vector(3 downto 0); -- ADDR in $C000-$CFFF, $D800-$DFFF, $E000-$EFFF, $F000-$FFFF
 	signal page_d0, page_d2, page_d3, page_d4 : std_logic;
 	signal irqen_wr  : std_logic; -- ADDR is POKEY's IRQEN, $D2xE
 	signal vc_hit    : std_logic; -- ADDR is VCOUNT, $D4xB
-	signal miss_hit  : std_logic; -- a base RAM read in a missing bank
-	signal stuck_hit : std_logic; -- a base RAM read in a bank with stuck bits
+	signal miss_hit  : std_logic; -- a RAM read in a missing bank
+	signal stuck_hit : std_logic; -- a RAM read in a bank with stuck bits
 	signal use_empty : std_logic; -- the byte is the empty value
 	signal use_const : std_logic; -- the byte is const_val
 	signal cart_hit  : std_logic; -- a cartridge read of the byte at F_CART_BYTE
@@ -759,8 +817,8 @@ begin
 	begin
 		if rising_edge(CLK) then
 			-- base RAM
-			ram_miss_r  <= FAULTS(8 * F_RAM_MISSING + 3 downto 8 * F_RAM_MISSING);
-			ram_stuck_r <= FAULTS(8 * F_RAM_STUCK_AT + 3 downto 8 * F_RAM_STUCK_AT);
+			ram_miss_r  <= FAULTS(8 * F_RAM_MISSING + 5 downto 8 * F_RAM_MISSING);
+			ram_stuck_r <= FAULTS(8 * F_RAM_STUCK_AT + 5 downto 8 * F_RAM_STUCK_AT);
 			ram_clr_r   <= FAULTS(8 * F_RAM_STUCK0 + 7 downto 8 * F_RAM_STUCK0);
 			ram_set_r   <= FAULTS(8 * F_RAM_STUCK1 + 7 downto 8 * F_RAM_STUCK1);
 			ram_flaky_r <= FAULTS(8 * F_RAM_FLAKY_AT + 3 downto 8 * F_RAM_FLAKY_AT);
@@ -808,6 +866,7 @@ begin
 			antic_out_r <= FAULTS(8 * F_FLAGS1 + B_ANTIC_OUT);
 			serout_r    <= FAULTS(8 * F_FLAGS0 + B_SEROUT_DEAD);
 			pb0_r       <= FAULTS(8 * F_FLAGS1 + B_PB0_LOW);
+			mmu_r       <= FAULTS(8 * F_MMU + 7 downto 8 * F_MMU);
 			blank_r     <= FAULTS(8 * F_FLAGS1 + B_VIDEO_OFF) or FAULTS(8 * F_FLAGS0 + B_GTIA_OUT)
 			               or FAULTS(8 * F_FLAGS1 + B_ANTIC_OUT);
 			rdy_held_r  <= FAULTS(8 * F_FLAGS1 + B_RDY_HELD);
@@ -920,6 +979,7 @@ begin
 	is_os    <= to_sl(READ_SOURCE = SRC_OSROM);
 	is_cart  <= to_sl(READ_SOURCE = SRC_CART);
 	is_empty <= to_sl(READ_SOURCE = SRC_EMPTY);
+	is_x     <= READ_XRAM(0) and to_sl(READ_SOURCE = SRC_OTHER);
 	os_rng(0) <= to_sl(ADDR(15 downto 12) = x"C");
 	os_rng(1) <= to_sl(ADDR(15 downto 11) = "11011");
 	os_rng(2) <= to_sl(ADDR(15 downto 12) = x"E");
@@ -931,9 +991,11 @@ begin
 	irqen_wr  <= page_d2 and to_sl(ADDR(3 downto 0) = x"E");
 	vc_hit    <= page_d4 and to_sl(ADDR(3 downto 0) = x"B");
 
-	-- base RAM reads in a bank of each mask
-	miss_hit  <= is_ram and ram_miss_r(to_integer(unsigned(ADDR(15 downto 14))));
-	stuck_hit <= is_ram and ram_stuck_r(to_integer(unsigned(ADDR(15 downto 14))));
+	-- RAM reads in a bank of each mask: the main 64K's by the address, an extra bank's by the decoder's tag
+	miss_hit  <= (is_ram and ram_miss_r(to_integer(unsigned(ADDR(15 downto 14)))))
+	          or (is_x and (ram_miss_r(5) or (ram_miss_r(4) and READ_XRAM(1))));
+	stuck_hit <= (is_ram and ram_stuck_r(to_integer(unsigned(ADDR(15 downto 14)))))
+	          or (is_x and (ram_stuck_r(5) or (ram_stuck_r(4) and READ_XRAM(1))));
 
 	-- an empty read: a missing RAM bank, an OS chip out on a 400/800,
 	-- POKEY, PIA, GTIA or ANTIC out, or the core's own empty read while
@@ -1066,8 +1128,9 @@ begin
 	RDY_OUT <= (RDY_IN and not (rdy_stop and rdy_held_r)) or antic_out_r;
 
 	-- the taps on the PIA's port B to the MMU, and on POKEY's serial out
-	PORTB_OUT(7 downto 1) <= PORTB_IN(7 downto 1);
-	PORTB_OUT(0) <= PORTB_IN(0) and not pb0_r;                               -- B_PB0_LOW: the OS ROM out
+	PORTB_OUT <= (PORTB_IN or (mmu_r and MMU_SET)) and not (mmu_r and not MMU_SET)   -- F_MMU: PBn held, 0 and 2 at 1
+	             and not ("0000000" & pb0_r);                                -- B_PB0_LOW: the OS ROM out; beats F_MMU's bit 0
+	PB_STUCK <= mmu_r;
 	SEROUT_OUT <= SEROUT_IN or serout_r;                                     -- B_SEROUT_DEAD: '1', the line idle
 
 	-- The inputs, each on its way into its chip, the chip answering. The

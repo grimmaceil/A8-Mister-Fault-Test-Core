@@ -498,9 +498,14 @@ begin
 		refused_file(patch(patch(patch(REF, 9, 16#80#), 6, 16#2C#), 7, 16#01#));
 		refused_file(patch(patch(REF, 36, 16#01#), 6, 16#AD#));
 		refused_file(fix_sum(patch(REF, 47, 16#80#)));   -- (addition) the last reserved byte
-		-- version 2's reserved bytes: 33 (file offset 41) and 35-39 (43-47)
-		refused_file(fix_sum(patch(patch(REF, 4, 2), 41, 16#01#)));
+		-- version 2's reserved bytes: 35-39 (file offset 43-47); 33 (41) is F_MMU since v0.6, bits 3 and 6 not
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 41, 16#08#)));
+		refused_file(fix_sum(patch(patch(REF, 4, 2), 41, 16#40#)));
 		refused_file(fix_sum(patch(patch(REF, 4, 2), 43, 16#01#)));
+		-- the RAM bank bytes: bits 4, 5 are the extra banks' (v0.6), 6, 7 nobody's; the flaky group has no 4, 5
+		refused_file(fix_sum(patch(REF, 8 + F_RAM_MISSING, 16#40#)));
+		refused_file(fix_sum(patch(REF, 8 + F_RAM_STUCK_AT, 16#8F#)));
+		refused_file(fix_sum(patch(REF, 8 + F_RAM_FLAKY_AT, 16#10#)));
 		-- a version-2 bit outside its mask: F_GTIA_IN's bit 6, F_KEY_HELD's bit 6
 		refused_file(fix_sum(patch(patch(REF, 4, 2), 8 + F_GTIA_IN, 16#40#)));
 		refused_file(fix_sum(patch(patch(REF, 4, 2), 8 + F_KEY_HELD, 16#40#)));
@@ -576,6 +581,21 @@ begin
 		-- the inputs: a version-2 file, and its fields arrive in place
 		v := with_byte(with_byte(with_byte(NONE, F_STICK_HELD, 16#0F#), F_KEY_HELD, 16#A1#), F_WORN_TIME, 4);
 		assert file_of(v)(4) = 2 report "versions: file_of(the inputs) is not version 2" severity failure;
+		send(file_of(v));
+		popup(LOADED);
+		faults(v);
+		areset_pulse;
+		popup(ACTIVE);
+
+		-- v0.6: the MMU's byte (33) makes a version-2 file; the extra banks' bits alone a version-1 one
+		v := with_byte(with_byte(with_byte(NONE, F_MMU, 16#B7#), F_RAM_STUCK_AT, 16#30#), F_RAM_STUCK0, 16#08#);
+		assert file_of(v)(4) = 2 report "versions: file_of(the MMU's byte) is not version 2" severity failure;
+		send(file_of(v));
+		popup(LOADED);
+		faults(v);
+		refused_file(patch(file_of(v), 4, 1), 0);   -- the same body said to be version 1
+		v := with_byte(with_byte(with_byte(NONE, F_RAM_MISSING, 16#20#), F_RAM_STUCK_AT, 16#1F#), F_RAM_STUCK1, 16#80#);
+		assert file_of(v)(4) = 1 report "versions: file_of(the extra banks' bits) is not version 1" severity failure;
 		send(file_of(v));
 		popup(LOADED);
 		faults(v);

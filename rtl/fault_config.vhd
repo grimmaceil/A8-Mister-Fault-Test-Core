@@ -16,7 +16,9 @@
 -- no fault: 127:123 chip fault, 106:102 the second chip fault ("Chip 2",
 -- the same codes; upstream's PokeyMax PSG options have those bits in the
 -- normal core, and Atari800.sv leaves them out here), 122:121 RAM fault,
--- 120:118 RAM bank, 117:116 empty reads, 109:107 data bit.
+-- 120:118 RAM bank (5 and 6: the extra banks, v0.6), 117:116 empty reads,
+-- 109:107 data bit. The chip fields' 32 codes are all faults but 0
+-- (v0.6: 26-31 are the MMU's six).
 --
 -- The latch: on each clock with ARESET '1', CONFIG takes a 320-bit fault
 -- vector (fault_inject_pkg's fault_vec), made in three steps.
@@ -88,8 +90,8 @@
 --   E (data bit)    a RAM bit stuck at 0 or 1, or an OS bit flaky (chip 4-7,
 --                   on either line)
 --   F (empty reads) a slot is not None, as fault_inject reads it: the RAM
---                   slot not 0, or a chip slot 1-25 (26-31 are spare
---                   codes, no fault; ruling FR10)
+--                   slot not 0, or a chip slot not 0 (ruling FR10; until
+--                   v0.6 codes 26-31 were spare, no fault)
 --
 -- Every register has its power-up value in its declaration; there is no
 -- reset. Registers and logic only: no RAM or ROM (FR4); the package's
@@ -194,7 +196,5 @@ begin
 	MENU_MASK(1) <= '1' when unsigned(ram) = 1 or unsigned(ram) = 2
 	                      or (unsigned(chip) >= 4 and unsigned(chip) <= 7)
 	                      or (unsigned(chip2) >= 4 and unsigned(chip2) <= 7) else '0';         -- E
-	MENU_MASK(2) <= '1' when unsigned(ram) /= 0
-	                      or (unsigned(chip) >= 1 and unsigned(chip) <= 25)
-	                      or (unsigned(chip2) >= 1 and unsigned(chip2) <= 25) else '0';        -- F
+	MENU_MASK(2) <= '1' when unsigned(ram) /= 0 or unsigned(chip) /= 0 or unsigned(chip2) /= 0 else '0';   -- F
 end rtl;

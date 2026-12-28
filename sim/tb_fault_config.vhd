@@ -714,14 +714,15 @@ begin
 		chk_mask(0, 23, "100");
 		chk_mask(0, 24, "100");       -- ANTIC not there (the scout's part 1)
 		chk_mask(0, 25, "100");       -- GTIA not there
-		chk_mask(0, 26, "000");       -- spare
+		chk_mask(0, 26, "100");       -- the MMU's six (v0.6): faults like any other, no data bit
+		chk_mask(0, 31, "100");
 		-- (addition) every (ram, chip) pair against the three rules; F's
-		-- chip slot is "not None" as fault_inject reads it, codes 1-25 (FR10)
+		-- chip slot is "not None" as fault_inject reads it, codes 1-31 (FR10; none is spare since v0.6)
 		for ram in 0 to 3 loop
 			for chip in 0 to 31 loop
 				if ram /= 0 then want_d := '1'; else want_d := '0'; end if;
 				if ram = 1 or ram = 2 or (chip >= 4 and chip <= 7) then want_e := '1'; else want_e := '0'; end if;
-				if ram /= 0 or (chip >= 1 and chip <= 25) then want_f := '1'; else want_f := '0'; end if;
+				if ram /= 0 or chip /= 0 then want_f := '1'; else want_f := '0'; end if;
 				chk_mask(ram, chip, want_f & want_e & want_d);
 				-- the same pick on "Chip 2" alone, then beside a "Chip"
 				-- that needs E and F (4) or F alone (25)
@@ -1111,6 +1112,23 @@ begin
 		chk_flt(CHIP_ANTIC_OUT, CHIP_POKEY_OUT, "antic-pokey-out");
 		chk_flt(CHIP_ANTIC_OUT, CHIP_GTIA_OUT, "antic-gtia-out");
 		chk_flt(CHIP_ANTIC_OUT, CHIP_PIA_OUT, "antic-pia-out");
+		-- v0.6: the MMU's six and their files; two of them on the two lines add up in the one byte
+		chk_flt(CHIP_BANK_SEL, CHIP_NONE, "bank-select-stuck");
+		chk_flt(CHIP_BANK_OPEN, CHIP_NONE, "bank-window-open");
+		chk_flt(CHIP_ANTIC_BANK, CHIP_NONE, "antic-bank-on");
+		chk_flt(CHIP_OS_IN, CHIP_NONE, "os-stays-in");
+		chk_flt(CHIP_BASIC_IN, CHIP_NONE, "basic-stays-in");
+		chk_flt(CHIP_SELFTEST_IN, CHIP_NONE, "selftest-stays-in");
+		chk_two(CHIP_OS_IN, CHIP_SELFTEST_IN, NO_FAULTS, with_byte(NO_FAULTS, F_MMU, 16#81#));
+		chk_two(CHIP_BANK_SEL, CHIP_POKEY_OUT, NO_FAULTS, with_byte(with_byte(NO_FAULTS, F_MMU, 4), F_FLAGS0, 1));
+		-- the extra banks' files against the RAM slot's picks: bank 5 the third extra bank, 6 all of them
+		read_flt("faults/extra-bank-d3.flt", file_v);
+		fields_e(0, RAM_STUCK0, 5, 3, 0);  chip2_e(0);  file_e <= NO_FAULTS;  reset_e;  chk_e(file_v, 1);
+		read_flt("faults/extra-banks-d3.flt", file_v);
+		fields_e(0, RAM_STUCK0, 6, 3, 0);  reset_e;  chk_e(file_v, 1);
+		read_flt("faults/extra-banks-missing.flt", file_v);
+		fields_e(0, RAM_MISSING, 6, 0, 0);  reset_e;  chk_e(file_v, 1);
+		assert fbyte(file_v, F_RAM_MISSING) = x"20" report cname.all & ": extra-banks-missing.flt" severity error;
 		chk_two(CHIP_PIA_DDR_FF, CHIP_POKEY_OUT, NO_FAULTS, with_byte(NO_FAULTS, F_FLAGS0, 16#21#));
 		chk_two(CHIP_POKEY_OUT, CHIP_PIA_DDR_FF, NO_FAULTS, with_byte(NO_FAULTS, F_FLAGS0, 16#21#));
 		-- two flaky OS parts: both, in the one data bit (D0)

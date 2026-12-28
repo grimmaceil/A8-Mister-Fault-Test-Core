@@ -49,8 +49,9 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
         until someone decides which side of the block it belongs on.
       - PBI_SNOOP_DATA has no other driver.
       - Part B's Task 6, the taps of Task 5. fault1's port map names every
-        port of the entity fault_inject, read from fault_inject.vhd (45
-        since the scout's part 1, the four input taps):
+        port of the entity fault_inject, read from fault_inject.vhd (47:
+        45 since the scout's part 1, the four input taps; v0.6's READ_XRAM
+        and PB_STUCK):
         a port the instance leaves out fails here, not at elaboration.
         The entity's whole port list is read and split on ';' (Part B's
         Task 7), so two ports on one line are two ports, and a piece that
@@ -69,6 +70,10 @@ wiring  (Task 5, Part B Task 6; spec 5.1, 8; the plan's review focus 4) In atari
         PORTB_OUT_F is in three (ruling PB12): the block, "PORTB_OPTIONS
         <= PORTB_OUT_F;" and that process's sensitivity list. COLOUR,
         GTIA_SOUND and SIO_TXD have one driver each, the block.
+        v0.6: READ_XRAM (the decoder's tag of an extra bank's byte) goes
+        from mmu1 to fault1 alone, and PB_STUCK (F_MMU, the port B bits
+        held) from fault1 to mmu1's FAULT_PB alone, for the decoder's own
+        bank registers (the Axlon card's, the Incognito's).
       - Seven lines stay raw (STAY_RAW; ruling PB12): antic_mirror's and
         gtia_mirror's WR_EN (the freezer's copies), mmu1's GTIA_WR_ENABLE
         and ANTIC_WR_ENABLE, "rdy_out <= antic_rdy;", "PORTB_OUT <=
@@ -115,6 +120,9 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         from inside the `ifdef; no other entry is on page 6. Without it, no
         entry is on page 6. A page 6 entry may carry mask prefixes (h, H, d
         or D and a digit 0-9 or A-V, Main_MiSTer's range).
+      - Both builds: the whole string is at most CONF_STR_MAX characters
+        and each entry at most CONF_ENTRY_MAX, Main_MiSTer's two buffers
+        (v0.6, whose two Chip lines are 562 characters each).
       - Every page 6 line fits the OSD, as menu.cpp draws it (ruling FR11):
         - a "-," text line, masked or not, with the space menu.cpp puts
           before it, is at most OSD_TEXT_COLS characters: a text line
@@ -139,9 +147,10 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         every other check, and show the wrong lines.
       - The values after the label in the P6O[127:123] line (CHIP_HEAD)
         are CHIP_ORDER: None, spec 6's 21 faults, the two "from 30s"
-        entries (answer 6), then ANTIC and GTIA not there (the scout's
-        part 1). P6_PAGE holds the "Chip 2" line, P6O[106:102], to the same
-        list (Task C2).
+        entries (answer 6), ANTIC and GTIA not there (the scout's part 1),
+        then the MMU's six (v0.6), which fill the five bits: 32 values.
+        P6_PAGE holds the "Chip 2" line, P6O[106:102], to the same list
+        (Task C2). Its "RAM bank" line has the two extra-bank values.
       - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
         names, through CHIP_LABELS, the label at index n, and every name in
         CHIP_LABELS has its constant. So the menu and the block agree on
@@ -433,8 +442,10 @@ FAULT1_MAP = {
     "STICK_IN": "PORTA_IN", "STICK_OUT": "PORTA_IN_F",
     "CONSOL_IN": "CONSOL_IN", "CONSOL_OUT": "CONSOL_IN_F",
     "TRIG_IN": "GTIA_TRIG_MERGED", "TRIG_OUT": "GTIA_TRIG_F",
+    # v0.6: the extra banks' tag in, the MMU's held port B bits out
+    "READ_XRAM": "READ_XRAM", "PB_STUCK": "PB_STUCK",
 }
-FAULT1_PORTS = 45  # the brief's count: 22 before Part B's Task 6, its 14, and the scout's part 1's 9
+FAULT1_PORTS = 47  # the brief's count: 22 before Part B's Task 6, its 14, the scout's part 1's 9, v0.6's 2
 
 # The lines that stay raw (ruling PB12: seven). Each is also one of its signal's uses in USES.
 RDY_RAW = "rdy_out <= antic_rdy;"
@@ -482,6 +493,11 @@ USES = {
                        (None, None, "SDRAM_ADDR <= SDRAM_ADDR_INT;")],
     "READ_SOURCE": [("mmu1", "READ_SOURCE", "READ_SOURCE"),
                     ("fault1", "READ_SOURCE", "READ_SOURCE")],
+    "READ_XRAM": [("mmu1", "READ_XRAM", "READ_XRAM"),
+                  ("fault1", "READ_XRAM", "READ_XRAM")],
+    # F_MMU's bits: the block holds port B's itself (PORTB_OUT_F); the decoder's own bank registers get the byte
+    "PB_STUCK": [("fault1", "PB_STUCK", "PB_STUCK"),
+                 ("mmu1", "FAULT_PB", "PB_STUCK")],
     # Part B's Task 6. A raw signal: its driver, the block's input, and the lines that stay raw.
     # A faulted or _RAW one: the block and the one chip port or assignment.
     "ANTIC_WRITE_ENABLE": [("mmu1", "ANTIC_WR_ENABLE", "ANTIC_WRITE_ENABLE"),
@@ -817,6 +833,8 @@ CHIP2_COLS = 27     # "Chip 2" may lose that space: the 20-character values are 
 HPS_IO = "sys/hps_io.sv"
 FAULT_CONFIG = "rtl/fault_config.vhd"
 MENU_BITS = 13      # upstream's status_menumask bits, C down to 0
+CONF_STR_MAX = 1024 * 10 - 1   # Main_MiSTer reads the whole string into cfgstr[1024 * 10]; `BUILD_DATE is 6 more
+CONF_ENTRY_MAX = 1024 * 2      # and one entry into buffer[(1024 * 2) + 1]
 
 P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
 CHIP_HEAD = "P6O[127:123],Chip,"
@@ -834,6 +852,9 @@ CHIP_ORDER = [
     "Cart byte varies",
     "PIA A1 at 0 from 30s", "PIA A1 at 1 from 30s",
     "ANTIC not there", "GTIA not there",
+    # v0.6, the MMU's six: 20 characters at most each ("Chip 2"'s row), so the design's longer words are cut
+    "Bank select stuck", "Bank window open", "ANTIC bank stuck on",
+    "OS stays in", "BASIC stays in", "Self-test stays in",
 ]
 
 # fault_inject.vhd's CHIP_<NAME> -> the label its code must have.
@@ -864,6 +885,12 @@ CHIP_LABELS = {
     "CHIP_PIA_A1_1_LATE": "PIA A1 at 1 from 30s",
     "CHIP_ANTIC_OUT": "ANTIC not there",
     "CHIP_GTIA_OUT": "GTIA not there",
+    "CHIP_BANK_SEL": "Bank select stuck",
+    "CHIP_BANK_OPEN": "Bank window open",
+    "CHIP_ANTIC_BANK": "ANTIC bank stuck on",
+    "CHIP_OS_IN": "OS stays in",
+    "CHIP_BASIC_IN": "BASIC stays in",
+    "CHIP_SELFTEST_IN": "Self-test stays in",
 }
 
 # The Faults page, spec 6's lines as fixed copy (CONF_STR entries, in order).
@@ -876,7 +903,7 @@ P6_PAGE = [
     "P6FC1,FLT,Load faults;",   # Part B's Task 7: the faults file, ioctl index 1; it takes no status bit
     "P6-;",
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
+    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,One extra bank,All extra banks;",
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
     CHIP2_HEAD + ",".join(CHIP_ORDER) + ";",   # Task C2: the same options
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
@@ -998,6 +1025,13 @@ def check_confstr():
     fv, pv = views["with"], views["without"]
     inside = f"inside `ifdef {MACRO}"
 
+    # Main_MiSTer's buffers (user_io.cpp, master, read 2026-12-28): cfgstr[1024 * 10] for the whole string,
+    # buffer[(1024 * 2) + 1] for one entry; a value goes through menu.cpp's s[256]
+    for view, seq in views.items():
+        whole = "".join(x[1] for x in seq)
+        if len(whole) + 6 > CONF_STR_MAX or max(len(e) for e in whole.split(";")) > CONF_ENTRY_MAX:
+            problems.append(f"{SV}: {view} {MACRO}, CONF_STR is {len(whole) + 6} characters, its longest entry "
+                            f"{max(len(e) for e in whole.split(';'))}: over {CONF_STR_MAX} or {CONF_ENTRY_MAX}")
     for view, seq in views.items():
         if not seq or seq[0][1] != "ATARI800;;":
             got = repr(seq[0][1]) if seq else "nothing"

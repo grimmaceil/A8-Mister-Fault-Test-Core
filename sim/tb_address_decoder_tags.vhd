@@ -14,6 +14,9 @@
 --   tag(a) = t   hold CPU_FETCH '1', CPU_WRITE_N '1' and CPU_ADDR a until
 --                MEMORY_READY_CPU = '1': READ_SOURCE = t in that cycle.
 --                No MEMORY_READY_CPU in 64 clocks fails.
+--   xtag(a, x)   tag(a, "other") with READ_XRAM = x in that cycle: "01" a
+--                byte of an extra 16K bank (SDRAM bank 4 up), "11" of the
+--                third of them (bank 6); xnone(a, t): tag(a, t) with "00"
 --   settle       4 clocks, after a change of PORTB or a mode input
 -- The SDRAM answers each clock of SDRAM_REQUEST = '1' with
 -- SDRAM_REQUEST_COMPLETE = '1' on the next clock, SDRAM_DATA $000000A5.
@@ -59,6 +62,7 @@ architecture sim of tb_address_decoder_tags is
 	-- what the tags are read with
 	signal MEMORY_READY_CPU : std_logic;
 	signal READ_SOURCE      : std_logic_vector(2 downto 0);
+	signal READ_XRAM        : std_logic_vector(1 downto 0);
 
 	-- "$" + hex digits, X for a nibble with a metavalue
 	function hex(v : std_logic_vector) return string is
@@ -142,6 +146,7 @@ begin
 		PBI_MPD_N              => '1',
 		MEMORY_DATA            => open,
 		READ_SOURCE            => READ_SOURCE,
+		READ_XRAM              => READ_XRAM,
 		MEMORY_READY_ANTIC     => open,
 		MEMORY_READY_DMA       => open,
 		MEMORY_READY_CPU       => MEMORY_READY_CPU,
@@ -192,6 +197,8 @@ begin
 			clocks(4);
 		end settle;
 
+		variable xr : std_logic_vector(1 downto 0);   -- READ_XRAM in the last tag()'s cycle
+
 		procedure tag(a : std_logic_vector(15 downto 0); t : std_logic_vector(2 downto 0)) is
 			variable n : natural := 0;
 		begin
@@ -213,9 +220,22 @@ begin
 			assert READ_SOURCE = t
 				report cname.all & ": tag(" & hex(a) & ") expected " & bin(t) & ", saw " & bin(READ_SOURCE)
 				severity error;
+			xr := READ_XRAM;
 			wait until rising_edge(clk);
 			CPU_FETCH <= '0';
 		end tag;
+
+		procedure xnone(a : std_logic_vector(15 downto 0); t : std_logic_vector(2 downto 0)) is
+		begin
+			tag(a, t);
+			assert xr = "00" report cname.all & ": " & hex(a) & ": READ_XRAM " & bin(xr) & ", not 00" severity error;
+		end xnone;
+
+		procedure xtag(a : std_logic_vector(15 downto 0); x : std_logic_vector(1 downto 0)) is
+		begin
+			tag(a, SRC_OTHER);
+			assert xr = x report cname.all & ": " & hex(a) & ": READ_XRAM " & bin(xr) & ", not " & bin(x) severity error;
+		end xtag;
 
 	begin
 		reset_n <= '0';
@@ -310,6 +330,64 @@ begin
 		settle;
 		tag(x"4000", SRC_OTHER);
 		tag(x"3FFF", SRC_RAM);
+
+		-- v0.6: READ_XRAM, the extra banks' own tag. A 130XE's four are SDRAM banks 4-7 by PB3, PB2
+		start_case("xram_130xe");
+		xtag(x"4000", "01");      -- $E3: the first
+		xtag(x"7FFF", "01");
+		xnone(x"3FFF", SRC_RAM);
+		xnone(x"8000", SRC_RAM);
+		xnone(x"D20A", SRC_OTHER);
+		xnone(x"E000", SRC_OSROM);
+		PORTB <= x"EB";           -- the third: "One extra bank"
+		settle;
+		xtag(x"4000", "11");
+		xtag(x"7FFF", "11");
+		xnone(x"3FFF", SRC_RAM);
+		PORTB <= x"EF";
+		settle;
+		xtag(x"4000", "01");
+		PORTB <= x"FB";           -- the window shut
+		settle;
+		xnone(x"4000", SRC_RAM);
+		PORTB <= x"6B";           -- the third bank open and the self-test in: the ROM's byte is the ROM's tag
+		settle;
+		tag(x"5000", SRC_OSROM);
+		xtag(x"4FFF", "11");
+		xtag(x"5800", "11");
+		-- 320K Rambo: bank = PB6, PB5, PB3, PB2
+		start_case("xram_320k");
+		ram_select <= "011";
+		PORTB <= x"8B";           -- 0010: the third
+		settle;
+		xtag(x"4000", "11");
+		PORTB <= x"AB";           -- 0110: the seventh
+		settle;
+		xtag(x"4000", "01");
+		PORTB <= x"83";
+		settle;
+		xtag(x"4000", "01");
+		-- 1088K: bank = PB7-PB5, PB3-PB1
+		start_case("xram_1088k");
+		ram_select <= "110";
+		PORTB <= x"05";           -- 000 010: the third
+		settle;
+		xtag(x"4000", "11");
+		PORTB <= x"ED";           -- 111 110
+		settle;
+		xtag(x"4000", "01");
+		-- no extra bank: 64K, and the plain 800
+		start_case("xram_none");
+		ram_select <= "000";
+		PORTB <= x"EB";
+		settle;
+		xnone(x"4000", SRC_RAM);
+		atari800mode <= '1';
+		ram_select <= "011";
+		settle;
+		xnone(x"4000", SRC_RAM);
+		xnone(x"C000", SRC_EMPTY);
+		xnone(x"E000", SRC_OSROM);
 
 		report "tb_address_decoder_tags: PASS";
 		running <= false;

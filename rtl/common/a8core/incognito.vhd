@@ -33,6 +33,9 @@ port (
 	rd4     : in std_logic;                       -- the cartridge's lines
 	rd5     : in std_logic;
 	sdo     : in std_logic;                       -- the DS1305's data out
+	-- faults (the test core's F_MMU; 0 on the board): bit 2 holds the bank register's bit 2 at 1 in every map; in
+	-- the XL/XE map bit n holds the copy of port B's pin n, 0 and 2 at 1, the rest (1, 4, 5, 7) at 0
+	f       : in std_logic_vector(7 downto 0) := x"00";
 	-- what answers this cycle, each its own gate as on the board (two can be on at once before the lock)
 	io      : out std_logic;                      -- U7 on: the motherboard's chip, CCTL for $D5xx [IO]
 	base    : out std_logic;                      -- the 64K base RAM at its own address [CI_OUT]
@@ -67,7 +70,7 @@ architecture vhdl of incognito is
 	signal t3 : std_logic := '0';                        -- TRIG3 as the board makes it [q0_12]
 
 	signal cl, cv, d0, a0, c8, cfg, pb, os, bs, lr, sx, r_ext, r_rom, r_io, s4_i, s5_i : std_logic;
-	signal n : std_logic_vector(7 downto 0);
+	signal n, nb : std_logic_vector(7 downto 0);
 begin
 	cl <= colleen and lock;                                               -- an 800's map [q0_4]
 	cv <= x(7) and (x(6) or (not rd5 and not (ldr and blk)));             -- nothing of a cartridge at $A000
@@ -77,7 +80,8 @@ begin
 	cfg <= '1' when a(15 downto 2) = x"D38" & "00" and lock = '0' else '0';  -- $D380-$D383, until the lock
 	pb <= '1' when a(15 downto 7) = x"D3" & '0' and a(0) = '1' else '0';  -- the PIA's port B and its control, all mirrors
 	-- PORTB's pins after this write, from the bus alone: an output shows its latch, an input reads 1
-	n <= (d or not ddr) when cr2 = '1' else (not d or pbl);
+	nb <= (d or not ddr) when cr2 = '1' else (not d or pbl);
+	n <= (nb or (f and x"05")) and not (f and x"B2");                    -- faults: a pin held (f = 0: n = nb)
 
 	process(clk, reset_n)
 	begin
@@ -116,6 +120,7 @@ begin
 					if a = x"CFFF" then r <= d; end if;                        -- Axlon: this one address
 					if mosaic = '1' and a(15 downto 6) = "1111111111" then r <= "00" & a(5 downto 0); end if;
 				end if;
+				if f(2) = '1' then r(2) <= '1'; end if;                        -- faults: the flip-flop stuck (RESET gives 1 too)
 			end if;
 		end if;
 	end process;

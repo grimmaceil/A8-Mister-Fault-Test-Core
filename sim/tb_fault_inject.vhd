@@ -14,6 +14,8 @@
 --   rd(a, src, d) = v  one clock with CPU_READY '1', CPU_WRITE_N '1',
 --                      ADDR a, READ_SOURCE src, DATA_IN d: DATA_OUT = v
 --   rd_antic(...)      the same with ANTIC_READY '1', CPU_READY '0'
+--   rdx(x, a, src, d) = v  rd with READ_XRAM x for that clock ("01" an
+--                      extra bank's byte, "11" the third extra bank's)
 --   wr(a, d)           one clock with CPU_READY '1', CPU_WRITE_N '0',
 --                      ADDR a, WRITE_DATA d
 --   cfg(...)           FAULTS <= menu_to_wide(make_config(...)), then 3 clocks
@@ -51,6 +53,7 @@ architecture sim of tb_fault_inject is
 	signal ATARI800MODE   : std_logic := '1';
 	signal ADDR           : std_logic_vector(15 downto 0) := x"0000";
 	signal READ_SOURCE    : std_logic_vector(2 downto 0) := SRC_OTHER;
+	signal READ_XRAM      : std_logic_vector(1 downto 0) := "00";
 	signal CART_OFFSET    : std_logic_vector(22 downto 0) := (others => '0');
 	signal DATA_IN        : std_logic_vector(7 downto 0) := x"00";
 	signal DATA_OUT       : std_logic_vector(7 downto 0);
@@ -75,6 +78,7 @@ architecture sim of tb_fault_inject is
 	signal RDY_OUT        : std_logic;
 	signal PORTB_IN       : std_logic_vector(7 downto 0) := x"FF";
 	signal PORTB_OUT      : std_logic_vector(7 downto 0);
+	signal PB_STUCK       : std_logic_vector(7 downto 0);
 	signal COLOUR_IN      : std_logic_vector(7 downto 0) := x"00";
 	signal COLOUR_OUT     : std_logic_vector(7 downto 0);
 	signal SPEAKER_IN     : std_logic := '0';
@@ -139,9 +143,9 @@ architecture sim of tb_fault_inject is
 	constant MAY_SET : nat_list(0 to 39) := (
 		16#FF#, 16#7F#, 16#0F#, 16#FF#, 16#03#, 16#03#, 16#0E#, 16#0F#,   -- flags 0, 1; PIA sel, late; VCOUNT; empty; OS out, flaky at
 		16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#,   -- OS flaky, stuck 0, 1; cart stuck 0, 1; open; cart byte
-		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#0F#, 16#0F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at, 0, 1
+		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#3F#, 16#3F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at (v0.6: the extra banks' bits 4, 5), 0, 1
 		16#0F#, 16#FF#, 16#FF#, 16#FF#,                                   -- RAM flaky at, flaky, start
-		16#FF#, 16#FF#, 16#3F#, 16#BF#, 16#0F#, 0, 16#07#,                -- v2: sticks held, worn; GTIA in; key; KR2; -; worn time
+		16#FF#, 16#FF#, 16#3F#, 16#BF#, 16#0F#, 16#B7#, 16#07#,           -- v2: sticks held, worn; GTIA in; key; KR2; the MMU (v0.6); worn time
 		0, 0, 0, 0, 0);                                                   -- reserved (part 2)
 
 	-- pia_ddr_ff: PIA_RD_OUT = PIA_RD_IN and PIA_WR_OUT = PIA_WR_IN on every clock
@@ -162,6 +166,7 @@ begin
 		ATARI800MODE   => ATARI800MODE,
 		ADDR           => ADDR,
 		READ_SOURCE    => READ_SOURCE,
+		READ_XRAM      => READ_XRAM,
 		CART_OFFSET    => CART_OFFSET,
 		DATA_IN        => DATA_IN,
 		DATA_OUT       => DATA_OUT,
@@ -186,6 +191,7 @@ begin
 		RDY_OUT        => RDY_OUT,
 		PORTB_IN       => PORTB_IN,
 		PORTB_OUT      => PORTB_OUT,
+		PB_STUCK       => PB_STUCK,
 		COLOUR_IN      => COLOUR_IN,
 		COLOUR_OUT     => COLOUR_OUT,
 		SPEAKER_IN     => SPEAKER_IN,
@@ -384,7 +390,7 @@ begin
 				rnd_addr(r16);  ADDR <= r16;
 				rnd_int(5, rsrc);  READ_SOURCE <= std_logic_vector(to_unsigned(rsrc, 3));
 				rnd(r8);   DATA_IN <= r8;
-				rnd(r8);   WRITE_DATA <= r8;
+				rnd(r8);   WRITE_DATA <= r8;  READ_XRAM <= r8(1 downto 0) xor r8(3 downto 2);
 				rnd_int(4, m);
 				if m = 0 then
 					CART_OFFSET <= std_logic_vector(to_unsigned(CART_BYTE, 23));
@@ -417,6 +423,9 @@ begin
 					       & hex(ADDR) & ", READ_SOURCE " & bin(READ_SOURCE) & ", CART_OFFSET " & hex(CART_OFFSET)
 					       & ": DATA_OUT " & hex(DATA_OUT) & " /= DATA_IN " & hex(DATA_IN)
 					severity error;
+				assert PB_STUCK = x"00"
+					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i)
+					       & ": PB_STUCK " & hex(PB_STUCK) severity error;
 				assert POKEY_WR_OUT = POKEY_WR_IN
 					report cname.all & ": FAULTS " & hex(FAULTS) & ", clock " & integer'image(i)
 					       & ": POKEY_WR_OUT /= POKEY_WR_IN" severity error;
@@ -443,6 +452,7 @@ begin
 			ENABLE_179 <= '0';
 			CART_OFFSET <= (others => '0');
 			ATARI800MODE <= '1';
+			READ_XRAM <= "00";
 			taps_idle;
 			inputs_idle;
 		end identity_check;
@@ -513,6 +523,15 @@ begin
 		begin
 			rd_check(a, src, d, v, false);
 		end rd;
+
+		-- rd with the decoder's extra-bank tag x on that clock; "00" after it
+		procedure rdx(x : std_logic_vector(1 downto 0); a : std_logic_vector(15 downto 0);
+		              src : std_logic_vector(2 downto 0); d, v : std_logic_vector(7 downto 0)) is
+		begin
+			READ_XRAM <= x;
+			rd_check(a, src, d, v, false);
+			READ_XRAM <= "00";
+		end rdx;
 
 		procedure rd_antic(a : std_logic_vector(15 downto 0); src : std_logic_vector(2 downto 0);
 		                   d : std_logic_vector(7 downto 0); v : std_logic_vector(7 downto 0)) is
@@ -1077,7 +1096,7 @@ begin
 		assert FLT_VERSION = 2 and FLT_V1_BYTES = 28 and FLT_BODY_LEN = 40 and FLT_FILE_LEN = 48
 			report cname.all & ": FLT_VERSION, FLT_V1_BYTES, FLT_BODY_LEN or FLT_FILE_LEN" severity error;
 		assert F_STICK_HELD = 28 and F_STICK_WORN = 29 and F_GTIA_IN = 30 and F_KEY_HELD = 31 and F_KEY_KR2 = 32
-		       and F_WORN_TIME = 34
+		       and F_WORN_TIME = 34 and F_MMU = 33
 			report cname.all & ": version 2's field indexes" severity error;
 
 		---------------------------------------------------------------
@@ -1131,20 +1150,29 @@ begin
 		chip_kat(CHIP_ANTIC_OUT, F_FLAGS1, 16#01#, F_FLAGS1, 16#01#);   -- the scout's part 1: N14 on the menu
 		chip_kat(CHIP_GTIA_OUT, F_FLAGS0, 16#80#, F_FLAGS0, 16#80#);    -- N6
 		assert CHIP_ANTIC_OUT = 24 and CHIP_GTIA_OUT = 25 report cname.all & ": chip codes 24, 25" severity error;
+		-- v0.6, the MMU's six: F_MMU's bit n is port B's bit n as the MMU sees it
+		chip_kat(CHIP_BANK_SEL, F_MMU, 16#04#, F_MMU, 16#04#);
+		chip_kat(CHIP_BANK_OPEN, F_MMU, 16#10#, F_MMU, 16#10#);
+		chip_kat(CHIP_ANTIC_BANK, F_MMU, 16#20#, F_MMU, 16#20#);
+		chip_kat(CHIP_OS_IN, F_MMU, 16#01#, F_MMU, 16#01#);
+		chip_kat(CHIP_BASIC_IN, F_MMU, 16#02#, F_MMU, 16#02#);
+		chip_kat(CHIP_SELFTEST_IN, F_MMU, 16#80#, F_MMU, 16#80#);
+		assert CHIP_BANK_SEL = 26 and CHIP_BANK_OPEN = 27 and CHIP_ANTIC_BANK = 28 and CHIP_OS_IN = 29
+		       and CHIP_BASIC_IN = 30 and CHIP_SELFTEST_IN = 31 report cname.all & ": chip codes 26-31" severity error;
 		-- chip 4-7 take the data bit; with no RAM fault it goes nowhere else
 		vec_is("menu_to_wide(chip 6, D5)", menu_to_wide(make_config(6, 0, 0, 5, 0)),
 		       with_byte(with_byte(Z, F_OS_FLAKY_AT, 16#04#), F_OS_FLAKY, 16#20#));
-		-- spare codes, and both slots None with the other fields set: nothing but "Empty reads"
-		for c in 26 to 31 loop
-			vec_is("menu_to_wide(chip " & integer'image(c) & ")", menu_to_wide(make_config(c, 0, 0, 0, 0)), Z);
-			vec_is("menu_to_wide(chip " & integer'image(c) & ", bank 7, D7, random)",
-			       menu_to_wide(make_config(c, 0, 7, 7, 3)), with_byte(Z, F_EMPTY, 3));
+		-- both slots None with the other fields set: nothing but "Empty reads" (no chip code is spare since v0.6)
+		for b in 0 to 7 loop
+			vec_is("menu_to_wide(chip 0, bank " & integer'image(b) & ", D7, random)",
+			       menu_to_wide(make_config(0, 0, b, 7, 3)), with_byte(Z, F_EMPTY, 3));
 		end loop;
 		vec_is("menu_to_wide(chip 0, bank 3, D6, last bus)", menu_to_wide(make_config(0, 0, 3, 6, 1)),
 		       with_byte(Z, F_EMPTY, 1));
-		-- the RAM slot: bank 1-4 is one bank, 0 and 5-7 are all four; the data bit is a mask
+		-- the RAM slot: bank 1-4 is one bank, 0 and 7 are all four; v0.6: 5 is the third extra bank (bit 4),
+		-- 6 every extra bank (bit 5); the data bit is a mask
 		for b in 0 to 7 loop
-			if b >= 1 and b <= 4 then
+			if b >= 1 and b <= 6 then
 				bmask := 2 ** (b - 1);
 			else
 				bmask := 16#0F#;
@@ -1326,10 +1354,10 @@ begin
 					severity error;
 			end loop;
 		end loop;
-		-- every menu pick: any_fault is "either slot is not None" (chip 1-25, or a RAM fault)
+		-- every menu pick: any_fault is "either slot is not None" (chip 1-31, or a RAM fault)
 		for c in 0 to 31 loop
 			for r in 0 to 3 loop
-				assert any_fault(menu_to_wide(make_config(c, r, 5, 3, 3))) = ((c >= 1 and c <= 25) or r /= RAM_NONE)
+				assert any_fault(menu_to_wide(make_config(c, r, 5, 3, 3))) = (c /= 0 or r /= RAM_NONE)
 					report cname.all & ": any_fault(menu_to_wide(chip " & integer'image(c) & ", RAM "
 					       & integer'image(r) & "))"
 					severity error;
@@ -1344,7 +1372,11 @@ begin
 		byte_is("byte_mask(28)", byte_mask(28), 16#FF#);
 		byte_is("byte_mask(F_GTIA_IN)", byte_mask(F_GTIA_IN), 16#3F#);
 		byte_is("byte_mask(F_KEY_HELD)", byte_mask(F_KEY_HELD), 16#BF#);
-		byte_is("byte_mask(33)", byte_mask(33), 16#00#);
+		byte_is("byte_mask(F_RAM_MISSING)", byte_mask(F_RAM_MISSING), 16#3F#);
+		byte_is("byte_mask(F_RAM_STUCK_AT)", byte_mask(F_RAM_STUCK_AT), 16#3F#);
+		byte_is("byte_mask(F_RAM_FLAKY_AT)", byte_mask(F_RAM_FLAKY_AT), 16#0F#);
+		byte_is("byte_mask(F_MMU)", byte_mask(F_MMU), 16#B7#);
+		byte_is("byte_mask(35)", byte_mask(35), 16#00#);
 		byte_is("byte_mask(F_WORN_TIME)", byte_mask(F_WORN_TIME), 16#07#);
 		byte_is("byte_mask(39)", byte_mask(39), 16#00#);
 		-- all 40 body bytes, in the .flt table's order
@@ -1394,16 +1426,13 @@ begin
 
 		---------------------------------------------------------------
 		start_case("ram_stuck_all_banks");
-		for b in 0 to 3 loop
-			if b = 0 then
-				cfg(0, RAM_STUCK0, 0, 0, EMPTY_LAST_BUS);
-			else
-				cfg(0, RAM_STUCK0, 4 + b, 0, EMPTY_LAST_BUS);   -- banks 5, 6, 7
-			end if;
+		for b in 0 to 1 loop
+			cfg(0, RAM_STUCK0, 7 * b, 0, EMPTY_LAST_BUS);   -- bank 0, and 7 (5 and 6 are the extra banks' since v0.6)
 			rd(x"0000", SRC_RAM, x"FF", x"FE");
 			rd(x"4000", SRC_RAM, x"FF", x"FE");
 			rd(x"8000", SRC_RAM, x"FF", x"FE");
 			rd(x"C000", SRC_RAM, x"FF", x"FE");
+			rdx("11", x"4000", SRC_OTHER, x"FF", x"FF");    -- "All" is the four main banks, as it was: no extra bank
 		end loop;
 
 		---------------------------------------------------------------
@@ -1469,8 +1498,8 @@ begin
 
 		---------------------------------------------------------------
 		-- beyond the brief's list: the chip slot's side of the rule above,
-		-- which no case before pins. Codes 1-23 are faults (not None);
-		-- 24-31 are spare, i.e. None.
+		-- which no case before pins. Codes 1-31 are faults (not None): none
+		-- is spare since v0.6.
 		start_case("core_empty_chip_slot");
 		cfg(CHIP_OS_D800_OUT, RAM_NONE, 0, 0, EMPTY_FF);
 		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
@@ -1478,24 +1507,19 @@ begin
 		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
 		cfg(CHIP_GTIA_OUT, RAM_NONE, 0, 0, EMPTY_FF);            -- 25: the last fault
 		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
-		cfg(26, RAM_NONE, 0, 0, EMPTY_FF);                       -- 26-31 spare
-		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
-		cfg(31, RAM_NONE, 0, 0, EMPTY_FF);
-		rd(x"C000", SRC_EMPTY, x"C0", x"C0");
+		cfg(CHIP_BANK_SEL, RAM_NONE, 0, 0, EMPTY_FF);            -- 26-31: the MMU's (v0.6)
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+		cfg(CHIP_SELFTEST_IN, RAM_NONE, 0, 0, EMPTY_FF);
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
 
 		---------------------------------------------------------------
 		-- (Task 1 review, M1) both slots None, the other fields set: the
 		-- block is a wire whatever the bank, data bit and empty-reads fields
-		-- hold. Chip 0 or 26-31, RAM_NONE, the rest random; 128 settings of
-		-- 32 clocks each.
+		-- hold. Chip 0, RAM_NONE, the rest random; 128 settings of 32 clocks
+		-- each. (Until v0.6 chip 26-31 were spare codes and drawn here too.)
 		start_case("both_slots_none");
 		for j in 1 to 128 loop
-			rnd_int(7, pick);
-			if pick = 0 then
-				code := CHIP_NONE;
-			else
-				code := 25 + pick;
-			end if;
+			code := CHIP_NONE;
 			rnd_int(8, bnk);
 			rnd_int(8, dbt);
 			rnd_int(4, emp);
@@ -1785,11 +1809,97 @@ begin
 		CART_OFFSET <= (others => '0');
 
 		---------------------------------------------------------------
-		start_case("spare_codes");
-		for c in 26 to 31 loop
-			cfg(c, RAM_NONE, 0, 0, EMPTY_FF);
-			identity_check(256);
+		-- v0.6: a data bit stuck in the third extra bank (RAM bank 5: F_RAM_STUCK_AT bit 4). The decoder
+		-- tags an extra bank's byte READ_XRAM "01", the third bank's "11", with READ_SOURCE "other"
+		start_case("x_stuck_one");
+		cfg(0, RAM_STUCK0, 5, 4, EMPTY_FF);
+		rdx("11", x"4000", SRC_OTHER, x"FF", x"EF");
+		rdx("11", x"7FFF", SRC_OTHER, x"FF", x"EF");
+		rdx("01", x"4000", SRC_OTHER, x"FF", x"FF");      -- another extra bank
+		rdx("00", x"4000", SRC_RAM, x"FF", x"FF");        -- main RAM
+		rdx("11", x"5000", SRC_OSROM, x"FF", x"FF");      -- the self-test over the open window: the ROM's byte
+		rdx("11", x"4000", SRC_EMPTY, x"FF", x"FF");      -- an empty read is no bank's
+		READ_XRAM <= "11";
+		rd_antic(x"4000", SRC_OTHER, x"FF", x"EF");       -- ANTIC in the bank
+		READ_XRAM <= "00";
+		rd(x"D20A", SRC_OTHER, x"FF", x"FF");             -- a chip
+		cfg(0, RAM_STUCK1, 5, 0, EMPTY_FF);
+		rdx("11", x"4000", SRC_OTHER, x"00", x"01");
+		rdx("01", x"4000", SRC_OTHER, x"00", x"00");
+
+		-- every extra bank (RAM bank 6: bit 5), and no main bank
+		start_case("x_stuck_all");
+		cfg(0, RAM_STUCK1, 6, 7, EMPTY_FF);
+		rdx("01", x"4000", SRC_OTHER, x"00", x"80");
+		rdx("11", x"4000", SRC_OTHER, x"00", x"80");
+		rdx("01", x"C123", SRC_OTHER, x"00", x"80");      -- a Mosaic 4K bank of the Incognito
+		rdx("00", x"4000", SRC_RAM, x"00", x"00");
+		rdx("00", x"0000", SRC_RAM, x"00", x"00");
+		cfg(0, RAM_STUCK0, 6, 0, EMPTY_FF);
+		rdx("01", x"4000", SRC_OTHER, x"FF", x"FE");
+		rdx("11", x"4000", SRC_OTHER, x"FF", x"FE");
+
+		-- "Bank missing" there: the read is empty
+		start_case("x_missing");
+		cfg(0, RAM_MISSING, 5, 0, EMPTY_FF);
+		rdx("11", x"4000", SRC_OTHER, x"12", x"FF");
+		rdx("01", x"4000", SRC_OTHER, x"12", x"12");
+		rdx("00", x"4000", SRC_RAM, x"12", x"12");
+		cfg(0, RAM_MISSING, 6, 0, EMPTY_LAST_BUS);
+		wr(x"D01A", x"33");
+		rdx("01", x"4000", SRC_OTHER, x"12", x"33");
+		wr(x"D01A", x"34");
+		rdx("11", x"4000", SRC_OTHER, x"12", x"34");
+		rdx("00", x"8000", SRC_RAM, x"12", x"12");
+
+		-- a file's own mix: main bank 2 and the third extra bank share the masks; a hole in every extra bank
+		start_case("x_file_bits");
+		set_faults(f2(F_RAM_STUCK_AT, 16#12#, F_RAM_STUCK0, 16#81#));
+		rdx("00", x"4000", SRC_RAM, x"FF", x"7E");
+		rdx("11", x"4000", SRC_OTHER, x"FF", x"7E");
+		rdx("01", x"4000", SRC_OTHER, x"FF", x"FF");
+		rdx("00", x"0000", SRC_RAM, x"FF", x"FF");
+		set_faults(f3(F_RAM_MISSING, 16#20#, F_RAM_STUCK_AT, 16#20#, F_RAM_STUCK1, 16#01#));   -- order: empty, then stuck
+		rdx("01", x"4000", SRC_OTHER, x"12", x"FF");
+		set_faults(f3(F_RAM_MISSING, 16#20#, F_RAM_STUCK_AT, 16#20#, F_RAM_STUCK0, 16#01#));
+		rdx("01", x"4000", SRC_OTHER, x"12", x"FE");
+		-- the flaky group is the main banks' alone: its bits 4, 5 are no file's (byte_mask), and do nothing
+		set_faults(f2(F_RAM_FLAKY_AT, 16#30#, F_RAM_FLAKY, 16#FF#));
+		for i in 1 to 64 loop
+			rdx("11", x"4000", SRC_OTHER, x"5A", x"5A");
 		end loop;
+
+		-- v0.6: the MMU's six (chip 26-31; F_MMU): port B as the MMU sees it, bit n of the byte holding
+		-- bit n, 0 and 2 at 1, the rest at 0; the byte itself goes out for the decoder's bank registers
+		start_case("mmu_portb");
+		cfg(CHIP_BANK_SEL, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"00", x"04");  portb(x"FF", x"FF");  portb(x"E3", x"E7");  portb(x"EB", x"EF");
+		assert PB_STUCK = x"04" report cname.all & ": PB_STUCK " & hex(PB_STUCK) & ", not $04" severity error;
+		cfg(CHIP_BANK_OPEN, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"FF", x"EF");  portb(x"00", x"00");  portb(x"B3", x"A3");
+		assert PB_STUCK = x"10" report cname.all & ": PB_STUCK " & hex(PB_STUCK) & ", not $10" severity error;
+		cfg(CHIP_ANTIC_BANK, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"FF", x"DF");  portb(x"00", x"00");
+		cfg(CHIP_OS_IN, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"FE", x"FF");  portb(x"00", x"01");  portb(x"FF", x"FF");
+		cfg(CHIP_BASIC_IN, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"FF", x"FD");  portb(x"00", x"00");
+		cfg(CHIP_SELFTEST_IN, RAM_NONE, 0, 0, EMPTY_FF);
+		portb(x"FF", x"7F");  portb(x"00", x"00");
+		assert PB_STUCK = x"80" report cname.all & ": PB_STUCK " & hex(PB_STUCK) & ", not $80" severity error;
+		PORTB_IN <= x"FF";
+		-- nothing else moves; the core's own empty reads are on F_EMPTY's model, as with any fault
+		taps_both("self-test stays in", T_PORTB);
+		rd(x"D301", SRC_OTHER, x"A5", x"A5");
+		rd(x"5000", SRC_OSROM, x"A5", x"A5");
+		rd(x"C000", SRC_EMPTY, x"C0", x"FF");
+		-- a file's byte with all six; and with N5, PB0 low: low wins there
+		set_faults(f1(F_MMU, 16#B7#));
+		portb(x"FF", x"4D");  portb(x"00", x"05");  portb(x"4A", x"4D");
+		assert PB_STUCK = x"B7" report cname.all & ": PB_STUCK " & hex(PB_STUCK) & ", not $B7" severity error;
+		set_faults(f2(F_MMU, 16#01#, F_FLAGS1, 16#08#));
+		portb(x"FF", x"FE");  portb(x"00", x"00");
+		PORTB_IN <= x"FF";
 
 		---------------------------------------------------------------
 		start_case("both_slots");
@@ -2670,9 +2780,9 @@ begin
 		cfg(CHIP_GTIA_OUT, RAM_NONE, 0, 0, EMPTY_FF);
 		rd(x"D01F", SRC_OTHER, x"07", x"FF");
 		gtia_wr_tap('1', '0');
-		cfg(26, RAM_NONE, 0, 0, EMPTY_FF);
+		cfg(CHIP_NONE, RAM_NONE, 0, 0, EMPTY_FF);
 		rd(x"D01F", SRC_OTHER, x"07", x"07");
-		rd(x"C000", SRC_EMPTY, x"C0", x"C0");                   -- spare: no fault
+		rd(x"C000", SRC_EMPTY, x"C0", x"C0");                   -- no fault
 
 		---------------------------------------------------------------
 		-- the inputs' bytes in a file join the menu's picks: the file's

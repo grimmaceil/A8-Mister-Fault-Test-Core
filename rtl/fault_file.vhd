@@ -14,8 +14,8 @@
 -- bytes. "A8FL", the version (1 or 2), the body length (40), the 16-bit
 -- sum of the body, low byte first; then the 40 body bytes: the fault
 -- vector, byte for byte. Version 1 has 28 field bytes and 12 reserved
--- ones that must be 0; version 2 adds the inputs in 28-32 and 34 (33 and
--- 35-39 still reserved), so this core reads both.
+-- ones that must be 0; version 2 adds the inputs in 28-32 and 34 and, since
+-- v0.6, the MMU's byte 33 (35-39 still reserved), so this core reads both.
 --
 -- A download is the time DOWNLOAD is '1': Atari800.sv gives ioctl_download
 -- while ioctl_index is 1, so no other file's bytes are taken (WR is raw

@@ -394,6 +394,8 @@ signal SIO_TXD_RAW : std_logic;
 signal PORTB_OUT_F : std_logic_vector(7 downto 0);
 signal COLOUR_RAW : std_logic_vector(7 downto 0);
 signal READ_SOURCE : std_logic_vector(2 downto 0);
+signal READ_XRAM : std_logic_vector(1 downto 0);          -- mmu1's tag of an extra RAM bank's byte, to fault1
+signal PB_STUCK : std_logic_vector(7 downto 0);           -- fault1's held port B bits (F_MMU), to mmu1's own bank registers
 signal SDRAM_ADDR_INT : std_logic_vector(24 downto 0);
 signal KEYBOARD_SCAN_INT : std_logic_vector(5 downto 0);   -- pokeym's scan: read by fault1, an out port can't be (93)
 signal KEYBOARD_RESPONSE_F : std_logic_vector(1 downto 0);
@@ -731,6 +733,8 @@ PORT MAP(CLK => CLK,
 		 SDRAM_REQUEST => SDRAM_REQUEST,
 		 MEMORY_DATA => MEMORY_DATA,
 		 READ_SOURCE => READ_SOURCE,
+		 READ_XRAM => READ_XRAM,
+		 FAULT_PB => PB_STUCK,
 		 PBI_ADDR => PBI_ADDR_INT,
 		 RAM_ADDR => RAM_ADDR,
 		 ROM_ADDR => ROM_ADDR,
@@ -754,7 +758,7 @@ PORT MAP(CLK => CLK,
 -- gtia1). With FAULT_CONFIG = 0 every output equals its input.
 fault1 : entity work.fault_inject
 PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE => ATARI800MODE,
-  ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
+  ADDR => PBI_ADDR_INT, READ_SOURCE => READ_SOURCE, READ_XRAM => READ_XRAM, CART_OFFSET => SDRAM_ADDR_INT(22 downto 0),
   DATA_IN => MEMORY_DATA(7 downto 0), DATA_OUT => MEMORY_DATA_F,
   CPU_READY => MEMORY_READY_CPU, ANTIC_READY => MEMORY_READY_ANTIC, ENABLE_179 => ANTIC_ENABLE_179,
   CPU_WRITE_N => R_W_N, WRITE_DATA => WRITE_DATA(7 downto 0),
@@ -763,7 +767,7 @@ PORT MAP(CLK => CLK, RESET_N => RESET_N, FAULTS => FAULT_CONFIG, ATARI800MODE =>
   PIA_RD_OUT => PIA_READ_ENABLE_F, PIA_WR_OUT => PIA_WRITE_ENABLE_F, PIA_ADDR_OUT => PIA_ADDR_F,
   ANTIC_WR_IN => ANTIC_WRITE_ENABLE, ANTIC_WR_OUT => ANTIC_WRITE_ENABLE_F,
   GTIA_WR_IN => GTIA_WRITE_ENABLE, GTIA_WR_OUT => GTIA_WRITE_ENABLE_F,
-  RDY_IN => ANTIC_RDY, RDY_OUT => ANTIC_RDY_F, PORTB_IN => PORTB_OUT_INT, PORTB_OUT => PORTB_OUT_F,
+  RDY_IN => ANTIC_RDY, RDY_OUT => ANTIC_RDY_F, PORTB_IN => PORTB_OUT_INT, PORTB_OUT => PORTB_OUT_F, PB_STUCK => PB_STUCK,
   COLOUR_IN => COLOUR_RAW, COLOUR_OUT => COLOUR, SPEAKER_IN => GTIA_SOUND_RAW, SPEAKER_OUT => GTIA_SOUND,
   SEROUT_IN => SIO_TXD_RAW, SEROUT_OUT => SIO_TXD,
   KBD_SCAN => KEYBOARD_SCAN_INT, KBD_IN => KEYBOARD_RESPONSE, KBD_OUT => KEYBOARD_RESPONSE_F,
