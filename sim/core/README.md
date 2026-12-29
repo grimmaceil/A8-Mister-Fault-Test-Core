@@ -635,12 +635,12 @@ Linux server, sixteen side by side, 183 s each, 167 s of it the preamble):
 |---|---|---|
 | none | E3 E7 EB EF 01, A5 22, 3C | the same `core.log`, byte for byte, as v0.5's core gives |
 | PIA out (an old fault) | 01 01 01 01 01, 22 22, C3: port B never switches | the same `core.log` as v0.5's |
-| Bit stuck at 0, One extra bank, D3 | EB > E3 | the third bank alone; the same from `extra-bank-d3.flt` |
-| Bit stuck at 1, All extra banks, D4 | E3 > F3, E7 > F7, EB > FB, EF > FF | main RAM's 01 stays |
-| Bank missing, All extra banks, empty reads $FF | E3, E7, EB, EF > FF | main RAM's 01 stays |
+| Bit stuck at 0, Exp One Bank, D3 | EB > E3 | the third bank alone; the same from `extra-bank-d3.flt` |
+| Bit stuck at 1, Exp All Banks, D4 | E3 > F3, E7 > F7, EB > FB, EF > FF | main RAM's 01 stays |
+| Bank missing, Exp All Banks, empty reads $FF | E3, E7, EB, EF > FF | main RAM's 01 stays |
 | Bit stuck at 0, bank 2, D0 | 01 > 00 | a main bank's fault touches no extra bank |
-| Bank select stuck | E7 E7 EF EF: two banks are one | the same from `bank-select-stuck.flt` |
-| Bank window open | E3 E7 EB 01 01: main RAM's write went into $EF's bank | |
+| Exp Bank Select Stuck | E7 E7 EF EF: two banks are one | the same from `bank-select-stuck.flt` |
+| Exp Bank Window Open | E3 E7 EB 01 01: main RAM's write went into $EF's bank | |
 | Self-test stays in | A5 A5 | |
 | OS stays in | C3: the ROM's byte, not the RAM's 3C | |
-| BASIC stays in, ANTIC bank stuck on | as none | this program can't see them: the bench has a cartridge at $A000 and the program shows no picture |
+| BASIC stays in, Exp ANTIC Bank Stuck | as none | this program can't see them: the bench has a cartridge at $A000 and the program shows no picture |

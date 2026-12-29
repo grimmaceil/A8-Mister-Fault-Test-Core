@@ -16,7 +16,7 @@
 --                  five fault fields of dut_a's STATUS (127:123, 122:121,
 --                  120:118, 109:107, 117:116); fields_b to fields_d the
 --                  same for dut_b to dut_d
---   chip2_a(c)     dut_a's second chip slot, "Chip 2" (106:102) (chip2_e
+--   chip2_a(c)     dut_a's second chip slot, "Chip2" (106:102) (chip2_e
 --                  the same for dut_e); fields_x leaves it as it is
 --   bit_a(i, v)    dut_a's STATUS(i) <= v (bit_b to bit_d the same)
 --   edges          the rising edges of STATUS_SET as hps_io sees them: a
@@ -43,7 +43,7 @@
 -- audio mute (N8). Its first case, file_needs_no_fault_ok, runs before
 -- its STATUS(0) has ever risen. chk_e also holds AUDIO_MUTE to bit
 -- B_AUDIO_MUTE of the expected vector.
--- second_chip (Task C2), on dut_e too: "Chip 2" alone, every pair of
+-- second_chip (Task C2), on dut_e too: "Chip2" alone, every pair of
 -- picks, the .flt pairs, two picks with a file.
 -- ff_f and dut_f (an addition; Task 2's review) are fault_file feeding
 -- fault_config, as Atari800.sv is to wire them: popup_and_latch sets each
@@ -214,7 +214,7 @@ architecture sim of tb_fault_config is
 	end file_byte;
 
 	-- the 16-bit menu config (make_config's layout) for STATUS field bit i
-	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3, and "Chip 2"
+	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3, and "Chip2"
 	-- as "Chip", 106:102 -> 15:11
 	function config_bit(i : natural) return std_logic_vector is
 		variable v : std_logic_vector(15 downto 0) := x"0000";
@@ -724,7 +724,7 @@ begin
 				if ram = 1 or ram = 2 or (chip >= 4 and chip <= 7) then want_e := '1'; else want_e := '0'; end if;
 				if ram /= 0 or chip /= 0 then want_f := '1'; else want_f := '0'; end if;
 				chk_mask(ram, chip, want_f & want_e & want_d);
-				-- the same pick on "Chip 2" alone, then beside a "Chip"
+				-- the same pick on "Chip2" alone, then beside a "Chip"
 				-- that needs E and F (4) or F alone (25)
 				chip2_a(chip);
 				chk_mask(ram, 0, want_f & want_e & want_d);
@@ -1088,7 +1088,7 @@ begin
 		chk_e(menu_e, 1);          -- the menu alone: its RAM group and its "Empty reads" count again
 
 		---------------------------------------------------------------
-		-- Task C2: "Chip 2" (106:102), the same codes as "Chip"
+		-- Task C2: "Chip2" (106:102), the same codes as "Chip"
 		start_case("second_chip");
 		-- each code on line 2 alone = the same code on line 1 alone, with
 		-- the RAM slot, the data bit and "Empty reads" beside it; and the

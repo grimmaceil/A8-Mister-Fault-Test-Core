@@ -527,7 +527,7 @@ Fields, all 0 = no fault:
 | Status bits | Field | Values |
 |---|---|---|
 | 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24 ANTIC not there; 25 GTIA not there (the scout's part 1, 17.3); 26-31 spare |
-| 106:102 | Second chip fault (OSD label "Chip 2") | the same codes as 127:123 |
+| 106:102 | Second chip fault (OSD label "Chip2") | the same codes as 127:123 |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
 | 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
@@ -559,17 +559,18 @@ options).**
   normal core's PSG options.
 - **The logic.** `fault_config` puts each line through `menu_to_wide`,
   with the same RAM, data bit and empty-reads fields, and joins them with
-  `merge_faults(Chip 2's, Chip's)`, the merge a file uses (16.5) with
+  `merge_faults(Chip2's, Chip's)`, the merge a file uses (16.5) with
   "Chip" in the menu's place. Flags add up; for `F_VCOUNT` and each half
   of `F_PIA_SEL` (A1 with its `F_PIA_LATE`) "Chip" is used if it sets
-  them, else "Chip 2". That merge keeps one side's OS flaky group, so its
+  them, else "Chip2". That merge keeps one side's OS flaky group, so its
   part bits, `F_OS_FLAKY_AT`, are then ORed: the data bit is shared, so
   two flaky picks are both parts flaky in that bit. A file is merged after
   this, by 16.5's rules, with the two lines as "the menu".
 - **Around it.** The clear at core load zeroes 106:102 too, `fault_ok`
   waits for them, and masks E and F follow either line.
-- **The label.** "Chip 2" with a 20-character value is 27 columns: whole,
-  but without the space after the colon (FR11, below). The options stay
+- **The label.** "Chip2" with v0.8's 21-character "Exp Bank Select Stuck"
+  is 27 columns: whole, but without the space after the colon (FR11,
+  below). It was "Chip 2" until then, with 20 at most (19.7). The options stay
   word for word "Chip"'s; `check_static.py confstr` allows this line 27.
 - **Tests.** `tb_fault_config`'s `second_chip`: each code on line 2 alone
   against line 1 alone, all 1,024 pairs, the six pairs against their
@@ -596,7 +597,7 @@ commas or semicolons inside a label):
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
 	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
-	"P6O[106:102],Chip 2,<the same options, word for word>;",
+	"P6O[106:102],Chip2,<the same options, word for word>;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
@@ -723,7 +724,7 @@ What `fault_config` does:
 - **The latch:** on each clock with `areset` high, `CONFIG` takes the
   fault vector (`fault_config.vhd:158-169`). Part B made it three steps:
   1. The menu's part: `menu_to_wide` of the five fields in the order
-     below, joined with "Chip 2"'s (above), or all 0 while `fault_ok` is 0.
+     below, joined with "Chip2"'s (above), or all 0 while `fault_ok` is 0.
   2. `merge_faults` of the faults file's vector with it (16.5). The file
      is not gated by `fault_ok`: the clear below is for the menu's picks
      only.
@@ -1567,7 +1568,7 @@ proposed answers stand, except 4, which Mike put back in.
 5. **"Like hardware" on an XL/XE**: $FF, from Altirra's help. It stays a
    menu choice, so other readings can be tried.
 6. **A fault that starts later**: all 15 free status bits are in use
-   ("Chip 2"'s five, later, are the PokeyMax PSG options'), so
+   ("Chip2"'s five, later, are the PokeyMax PSG options'), so
    the "from 30 s" variants go into the chip list's spare entries as
    "PIA A1 pin at 0 from 30 s" and "PIA A1 pin at 1 from 30 s" (sim.py's
    `--piaaat 30`). A counter in the block counts machine cycles
@@ -2565,8 +2566,8 @@ Until now a RAM fault met a read only where `READ_SOURCE` said "base RAM"
   (masks `0F` to `3F`): 4 the third extra bank, 5 every extra bank. The
   two registers are 6 bits now. `F_RAM_FLAKY_AT` stays 4 bits (ruling
   EB3).
-- **The menu:** RAM bank's values 5 "One extra bank" and 6 "All extra
-  banks". 0, "All", is the four main banks as before; 7, which no menu
+- **The menu:** RAM bank's values 5 "Exp One Bank" and 6 "Exp All
+  Banks". 0, "All", is the four main banks as before; 7, which no menu
   value has, still means the same as 0.
 
 ### 19.2 The MMU: port B's lines held
@@ -2576,9 +2577,9 @@ MMU reads it; `MMU_SET` (`05`) says which are held at 1.
 
 | Bit | Line | Held at | Chip code, label | The diag's suite number |
 |---|---|---|---|---|
-| 2 | PB2 | 1 | 26 Bank select stuck | N20 |
-| 4 | PB4 | 0 | 27 Bank window open | N21 |
-| 5 | PB5 | 0 | 28 ANTIC bank stuck on | N21 |
+| 2 | PB2 | 1 | 26 Exp Bank Select Stuck | N20 |
+| 4 | PB4 | 0 | 27 Exp Bank Window Open | N21 |
+| 5 | PB5 | 0 | 28 Exp ANTIC Bank Stuck | N21 |
 | 0 | PB0 | 1 | 29 OS stays in | N19 (N5's other way) |
 | 1 | PB1 | 0 | 30 BASIC stays in | N19 |
 | 7 | PB7 | 0 | 31 Self-test stays in | N19 |
@@ -2621,9 +2622,9 @@ MMU reads it; `MMU_SET` (`05`) says which are held at 1.
   one more canonical rule: `MMU` bit 0 with `FLAGS1` bit 3 is PB0 held
   both ways (low wins in the core).
 - **The Chip lines are full:** 32 values on five bits, on both lines
-  alike. The labels are at most 20 characters ("Chip 2"'s row), so the
+  alike. The labels were at most 20 characters ("Chip 2"'s row), so the
   diag design's "Bank select bit stuck" and "Bank window stuck open" are
-  "Bank select stuck" and "Bank window open". The F mask ("Empty reads")
+  "Bank select stuck" and "Bank window open" (v0.8's words: 19.7). The F mask ("Empty reads")
   is now "a chip field is not 0".
 - **Main_MiSTer's limits** (its `user_io.cpp`, master, read 2026-12-28):
   the whole string goes into `cfgstr[1024 * 10]` and one entry into
@@ -2639,12 +2640,12 @@ MMU reads it; `MMU_SET` (`05`) says which are held at 1.
 | # | What | Why | Cost if wrong |
 |---|---|---|---|
 | EB1 | The tag is a new port, not new `READ_SOURCE` codes | `tb_decoder_same` and `tb_address_decoder_tags` hold `READ_SOURCE` to what it was; every old case stays as it is | two more wires across the core |
-| EB2 | "One extra bank" is SDRAM bank 6 on every setting | one compare in the decoder; the design's "a 130XE's bank 7, an Axlon's or Incognito's bank 2" | an Incognito's XL/XE map at 576K or 320K never shows bank 6 (it uses the 1 MB's upper banks): "All extra banks" there |
+| EB2 | "Exp One Bank" is SDRAM bank 6 on every setting | one compare in the decoder; the design's "a 130XE's bank 7, an Axlon's or Incognito's bank 2" | an Incognito's XL/XE map at 576K or 320K never shows bank 6 (it uses the 1 MB's upper banks): "Exp All Banks" there |
 | EB3 | The flaky group stays the main banks' | not on the design's list, not on the menu; the fewest registers | a file can't make an extra bank fail warm: two more bits and one more term |
 | EB4 | No new file version | the smallest change; an older core refuses the new bits by its masks anyway | a tool can't tell from the header that a file needs v0.6 |
 | EB5 | The six act on the Incognito's XL/XE map too, on its copy of the pins | "every RAM setting with extra banks, the Incognito included"; two gates and one line in the entity, 0 when off | before its BIOS locks the board, a held pin already shows in the copy. PB4 held low then opens no window (the size bits are still 0); not tried with the BIOS |
 | EB6 | N5 (`pb0.flt`) stays the XL/XE decoder's alone, not the Incognito's | every old case unchanged | PB0 low can't be shown on the Incognito's XL/XE map |
-| EB7 | Labels cut to 20 characters | "Chip 2"'s row holds 20 | the words differ from the diag design's |
+| EB7 | Labels cut to 20 characters | "Chip 2"'s row holds 20 | the words differ from the diag design's. v0.8: 21, on a row named "Chip2" (19.7) |
 
 ### 19.5 Tests
 
@@ -2665,7 +2666,7 @@ missing), then the code.
 | The whole core (`sim/core/xram_probe.py`, `sim/core/README.md`) | a probe program in the OS ROM's place on the 130XE setup, sixteen runs: every pick but two shows in the bytes the CPU reads, through `fault_config`'s latch and through `fault_file`; with no fault, and with "PIA out", the log is v0.5's byte for byte |
 
 Not proven: a MiSTer; the diag's own lines on any of these (the diag that
-tests every bank is not built); "BASIC stays in" and "ANTIC bank stuck on"
+tests every bank is not built); "BASIC stays in" and "Exp ANTIC Bank Stuck"
 in the whole core (the probe can't see them: unit benches only); the
 Incognito's BIOS with a held pin.
 
@@ -2708,3 +2709,22 @@ and elaboration only, `0 errors, 1 warning` (the framework's).
 - The `.rbf`: 4,202,896 bytes, md5 `2406958ac21ac5931368aa8b4c5de0dd`,
   sha256 `2bce31af...`. It is not in `releases/` and the README's Install
   line still names v0.4: a release follows the MiSTer.
+
+### 19.7 The RAM expansion's faults say "Exp" (v0.8)
+
+Mike, 2026-12-29: what is specific to a RAM expansion starts with "Exp " on
+the menu. Labels only; every code, bit and file is v0.7's.
+
+| Line | Until v0.7 | v0.8 |
+|---|---|---|
+| Chip, Chip2 | Bank select stuck | Exp Bank Select Stuck |
+| Chip, Chip2 | Bank window open | Exp Bank Window Open |
+| Chip, Chip2 | ANTIC bank stuck on | Exp ANTIC Bank Stuck |
+| RAM bank | One extra bank | Exp One Bank |
+| RAM bank | All extra banks | Exp All Banks |
+
+"OS stays in", "BASIC stays in" and "Self-test stays in" are the machine's
+own and stay as they were. "Exp Bank Select Stuck" is 21 characters: on
+"Chip" 26 columns, on "Chip 2" 28, where menu.cpp cuts the row's name (over
+27, section 6). So that row is "Chip2" now: 27, whole, without the space
+after the colon. CONF_STR is 5,082 characters, its longest entry 570.

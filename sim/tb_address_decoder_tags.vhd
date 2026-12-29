@@ -339,7 +339,7 @@ begin
 		xnone(x"8000", SRC_RAM);
 		xnone(x"D20A", SRC_OTHER);
 		xnone(x"E000", SRC_OSROM);
-		PORTB <= x"EB";           -- the third: "One extra bank"
+		PORTB <= x"EB";           -- the third: "Exp One Bank"
 		settle;
 		xtag(x"4000", "11");
 		xtag(x"7FFF", "11");

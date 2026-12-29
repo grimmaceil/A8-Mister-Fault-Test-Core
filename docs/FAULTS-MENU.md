@@ -19,7 +19,7 @@ the step-by-step check of a build on a MiSTer is
 2. [The Faults page](#the-faults-page) and [the Incognito board](#the-incognito-board)
 3. [When a fault takes effect, and how to end it](#when-a-fault-takes-effect-and-how-to-end-it)
 4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit), with [the extra banks](#the-extra-banks) (v0.6)
-5. [Chip and Chip 2](#chip), with [the MMU](#the-mmu) (v0.6)
+5. [Chip and Chip2](#chip), with [the MMU](#the-mmu) (v0.6)
 6. [Empty reads](#empty-reads)
 7. [Load faults: the faults files](#load-faults-the-faults-files)
 8. [The popups](#the-popups)
@@ -90,22 +90,25 @@ It is the last page in the main menu, "Faults". In order:
 | `Test core: picks apply` / `at F10 (XL/XE: F9 too)` | a reminder, not an option: see [when a fault takes effect](#when-a-fault-takes-effect-and-how-to-end-it) |
 | **Load faults** | opens the file browser for a `.flt` faults file, in `games/ATARI800` |
 | **RAM fault** | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
-| **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF, One extra bank, All extra banks (the last two from v0.6). Shows only while RAM fault is not None |
+| **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF, Exp One Bank, Exp All Banks (the last two from v0.6). Shows only while RAM fault is not None |
 | **Chip** | None, or one of 31 chip faults, grouped by chip; ANTIC and GTIA not there, then the MMU's six (v0.6) are the last |
-| **Chip 2** | a second chip fault, from the same list as Chip (from the build of 2026-12-24) |
+| **Chip2** | a second chip fault, from the same list as Chip (from the build of 2026-12-24; "Chip 2" before v0.8) |
 | **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks, on either Chip line |
-| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while RAM fault, Chip or Chip 2 is not None |
+| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while RAM fault, Chip or Chip2 is not None |
+
+**"Exp" marks a fault of a RAM expansion** (since v0.8): its banks, or the
+logic that selects them. Every other fault is the machine's own.
 
 The menu can have **one RAM fault and two chip faults** at a time. They
 share the data bit, so a stuck RAM bit and a flaky OS bit together are the
 same bit number. A faults file has no such limits.
 
-This core has no PokeyMax PSG options on its Audio page: Chip 2 uses their
+This core has no PokeyMax PSG options on its Audio page: Chip2 uses their
 place in the settings, and the PSGs stay at their defaults. The normal
 core keeps those options, and its settings file is a different one
 (`ATARI800.CFG`; this core's is `ATARI800_v90.CFG`), so a pick here
 changes nothing there. The older fault cores do share this one's
-settings file: if you save the settings with a Chip 2 pick and then load
+settings file: if you save the settings with a Chip2 pick and then load
 one of them (20261219 or before), its PSG options come up changed. That
 does nothing while PokeyMax is Off/Mono; set them back on its Audio page
 if you use PokeyMax.
@@ -115,7 +118,8 @@ tape and executable support only to a core with that name). The help line
 along the bottom of the main page and the About page say `ATARI800 v260823
 faults v0.4` (v0.5 from the build with the Incognito board, v0.6 from the
 one with the extra banks' and the MMU's faults, v0.7 from the one whose
-Incognito starts with its extra RAM on): the MiSTer release the core
+Incognito starts with its extra RAM on, v0.8 from the one with "Exp" in the
+menu): the MiSTer release the core
 is based on, then the fault core's own version.
 
 ## The Incognito board
@@ -130,8 +134,8 @@ and what is left out. For this page:
 - **The Faults page works as before**, with one limit: the "OS ... chip
   out" and "bit flaky" picks do nothing, because the OS comes from the
   board's flash and the 800's ROM chips are not in the machine. RAM bank 1
-  to 4 and All act on the base 64K; since v0.6 "One extra bank" and "All
-  extra banks" act on the board's 1 MB, and the MMU's six chip faults on
+  to 4 and All act on the base 64K; since v0.6 "Exp One Bank" and "Exp
+  All Banks" act on the board's 1 MB, and the MMU's six chip faults on
   the board's own bank register and its copy of port B
   ([the extra banks](#the-extra-banks), [the MMU](#the-mmu)).
 - **"Empty reads"** covers the board's empty places too: $C000-$CFFF on a
@@ -161,7 +165,7 @@ and what is left out. For this page:
 - **A pick saved with "Save settings" is cleared when the core loads,**
   so the core always starts healthy from the menu. A faults file is the
   way to have faults from the first boot.
-- **To end a menu fault:** set RAM fault, Chip and Chip 2 to None, then
+- **To end a menu fault:** set RAM fault, Chip and Chip2 to None, then
   F10.
 - **To end a file's faults:** load `none.flt`, then F10. Setting the
   page to None does not end them. (Or: open "Load faults", press
@@ -210,8 +214,8 @@ bit, through the last two values of RAM bank:
 
 | RAM bank | The banks | |
 |---|---|---|
-| **One extra bank** | the third extra bank, and no other | the one bank every such setting has (a 130XE has four) |
-| **All extra banks** | every extra bank, and no main bank | |
+| **Exp One Bank** | the third extra bank, and no other | the one bank every such setting has (a 130XE has four) |
+| **Exp All Banks** | every extra bank, and no main bank | |
 
 The third extra bank, by setting (the byte that selects it):
 
@@ -226,8 +230,8 @@ The third extra bank, by setting (the byte that selects it):
 | Incognito, XL/XE map at 1088K | port B $09 |
 
 - An Incognito in its XL/XE map at 576K or 320K uses the upper banks of
-  its 1 MB only, so "One extra bank" names none of them: use "All extra
-  banks" there.
+  its 1 MB only, so "Exp One Bank" names none of them: use "Exp All
+  Banks" there.
 - **Bank missing** there: the bank reads as an [empty read](#empty-reads),
   so a test that writes and reads finds no RAM, as on a machine without
   the expansion.
@@ -248,7 +252,7 @@ The tables below give each chip fault by itself, on either line. "With
 RAM" is the machine's RAM good (RAM fault None); "No RAM" is RAM fault
 "Bank missing", RAM bank "All", plus the chip fault.
 
-**Two chip faults at once.** Pick one on Chip and one on Chip 2, then
+**Two chip faults at once.** Pick one on Chip and one on Chip2, then
 F10: both are in force. Which one is on which line doesn't matter, but for
 the clashes below. The same pick on both lines is that one fault. Two
 chips out are the same as the `.flt` file of that pair: POKEY out with PIA
@@ -258,7 +262,7 @@ what the dead test should show for each).
 | Both lines name | What you get |
 |---|---|
 | two "OS ... bit flaky" parts | both parts flaky, in the one Data bit |
-| two VCOUNT faults | Chip's; Chip 2's is ignored |
+| two VCOUNT faults | Chip's; Chip2's is ignored |
 | the PIA's A0 pin at 0 and at 1 | Chip's |
 | the PIA's A1 pin twice (at 0, at 1, or "from 30s") | Chip's, with its own timing |
 | anything else, the PIA's A0 and A1 pins too | both |
@@ -349,15 +353,15 @@ more.
 
 | Chip | Held | What it does to the Atari |
 |---|---|---|
-| **Bank select stuck** | PB2 at 1 | two banks are one: on a 130XE port B $E3 shows the bank of $E7, and $EB that of $EF; on the larger sizes likewise, a select value with PB2 = 0 shows the bank of the same value with PB2 = 1. With "4MB(Axlon)" and on an Incognito it is bit 2 of the bank register instead: bank n is bank n + 4 |
-| **Bank window open** | PB4 at 0 | the CPU's window at $4000-$7FFF never shuts: main RAM there is never seen, a bank always is. On the 576K and 1088K sizes BASIC's switch (PB1) then never follows port B either: those sizes take PB1 only while PB4 is 1 |
-| **ANTIC bank stuck on** | PB5 at 0 | ANTIC always reads the bank at $4000-$7FFF, whatever the CPU sees: the 130XE and the two Compy sizes, where ANTIC has a line of its own. On the Rambo sizes and 1088K PB5 is a bank number bit: there it is a second "select bit stuck", at 0 |
+| **Exp Bank Select Stuck** | PB2 at 1 | two banks are one: on a 130XE port B $E3 shows the bank of $E7, and $EB that of $EF; on the larger sizes likewise, a select value with PB2 = 0 shows the bank of the same value with PB2 = 1. With "4MB(Axlon)" and on an Incognito it is bit 2 of the bank register instead: bank n is bank n + 4 |
+| **Exp Bank Window Open** | PB4 at 0 | the CPU's window at $4000-$7FFF never shuts: main RAM there is never seen, a bank always is. On the 576K and 1088K sizes BASIC's switch (PB1) then never follows port B either: those sizes take PB1 only while PB4 is 1 |
+| **Exp ANTIC Bank Stuck** | PB5 at 0 | ANTIC always reads the bank at $4000-$7FFF, whatever the CPU sees: the 130XE and the two Compy sizes, where ANTIC has a line of its own. On the Rambo sizes and 1088K PB5 is a bank number bit: there it is a second "select bit stuck", at 0 |
 | **OS stays in** | PB0 at 1 | the OS ROM can't be switched out: the RAM beneath $C000-$FFFF is never seen |
 | **BASIC stays in** | PB1 at 0 | BASIC stays at $A000-$BFFF where no cartridge is. On the 576K and 1088K sizes PB1 is a bank number bit as well |
 | **Self-test stays in** | PB7 at 0 | the self-test ROM stays at $5000-$57FF while the OS is in. On the Compy sizes and 1088K PB7 is a bank number bit as well |
 
 - **XL/XE only**, with two exceptions. A 400/800 has no MMU on port B, so
-  the six do nothing there, but: "Bank select stuck" acts on an Axlon
+  the six do nothing there, but: "Exp Bank Select Stuck" acts on an Axlon
   card's register (RAM 800 "4MB(Axlon)") and on the Incognito's; and on an
   **Incognito in its XL/XE map** all six act on the board's own copy of
   port B's pins, which is what its logic decodes.
@@ -481,7 +485,7 @@ The popups show in the top-left corner for about 2 seconds.
 
 Both apply, at the same reset. For example (the test script's step 21),
 `pia-out.flt` with Chip "VCOUNT stuck at 0" puts both faults on (and a
-Chip 2 pick makes three; in the table below "the menu's pick" is the two
+Chip2 pick makes three; in the table below "the menu's pick" is the two
 Chip lines together): the
 popup shows the file is in force, the Faults page the menu's pick. What
 the dead test then names depends on the machine: on a 400/800 ("Like
@@ -738,12 +742,12 @@ benches show, and what the diag says about each is still to be seen
 
 | File | Sets | The menu's pick | What it does |
 |---|---|---|---|
-| `extra-bank-d3.flt` | `RAM_STUCK_AT = $10`, `RAM_STUCK0 = $08` | Bit stuck at 0, One extra bank, D3 | D3 reads 0 in the third extra bank (a 130XE's at port B $EB) and nowhere else |
-| `extra-banks-d3.flt` | `RAM_STUCK_AT = $20`, `RAM_STUCK0 = $08` | Bit stuck at 0, All extra banks, D3 | D3 reads 0 in every extra bank; the main 64K is good |
-| `extra-banks-missing.flt` | `RAM_MISSING = $20` | Bank missing, All extra banks | no extra bank answers: the machine looks like one without the expansion |
-| `bank-select-stuck.flt` | `MMU = $04` | Chip: Bank select stuck | two banks are one |
-| `bank-window-open.flt` | `MMU = $10` | Chip: Bank window open | the CPU's window never shuts |
-| `antic-bank-on.flt` | `MMU = $20` | Chip: ANTIC bank stuck on | ANTIC always in the bank (130XE, Compy sizes) |
+| `extra-bank-d3.flt` | `RAM_STUCK_AT = $10`, `RAM_STUCK0 = $08` | Bit stuck at 0, Exp One Bank, D3 | D3 reads 0 in the third extra bank (a 130XE's at port B $EB) and nowhere else |
+| `extra-banks-d3.flt` | `RAM_STUCK_AT = $20`, `RAM_STUCK0 = $08` | Bit stuck at 0, Exp All Banks, D3 | D3 reads 0 in every extra bank; the main 64K is good |
+| `extra-banks-missing.flt` | `RAM_MISSING = $20` | Bank missing, Exp All Banks | no extra bank answers: the machine looks like one without the expansion |
+| `bank-select-stuck.flt` | `MMU = $04` | Chip: Exp Bank Select Stuck | two banks are one |
+| `bank-window-open.flt` | `MMU = $10` | Chip: Exp Bank Window Open | the CPU's window never shuts |
+| `antic-bank-on.flt` | `MMU = $20` | Chip: Exp ANTIC Bank Stuck | ANTIC always in the bank (130XE, Compy sizes) |
 | `os-stays-in.flt` | `MMU = $01` | Chip: OS stays in | the OS ROM can't be switched out |
 | `basic-stays-in.flt` | `MMU = $02` | Chip: BASIC stays in | BASIC can't be switched out |
 | `selftest-stays-in.flt` | `MMU = $80` | Chip: Self-test stays in | the self-test ROM stays at $5000-$57FF |

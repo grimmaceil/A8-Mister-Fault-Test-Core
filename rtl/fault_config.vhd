@@ -13,7 +13,7 @@
 -- or bundled with anything sold.
 ---------------------------------------------------------------------------
 -- The Faults page's fields in hps_io's status (design section 6), all 0 =
--- no fault: 127:123 chip fault, 106:102 the second chip fault ("Chip 2",
+-- no fault: 127:123 chip fault, 106:102 the second chip fault ("Chip2",
 -- the same codes; upstream's PokeyMax PSG options have those bits in the
 -- normal core, and Atari800.sv leaves them out here), 122:121 RAM fault,
 -- 120:118 RAM bank (5 and 6: the extra banks, v0.6), 117:116 empty reads,
@@ -24,7 +24,7 @@
 -- vector (fault_inject_pkg's fault_vec), made in three steps.
 --   1. The menu's part: menu_to_wide of the fields in make_config's order
 --      (15:11 chip, 10:9 RAM, 8:6 bank, 5:3 data bit, 2:1 empty reads, 0
---      spare '0'), or all zero while fault_ok is '0'. "Chip 2" goes
+--      spare '0'), or all zero while fault_ok is '0'. "Chip2" goes
 --      through the same decoder, with the same other fields, and
 --      merge_faults(its vector, "Chip"'s) joins the two: the flags add up,
 --      and where both lines set one thing two ways (VCOUNT; the PIA's A0;

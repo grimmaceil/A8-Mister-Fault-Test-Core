@@ -195,7 +195,7 @@ localparam CONF_STR = {
 	"dAP4O[94:92],SID/CVX1+2 LB src,Pokey1+2,Pokey3+4,Covox,SID,PSG,GTIA,Tape;",
 	"d8P4O[98:96],Covox3+4 LB src,Pokey3+4,Covox,SID,PSG,GTIA,Tape,Pokey1+2;",
 	"P4-;",
-`ifndef ATARI800_FAULTS   // the test core's "Chip 2" has the PSG options' bits (106:102)
+`ifndef ATARI800_FAULTS   // the test core's "Chip2" has the PSG options' bits (106:102)
 	"d6P4O[99],PSGs,Enabled,Disabled;",
 	"d9P4O[101:100],PSG clock,2MHz,1MHz,1.79MHz;",
 	"d9P4O[103:102],PSG stereo,Polish,Czech,By chip,Mono;",
@@ -219,9 +219,9 @@ localparam CONF_STR = {
 	"P6FC1,FLT,Load faults;",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,One extra bank,All extra banks;",
-	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Bank select stuck,Bank window open,ANTIC bank stuck on,OS stays in,BASIC stays in,Self-test stays in;",
-	"P6O[106:102],Chip 2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Bank select stuck,Bank window open,ANTIC bank stuck on,OS stays in,BASIC stays in,Self-test stays in;",
+	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
+	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Exp Bank Select Stuck,Exp Bank Window Open,Exp ANTIC Bank Stuck,OS stays in,BASIC stays in,Self-test stays in;",
+	"P6O[106:102],Chip2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Exp Bank Select Stuck,Exp Bank Window Open,Exp ANTIC Bank Stuck,OS stays in,BASIC stays in,Self-test stays in;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
 	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 `endif
@@ -238,7 +238,7 @@ localparam CONF_STR = {
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	// upstream's release this fork is based on, then the fork's own version: only that
 	// one goes up with a build (28 of the About page's 30 characters with the name)
-	"V,v260823 faults v0.7"
+	"V,v260823 faults v0.8"
 `else
 	"V,v",`BUILD_DATE
 `endif
@@ -431,7 +431,7 @@ wire [2:0] pokeymax_mix_sel2 = status[98:96] < 3'b100 ? status[98:96] + 3'b001 :
 wire       pokeymax_covox_restrict = ~status[95];
 `ifdef ATARI800_FAULTS
 // The PSG options at their defaults (what status 0 gives below), whatever 106:99 hold: 106:102 is
-// the Faults page's "Chip 2" (fault_config), and an old saved setting can't act.
+// the Faults page's "Chip2" (fault_config), and an old saved setting can't act.
 wire       pokeymax_psg_restrict = 1'b1;
 wire [1:0] pokeymax_psg_freq = 2'b00;
 wire [1:0] pokeymax_psg_stereo = 2'b01;

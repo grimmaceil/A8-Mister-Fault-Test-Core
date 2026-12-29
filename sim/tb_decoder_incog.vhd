@@ -337,7 +337,7 @@ begin
 		mem(x"4123", x"0014123", SRC_OTHER);
 		x("01");
 		wmem(x"7FFF", x"55", x"0017FFF");
-		w(x"CFFF", x"02");                     -- the third extra bank: the one "One extra bank" names
+		w(x"CFFF", x"02");                     -- the third extra bank: the one "Exp One Bank" names
 		mem(x"4123", x"0018123", SRC_OTHER);
 		x("11");
 		mem(x"3FFF", x"0003FFF", SRC_RAM);

@@ -68,10 +68,11 @@ the machine, RAM and video once and use "Save settings".
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version. (The sources are at v0.7:
+fork is based on, then the fork's own version. (The sources are at v0.8:
 v0.5 added the Incognito board below, v0.6 the faults in a RAM expansion's
 banks and on the MMU's lines, v0.7 starts the Incognito with its extra RAM
-on. The release here is still v0.4.)
+on, v0.8 marks the RAM expansion's faults "Exp" in the menu.
+The release here is still v0.4.)
 
 ## The Faults page
 
@@ -85,15 +86,17 @@ The last page in the main menu is "Faults". Its options:
 |---|---|
 | Load faults | a `.flt` faults file (see below) |
 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
-| RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF; from v0.6 One extra bank, All extra banks (the banks of a RAM expansion: RAM XL 128K and up, 4MB(Axlon), the Incognito) |
-| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there; from v0.6 the MMU's six: Bank select stuck; Bank window open; ANTIC bank stuck on; OS stays in; BASIC stays in; Self-test stays in |
-| Chip 2 | a second chip fault: the same list as Chip (from the build of 2026-12-24) |
+| RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF; from v0.6 Exp One Bank, Exp All Banks (the banks of a RAM expansion: RAM XL 128K and up, 4MB(Axlon), the Incognito) |
+| Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there; from v0.6 the MMU's six: Exp Bank Select Stuck; Exp Bank Window Open; Exp ANTIC Bank Stuck; OS stays in; BASIC stays in; Self-test stays in |
+| Chip2 | a second chip fault: the same list as Chip (from the build of 2026-12-24; "Chip 2" before v0.8) |
 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 | Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
 
+- **"Exp" marks a fault of a RAM expansion** (from v0.8): its banks, or the
+  logic that selects them. Every other fault is the machine's own.
 - The menu can have one RAM fault and two chip faults at a time: Chip and
-  Chip 2 both apply. This core has no PokeyMax PSG options, whose place in
-  the settings Chip 2 uses.
+  Chip2 both apply. This core has no PokeyMax PSG options, whose place in
+  the settings Chip2 uses.
   "RAM bank", "Data bit" and "Empty reads" show only when a pick uses
   them.
 - **A pick takes effect at the next cold reset (F10).** On an XL/XE the
@@ -103,7 +106,7 @@ The last page in the main menu is "Faults". Its options:
 - **A pick saved with "Save settings" is cleared when the core loads,** so
   the core always starts healthy from the menu. A faults file is the way
   to have faults from the first boot.
-- To end a menu fault: set RAM fault, Chip and Chip 2 to None and press
+- To end a menu fault: set RAM fault, Chip and Chip2 to None and press
   F10.
 
 ## Faults files (.flt)
@@ -275,8 +278,8 @@ equations and compared with them cycle by cycle (`sim/incog.py`):
 - Other logic versions (the first production one, the experimental ones of
   2021-2023) and what a BIOS other than 4.2 does with this one.
 - Faults: the OS ROM faults do nothing here, since the OS is in the flash.
-  (From v0.6 the RAM faults reach the 1 MB through "One extra bank" and
-  "All extra banks", and the MMU's six act on the board's bank register
+  (From v0.6 the RAM faults reach the 1 MB through "Exp One Bank" and
+  "Exp All Banks", and the MMU's six act on the board's bank register
   and, in its XL/XE map, on its copy of port B.)
 
 The board's 1 MB and its flash image lie in the SDRAM the core already
@@ -296,12 +299,13 @@ nine sample files.
 Status: the first build booted and ran the diag cartridge on a MiSTer and
 the dead test passed with no faults. `20261128b` fixed that build's menu,
 which was one row off; the script is its full check. `20261224` adds the
-second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
+second chip fault ("Chip2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
 v0.4 is the same core with the new version text and name. v0.5, the
 Incognito board, and v0.6, the extra banks' and the MMU's faults
 (`docs/faults-design.md`, section 19), are not covered by it either, nor is
-v0.7, the Incognito's extra RAM on from the start (section 18.6).
+v0.7, the Incognito's extra RAM on from the start (section 18.6). v0.8
+changes the menu's words only (section 19.7).
 
 ## Building
 
@@ -338,8 +342,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.7`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.7.rbf`, so that the MiSTer's core list tells
+faults v0.8`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.8.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 

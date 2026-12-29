@@ -122,19 +122,20 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         or D and a digit 0-9 or A-V, Main_MiSTer's range).
       - Both builds: the whole string is at most CONF_STR_MAX characters
         and each entry at most CONF_ENTRY_MAX, Main_MiSTer's two buffers
-        (v0.6, whose two Chip lines are 562 characters each).
+        (v0.8, whose Chip lines are 569 and 570 characters).
       - Every page 6 line fits the OSD, as menu.cpp draws it (ruling FR11):
         - a "-," text line, masked or not, with the space menu.cpp puts
           before it, is at most OSD_TEXT_COLS characters: a text line
           doesn't scroll, so wider text is cut;
         - an option (O) line, masked or not: for each value,
           1 + len(label) + len(value) <= OPTION_COLS (CHIP2_COLS, one
-          more, for "Chip 2": see below). menu.cpp writes
+          more, for "Chip2": see below). menu.cpp writes
           " " + label + ":", pads to 28 columns and puts the value last; when
           " " + label + value is over 27 it cuts the label (a long value
           turns " Chip fault" into " Chip faul" or " C"), and over 26 the
-          space after the colon goes. "Chip 2" with a 20-character value is
-          27: it shows whole, without that space.
+          space after the colon goes. "Chip2" with the 21-character
+          "Exp Bank Select Stuck" is 27: it shows whole, without that
+          space ("Chip 2" would be cut).
       - The menu mask's order (ruling FR13). hps_io's status_menumask is 16
         bits ([15:0] in sys/hps_io.sv). Atari800.sv's
         ".status_menumask({ ... })" lists fmask first, then upstream's 13
@@ -149,7 +150,7 @@ confstr  (Task 6; spec 6, 9) Atari800.sv's CONF_STR, read twice through its
         are CHIP_ORDER: None, spec 6's 21 faults, the two "from 30s"
         entries (answer 6), ANTIC and GTIA not there (the scout's part 1),
         then the MMU's six (v0.6), which fill the five bits: 32 values.
-        P6_PAGE holds the "Chip 2" line, P6O[106:102], to the same list
+        P6_PAGE holds the "Chip2" line, P6O[106:102], to the same list
         (Task C2). Its "RAM bank" line has the two extra-bank values.
       - Each "constant CHIP_<NAME> : natural := <n>;" in fault_inject.vhd
         names, through CHIP_LABELS, the label at index n, and every name in
@@ -233,9 +234,9 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       - no use of the whole status but its declaration and hps_io's
         .status(status).
       The PokeyMax PSG options' bits, 99-106, are upstream's without the
-      macro, and "Chip 2"'s (106:102) with it (Task C2): the same three
+      macro, and "Chip2"'s (106:102) with it (Task C2): the same three
       rules hold for them in every line both builds compile, and inside the
-      `ifdef only "Chip 2"'s own option names them. And each of the five
+      `ifdef only "Chip2"'s own option names them. And each of the five
       pokeymax_psg_* wires is tied, inside the `ifdef, to what its `else
       line gives with status 0 (PokeyMax's defaults).
       An upstream change that takes one of these bits fails the check.
@@ -826,10 +827,10 @@ SV = "Atari800.sv"
 FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
 MACRO = "ATARI800_FAULTS"
 RESERVED = set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6)
-PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip 2" (Task C2)
+PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip2" (Task C2)
 OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
 OPTION_COLS = 26    # an O line: 1 + label + value; over 26 loses the space after ':', over 27 cuts the label
-CHIP2_COLS = 27     # "Chip 2" may lose that space: the 20-character values are "Chip"'s own, word for word
+CHIP2_COLS = 27     # "Chip2" may lose that space: the 21-character value is "Chip"'s own, word for word
 HPS_IO = "sys/hps_io.sv"
 FAULT_CONFIG = "rtl/fault_config.vhd"
 MENU_BITS = 13      # upstream's status_menumask bits, C down to 0
@@ -838,7 +839,7 @@ CONF_ENTRY_MAX = 1024 * 2      # and one entry into buffer[(1024 * 2) + 1]
 
 P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
 CHIP_HEAD = "P6O[127:123],Chip,"
-CHIP2_HEAD = "P6O[106:102],Chip 2,"
+CHIP2_HEAD = "P6O[106:102],Chip2,"
 
 # The Chip fault labels, in code order (spec 6; answer 6 for 22 and 23).
 CHIP_ORDER = [
@@ -852,8 +853,8 @@ CHIP_ORDER = [
     "Cart byte varies",
     "PIA A1 at 0 from 30s", "PIA A1 at 1 from 30s",
     "ANTIC not there", "GTIA not there",
-    # v0.6, the MMU's six: 20 characters at most each ("Chip 2"'s row), so the design's longer words are cut
-    "Bank select stuck", "Bank window open", "ANTIC bank stuck on",
+    # v0.6, the MMU's six; v0.8: "Exp" marks a RAM expansion's. 21 characters at most ("Chip2"'s row)
+    "Exp Bank Select Stuck", "Exp Bank Window Open", "Exp ANTIC Bank Stuck",
     "OS stays in", "BASIC stays in", "Self-test stays in",
 ]
 
@@ -885,9 +886,9 @@ CHIP_LABELS = {
     "CHIP_PIA_A1_1_LATE": "PIA A1 at 1 from 30s",
     "CHIP_ANTIC_OUT": "ANTIC not there",
     "CHIP_GTIA_OUT": "GTIA not there",
-    "CHIP_BANK_SEL": "Bank select stuck",
-    "CHIP_BANK_OPEN": "Bank window open",
-    "CHIP_ANTIC_BANK": "ANTIC bank stuck on",
+    "CHIP_BANK_SEL": "Exp Bank Select Stuck",
+    "CHIP_BANK_OPEN": "Exp Bank Window Open",
+    "CHIP_ANTIC_BANK": "Exp ANTIC Bank Stuck",
     "CHIP_OS_IN": "OS stays in",
     "CHIP_BASIC_IN": "BASIC stays in",
     "CHIP_SELFTEST_IN": "Self-test stays in",
@@ -903,7 +904,7 @@ P6_PAGE = [
     "P6FC1,FLT,Load faults;",   # Part B's Task 7: the faults file, ioctl index 1; it takes no status bit
     "P6-;",
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,One extra bank,All extra banks;",
+    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
     CHIP2_HEAD + ",".join(CHIP_ORDER) + ";",   # Task C2: the same options
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
@@ -1269,7 +1270,7 @@ def check_bits():
         if side in ("dead", "directive"):
             continue
         # the bits a line may not name: the page's own in an `else, the PSG's too in a shared line, the
-        # PSG's inside the `ifdef (the "Chip 2" entry apart, which confstr holds word for word)
+        # PSG's inside the `ifdef (the "Chip2" entry apart, which confstr holds word for word)
         taken = PSG if side == "faults" else RESERVED if side == "plain" else RESERVED | PSG
         if side == "faults" and CHIP2_HEAD in l:
             continue
