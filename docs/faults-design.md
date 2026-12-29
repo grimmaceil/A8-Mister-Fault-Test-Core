@@ -221,12 +221,13 @@ none is left: the faults file has no option line and no masked line. Its
 file entry takes no status bit. It takes ioctl index 1, the one free
 single-digit index (0 and 2 to 9 are taken or reserved by upstream, 7 for
 the SID data; Main_MiSTer reads one index character after `FC`). Ruling
-PB13 has Main_MiSTer's lines for it. Status bit 1 is still free and still
-left to upstream.
+PB13 has Main_MiSTer's lines for it. Status bit 1 was still free and left
+to upstream until v0.9 took it (20.2).
 
 **The second chip line (2026-12-24).** With no bit free, "Chip 2" takes
 106:102 from upstream's PokeyMax PSG options (99 to 106), in the faults
-build only: section 6.
+build only: section 6. v0.9's "RAM Board" takes the other three, 101:99.
+**The test core has no status bit left.**
 
 ## 5. Where each fault goes
 
@@ -551,7 +552,7 @@ options).**
 - **The bits.** The page's 15 were all used, so its five come from options
   this core doesn't need: the PokeyMax PSGs' (106:99; the diag's set-up is
   PokeyMax Off/Mono, where they are greyed out). It takes 106:102, next to
-  the data bit; 101:99 are unused. With the macro, `Atari800.sv` leaves
+  the data bit; 101:99 are "RAM Board"'s since v0.9 (20.1). With the macro, `Atari800.sv` leaves
   the five PSG entries out of CONF_STR and ties their signals to what
   status 0 gives, so an old saved setting can't act. Without the macro the
   source is as it was. The settings file is this core's own
@@ -1445,7 +1446,7 @@ After each rebase:
 
 1. The status bits: list every `O[...]`, `R[...]` and `status[...]` outside
    the faults blocks (skipping `R[7:0]`, the video mixer's) and check that
-   107-109 and 116-127 are still free, that menu mask bits D-F are free,
+   1, 107-109 and 116-127 are still free, that menu mask bits D-F are free,
    and that upstream has no `v` entry with our number. If upstream took a
    bit, move the fault fields: only the faults core's own settings file is
    affected.
@@ -1680,7 +1681,7 @@ field's 0 is "no fault". "Value only" means the byte alone is no fault.
 | Offset | idx | Field | May set | Meaning | For |
 |---|---|---|---|---|---|
 | 8 | 0 | `F_FLAGS0` | `FF` | bit 0 `B_POKEY_OUT`; 1 `B_POKEY_RANDOM_T1`; 2 `B_POKEY_T4`; 3 `B_SEROUT_DEAD`; 4 `B_PIA_OUT`; 5 `B_PIA_DDR_FF`; 6 `B_GTIA_COLL`; 7 `B_GTIA_OUT` | menu 8-12, 17; N7; N6 |
-| 9 | 1 | `F_FLAGS1` | `7F` | bit 0 `B_ANTIC_OUT`; 1 `B_RDY_HELD`; 2 `B_TRIG3_LOW`; 3 `B_PB0_LOW`; 4 `B_AUDIO_MUTE`; 5 `B_VIDEO_OFF`; 6 `B_CART_BYTE` | N14; N12; N4; N5; N8; N9; menu 21 |
+| 9 | 1 | `F_FLAGS1` | `7F`, v0.9 `FF` (bit 7 `B_WEAK_POWER`, 20.2) | bit 0 `B_ANTIC_OUT`; 1 `B_RDY_HELD`; 2 `B_TRIG3_LOW`; 3 `B_PB0_LOW`; 4 `B_AUDIO_MUTE`; 5 `B_VIDEO_OFF`; 6 `B_CART_BYTE` | N14; N12; N4; N5; N8; N9; menu 21 |
 | 10 | 2 | `F_PIA_SEL` | `0F` | bits 1:0 the PIA's A0, bits 3:2 its A1: `10` held at 0, `11` held at 1, `0x` free | menu 13-16, 22, 23 |
 | 11 | 3 | `F_PIA_LATE` | `FF` | seconds after a reset before A1 is held; 0 = at once. Value only | menu 22, 23 |
 | 12 | 4 | `F_VCOUNT` | `03` | 1 stuck at 0; 2 stuck at 200; 3 tops at 128 | menu 18-20 |
@@ -2736,3 +2737,92 @@ clock 0.173, the smallest hold 0.209. Seed 1 missed the HDMI clock's setup
 by 0.207 ns (pll c1 1.087) and is not used: the copy's
 `Atari800_Faults.qsf` has `SEED 2` as its last line. The `.rbf`: 4,207,100
 bytes, md5 `e5f4ebf2123da4b10972ffed6bfaac2f`. Not yet run on a MiSTer.
+
+## 20. More RAM boards and the weak supply (v0.9)
+
+Mike, 2026-12-29: more of the popular RAM expansions, first those the core
+already has proven; the faults on all of them the same "Exp" ones; and a
+power fault for boards that only add memory. `FAULTS-MENU.md`, "Every RAM
+expansion", is the user's table: each setting, the boards it stands for,
+its banks and register.
+
+### 20.1 The boards
+
+- **What upstream had, and what it says of it.** Its README names the 52K
+  layout's trouble with changed OS ROMs and nothing else on RAM. Its pull
+  request 44 brought the Axlon register in place of a 4 MB port B mode that
+  "is actually known not to work well"; issue 75 (closed) the two Axlon
+  rules, an 800 card's and an XL/XE's. No list of tested sizes was found
+  there or on the web. The three commits on upstream's master that this
+  fork does not have (sound filter, aspect ratio, serial port) touch no RAM.
+- **The proof is a bench.** `tb_decoder_boards` runs every setting, old and
+  new, against its board's documented bits, with a memory that keeps each
+  byte: every bank its own byte, their count, main RAM whole, the CPU's
+  view against ANTIC's, the register's whole address range, and each
+  expansion fault where it acts and nowhere else.
+- **A fault of upstream's, cured here.** On 320K(Compy) and 576K(Compy)
+  port B's bit 7 is a bank number while either window is open, so the
+  self-test ROM must stay out then. Upstream looked only at the window of
+  the master whose access it was: with the CPU's window open and ANTIC's
+  shut, ANTIC read the self-test ROM at $5000-$57FF in the banks with bit 7
+  at 0, and the CPU the other way round. The self-test now needs both
+  switches off (`extended_self_test <= portb(4) and portb(5)`).
+- **`ram_board`**, three bits into the decoder, 000 none. A board is a row
+  in the same `case` as the sizes, by the same `extended_bank`; the $D7xx
+  and Mosaic registers are the Axlon's eight flip-flops with another
+  address rule. So "Exp One Bank" is SDRAM bank 6 on every row (EB2).
+- **A second line, not longer lists.** RAM XL's three bits are full, RAM
+  800's have one value left, and Main_MiSTer takes one range of bits a line.
+  Moving them would have changed what a saved setting means. So the boards
+  got a line of their own on 101:99, under both; None is 0, which is what
+  every saved file of v0.4 on has there. A value past the machine's list is
+  None, as the OSD shows it.
+- **Not taken:** the lists end where the documents do. What is inferred is
+  marked in the user's table (Newell 256K's main group; Byrd's data bits).
+
+### 20.2 Exp RAM Weak Power
+
+`B_WEAK_POWER`, `F_FLAGS1` bit 7 (mask `FF`), status bit 1. A read of the
+added RAM has one bit inverted, number `lfsr(11:9)`, when `lfsr(29:12)` is
+all 0: 2^-18. It is a model of the symptom only.
+
+- **The added RAM:** `READ_XRAM(0)` with source "other", an extra bank's
+  byte; and `READ_XRAM` = "10" with source "base RAM", a new tag for a
+  400/800's plain RAM from $4000 on with RAM 800 at 32K, 48K or 52K, which
+  there is a board's. A machine's own 64K (XL/XE) never has it.
+- **The rate.** The diag reads a 16K bank in about 0.3 s, 3.3 million bytes
+  a minute: 13 wrong ones expected in a minute, and fewer than 3 in only
+  one minute of 3,000. An OS start reads that RAM a few thousand times:
+  1 start in 50 or so meets one, and that in a byte it is counting RAM with.
+  At 2^-16 a program living there would crash within seconds.
+- **No new file version** (EB4's reason). The clear at core load, `fault_ok`
+  and the mask of "Empty reads" follow bit 1 as they do the slots.
+- **No other new fault.** Every board's own trouble is a bank's data, a
+  bank's presence or a select line, which the old names break.
+
+### 20.3 Tests
+
+Each case was seen to fail first: the boards against the decoder with the
+bare port, the weak supply's against the block and the latch without it,
+the static rules against the old menu.
+
+| Check | Says |
+|---|---|
+| `tb_decoder_boards` | above |
+| `tb_fault_inject` `x_weak_power` | in 2^20 clocks a wrong bit at each draw and never without one; at a draw, on the three tags of added RAM and on none of five others (main RAM, a chip, a ROM or a cartridge over it) |
+| `tb_fault_config` | the pick alone and beside another, the mask, the clear at load, the wait for it |
+| `tb_mister_glue` | each machine's list, a value past it is none, no board is a 130XE |
+| `check_static.py`, `flt.py --selftest`, `tb_fault_file` | the two lines and the latch word for word, bits 99-101 used by nothing else; byte 1's mask in its three holders |
+| The whole core, `sim/core/exp_probe.py` | the diag's own count and a count by our own bytes, on every setting with banks but RAM 800's 4MB(Axlon), whose run was cut too short (`sim/core/README.md`) |
+
+### 20.4 The build
+
+Quartus 25.1 at `b4fe2fa`, seed 2, 40 min: 23,493 ALMs (56 %; v0.8 23,471),
+28,645 registers, 4,809,730 memory bits and 552 of 553 RAM blocks, as in
+v0.8 to the bit, 72 DSPs. No negative slack: the SDRAM clock (pll c1) has
+0.960 ns, `clk_sys` (pll c0) 4.668, the HDMI clock 0.236, the smallest hold
+is 0.240. 0 errors, no critical warning. The `.rbf`: 4,205,784 bytes, md5
+`a09897da6e5335f615c223f3278fc540`. The commits after it change `sim/` and
+`docs/` only. Not yet run on a MiSTer. The macro-off revision: analysis and
+elaboration only, 0 errors. It shares the decoder, so it has the Compy
+self-test cure too, and nothing else of this section.

@@ -428,7 +428,7 @@ begin
 					if k = K_BIT0 and unsigned(CS.rtc) /= 0 then rtc(64) <= '1'; end if;
 					if k = K_PICK then
 						status(127 downto 116) <= CS.status(127 downto 116);
-						status(109 downto 107) <= CS.status(109 downto 107);
+						status(109 downto 107) <= CS.status(109 downto 107); status(1) <= CS.status(1);   -- (1: the weak supply, v0.9)
 					end if;
 					-- a reset's edge, paused: atari800top's reset requests and forced START/OPTION have no start value here
 					-- ('0' in an FPGA), and 'U' would reach the pause and CONSOL

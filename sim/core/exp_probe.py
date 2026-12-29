@@ -28,7 +28,7 @@ WANT = {
     "576k-compy": (PORTB, (4, 28, 33)), "576k-rambo": (PORTB, (4, 28, 33)), "1mb": (PORTB, (4, 60, 65)),
     "4mb-axlon-xl": (CFFF, (0, 0, 0)),
     "256k-rambo": (PORTB, (4, 8, 16)),       # ($8x is the machine's own four)
-    "256k-newell": (PORTB, (4, 8, 13)), "4mb-newell": (PORTB, (0, 0, 0)), "576k-hias": (PORTB, (4, 28, 33)),
+    "256k-newell": (PORTB, (4, 8, 13)), "4mb-newell": (PORTB, (4, 60, 0)), "576k-hias": (PORTB, (4, 28, 33)),
     "4mb-axlon": (CFFF, (0, 255, 0)), "128k-axlon": (CFFF, (0, 7, 8)), "256k-axlon": (CFFF, (0, 15, 16)),
     "1mb-axlon": (CFFF, (0, 63, 64)),
     "64k-mosaic": (MOSAIC, (0, 0, 4)), "64k-claus": (D7FF, (0, 0, 2)), "256k-byrd": (D7FF, (0, 0, 16)),

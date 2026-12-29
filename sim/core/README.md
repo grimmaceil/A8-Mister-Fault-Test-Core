@@ -644,3 +644,50 @@ Linux server, sixteen side by side, 183 s each, 167 s of it the preamble):
 | Self-test stays in | A5 A5 | |
 | OS stays in | C3: the ROM's byte, not the RAM's 3C | |
 | BASIC stays in, Exp ANTIC Bank Stuck | as none | this program can't see them: the bench has a cartridge at $A000 and the program shows no picture |
+
+## Every RAM expansion (v0.9)
+
+`run_core.py run --exp NAME` sets a RAM expansion of the menu (RAM XL, RAM
+800 or RAM Board; the names are `corecase.py`'s `EXPANSIONS`), `--weak` is
+"Exp RAM Weak Power". `exp_probe.py` counts each of them twice: with the
+diag's own `xcount`, from its cartridge, and by our own bytes. Its program
+lies in the OS ROM's place, so nobody's ROM is needed.
+
+```
+python sim/core/exp_probe.py make CAR LAB DIR
+python sim/core/run_core.py run --lean --backend llvm --machine 400800 --exp 128k-axlon --os DIR/128k-axlon.rom --car CAR \
+    --t0 reset --seconds 0.12 --reads 0x0480-0x0482 --out RUN
+python sim/core/exp_probe.py check RUN 128k-axlon
+```
+
+**The runs** (2026-12-29, 24 side by side, 13 minutes; the diag v0.16.39's
+cartridge). `X4` is Atari's four ("banks 5-8"), `NXB` the "EXP. RAM" count,
+"own" how many different memories our bytes find in the window, the main one
+included where the register can show it:
+
+| `--exp` | X4 | NXB | own |
+|---|---|---|---|
+| 128k | 4 | 0 | 5 |
+| 320k-compy, 320k-rambo | 4 | 12 | 17 |
+| 576k-compy, 576k-rambo, 576k-hias | 4 | 28 | 33 |
+| 1mb | 4 | 60 | 65 |
+| 256k-rambo | 4 | 8 | 16 (12 and main RAM's four) |
+| 256k-newell | 4 | 8 | 13 |
+| 4mb-newell | 4 | 60 | 256 |
+| 4mb-axlon-xl | 0 | 0 | 256 |
+| 128k-axlon, 256k-axlon, 1mb-axlon | 0 | 7, 15, 63 | 8, 16, 64 |
+| 64k-mosaic | 0 | 0 | 4 |
+| 64k-claus | 0 | 0 | 2 |
+| 256k-byrd | 0 | 0 | 16 |
+| 64k-claus with "Exp Bank Select Stuck" | 0 | 0 | 1 |
+| 576k-hias with it | 2 | 14 | 17 |
+
+RAM 800's 4mb-axlon has no row: with 0.12 s and with 0.215 s the diag's walk of
+255 banks had not ended (give it 0.28). `tb_decoder_boards` has all its 256.
+
+**The weak supply** can't be waited for here: 1 read in 2^18 is minutes. In a
+scratch copy with its draw cut to three bits (1 in 8), 0.02 s, `--reads
+0x0480-0xBFFF`: of the window's reads 55 of 401 were wrong on RAM 800 48K, 55
+of 372 on 128k-axlon, 33 of 352 on 576k-hias (main RAM is in the window for
+part of them) and 0 of 430 on 64k-claus while its bank was out; 0 of some 18,000
+below $4000 and in the cartridge on each; without `--weak` 0 of all.

@@ -18,7 +18,7 @@ the step-by-step check of a build on a MiSTer is
 1. [Before you start](#before-you-start)
 2. [The Faults page](#the-faults-page) and [the Incognito board](#the-incognito-board)
 3. [When a fault takes effect, and how to end it](#when-a-fault-takes-effect-and-how-to-end-it)
-4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit), with [the extra banks](#the-extra-banks) (v0.6)
+4. [RAM fault, RAM bank, Data bit](#ram-fault-ram-bank-data-bit), with [the extra banks](#the-extra-banks) (v0.6), [every RAM expansion](#every-ram-expansion) and [Exp RAM Weak Power](#exp-ram-weak-power) (v0.9)
 5. [Chip and Chip2](#chip), with [the MMU](#the-mmu) (v0.6)
 6. [Empty reads](#empty-reads)
 7. [Load faults: the faults files](#load-faults-the-faults-files)
@@ -91,10 +91,11 @@ It is the last page in the main menu, "Faults". In order:
 | **Load faults** | opens the file browser for a `.flt` faults file, in `games/ATARI800` |
 | **RAM fault** | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | **RAM bank** | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF, Exp One Bank, Exp All Banks (the last two from v0.6). Shows only while RAM fault is not None |
+| **Exp RAM Weak Power** | Off, On (v0.9): now and then a read of the added RAM has one wrong bit ([below](#exp-ram-weak-power)) |
 | **Chip** | None, or one of 31 chip faults, grouped by chip; ANTIC and GTIA not there, then the MMU's six (v0.6) are the last |
 | **Chip2** | a second chip fault, from the same list as Chip (from the build of 2026-12-24; "Chip 2" before v0.8) |
 | **Data bit** | D0 to D7. Shows only for "Bit stuck at 0", "Bit stuck at 1" and the four "OS ... bit flaky" picks, on either Chip line |
-| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while RAM fault, Chip or Chip2 is not None |
+| **Empty reads** | Like hardware, Last bus byte, $FF, Random. Shows only while RAM fault, Chip or Chip2 is not None or Exp RAM Weak Power is On |
 
 **"Exp" marks a fault of a RAM expansion** (since v0.8): its banks, or the
 logic that selects them. Every other fault is the machine's own.
@@ -119,7 +120,8 @@ along the bottom of the main page and the About page say `ATARI800 v260823
 faults v0.4` (v0.5 from the build with the Incognito board, v0.6 from the
 one with the extra banks' and the MMU's faults, v0.7 from the one whose
 Incognito starts with its extra RAM on, v0.8 from the one with "Exp" in the
-menu): the MiSTer release the core
+menu, v0.9 from the one with "RAM Board" and "Exp RAM Weak Power"): the
+MiSTer release the core
 is based on, then the fault core's own version.
 
 ## The Incognito board
@@ -206,28 +208,19 @@ fault is in what comes back.
 
 ### The extra banks
 
-From v0.6. Every RAM setting above the plain sizes has extra 16K banks
-that show in the window at $4000-$7FFF: RAM XL 128K to 1088K by port B,
-"4MB(Axlon)" on either machine by the register at $CFFF, and the
-Incognito's 1 MB. The three RAM faults act on them too, with the same Data
-bit, through the last two values of RAM bank:
+From v0.6. Every RAM setting above the plain sizes has extra banks that
+show in a window, most of them 16K at $4000-$7FFF. The three RAM faults act
+on them too, with the same Data bit, through the last two values of RAM
+bank:
 
 | RAM bank | The banks | |
 |---|---|---|
-| **Exp One Bank** | the third extra bank, and no other | the one bank every such setting has (a 130XE has four) |
+| **Exp One Bank** | the third extra bank, and no other | the one bank every such setting has (a 130XE has four; a Claus board has one, and it is that) |
 | **Exp All Banks** | every extra bank, and no main bank | |
 
-The third extra bank, by setting (the byte that selects it):
-
-| Setting | Selected by |
-|---|---|
-| RAM XL 128K (the 130XE) | port B $EB: its bank "7" of 5-8 |
-| 320K Compy / 320K Rambo | port B $2B / $8B |
-| 576K Compy / 576K Rambo | port B $25 / $85 |
-| 1088K | port B $05 |
-| 4MB(Axlon), RAM 800 or RAM XL | $02 written to $CFFF |
-| Incognito, 800 map with Axlon or Mosaic | $02 at $CFFF; Mosaic's bank 2 |
-| Incognito, XL/XE map at 1088K | port B $09 |
+Which byte selects the third bank is in [every RAM
+expansion](#every-ram-expansion), column "Exp One Bank". On the Incognito:
+$02 at $CFFF, Mosaic's bank 2, or port B $09 in its XL/XE map at 1088K.
 
 - An Incognito in its XL/XE map at 576K or 320K uses the upper banks of
   its 1 MB only, so "Exp One Bank" names none of them: use "Exp All
@@ -240,11 +233,107 @@ The third extra bank, by setting (the byte that selects it):
 - A faults file can mix them with the main banks (`RAM_STUCK_AT`,
   `RAM_MISSING`: [the fields](#the-fields)). Flaky bits (`RAM_FLAKY_AT`)
   stay the main banks' alone.
-- **What the diag shows:** the diag that tests every bank is designed, not
-  built, as this is written (its lines 11 to 13: `BANK 4`, `BANKS 5-8`,
-  `EXP. RAM`, a bad bank named with its bit). v0.16.35's RAM test reads a
-  130XE's four banks and an Axlon card's first bank; with these faults it
-  is not tried yet.
+
+### Every RAM expansion
+
+Machine XL/XE has **RAM XL** and Machine 400/800 has **RAM 800**, as in the
+normal core. Since v0.9 each has a second line under it, **RAM Board**. Set
+to None, the size above it counts. Set to a board, the board counts and the
+size above it does nothing. The two machines share the line's place in the
+settings: a value the other machine's list doesn't have is None. Every
+older saved RAM setting keeps its meaning. Like RAM XL, it takes effect at
+the next cold reset (F10).
+
+The names say the size as the menu's others do: 256K(Rambo) is a machine
+with 256K in all; 64K(Claus) and 64K(Mosaic) are 48K and the board's 16K;
+the Axlon sizes and 256K(Byrd) are what the cards were sold as.
+
+**XL/XE.** All by port B with the window at $4000-$7FFF, except the last
+row. "Banks" is the extra ones, 16K each.
+
+| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.39 counts |
+|---|---|---|---|---|
+| RAM XL 64K | 800XL, 65XE; a 600XL with a 1064 or any 64K upgrade | 0 | - | - |
+| 128K | 130XE; an 800XL or 65XE changed to be one | 4, bits 3-2; ANTIC apart (bit 5) | $EB | banks 5-8 |
+| 320K(Compy) | Compy Shop 320K | 16, bits 7 6 3 2; ANTIC apart | $2B | 5-8 and 12 |
+| 320K(Rambo) | Rambo-type 320K; Ultimate 1MB, 1088XEL/XLD and an Incognito's XL/XE map set to 320K; Peterson's 320K (where ANTIC stays in main RAM: not so here) | 16, bits 6 5 3 2 | $8B | 5-8 and 12 |
+| 576K(Compy) | Compy Shop 576K; the Ultimate 1MB family at 576K | 32, bits 7 6 3 2 1; ANTIC apart | $25 | 5-8 and 28 |
+| 576K(Rambo) | Rambo-type 576K | 32, bits 6 5 3 2 1 | $85 | 5-8 and 28 |
+| 1MB | 1088K boards; the Ultimate 1MB family at 1088K | 64, bits 7 6 5 3 2 1 | $05 | 5-8 and 60 |
+| **256K(Rambo)** | ICD's Rambo XL: the 64K's chips changed for 256K. Its $83 $87 $8B $8F are main RAM's own four blocks | 12, bits 6 5 3 2 | $AB | 5-8 and 8 |
+| **256K(Newell)** | Newell's 256K XL: the same with bit 5 upside down; ANTIC always in main RAM. *Not proven: what its main group ($A3-$AF) shows; taken here as the window shut* | 12 | $8B | 5-8 and 8 |
+| **4MB(Newell)** | Newell's 4 MB: all eight bits are the bank and the window is always open, for ANTIC too. The OS is then always in, BASIC and the self-test out | 256 | $02 | 5-8 and 60 (below) |
+| **576K(Hias)** | HIAS's 512K, Schmidt's, a Turbo Freezer 2011's RAM as a Rambo, Magna's (the last two with ANTIC in main RAM: not so here) | 32, bits 7 6 5 3 2 | $0B | 5-8 and 28 |
+| 4MB(Axlon) | an Axlon-type register in an XL/XE; Antonia set to Axlon (from its owners' forum) | 256, any write to $CFFF | $02 at $CFFF | none (below) |
+
+**400/800.** The register is written, never read.
+
+| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.39 counts |
+|---|---|---|---|---|
+| RAM 800 8K-48K | Atari's own boards; 32K and 48K from Mosaic, Intec, Tara, Tiny Tek, Newell; **Claus Buchholz's 48K** (a 400) | 0 | - | - |
+| 52K | Newell 52K, Tiny Tek 52K, XTRA52: 4K more at $C000 | 0 | - | - |
+| **64K(Mosaic)** | one Mosaic 64K Select: 48K and four 4K banks at $C000-$CFFF. A write to $FFC0-$FFC3 picks one, by the address; any other write to $FFxx switches them off. Not there with a 16K OS | 4 of 4K | $FFC2 | none (below) |
+| **64K(Claus)** | Claus Buchholz's 48K with his extra 16K: any write to $D700-$D7FF, bit 0 = 1 shows it at $4000, 0 main RAM | 1 | it | none (below) |
+| **128K(Axlon)** | Axlon RAMDisk 128K; Newell's 128K | 8; $4000 is always one of them. A write to $CFC0-$CFFF or $0FC0-$0FFF, bits 2-0 | $02 | 7 (its bank 0 is `BANK 2`) |
+| **256K(Axlon)** | CCP RAMCard, Super Products SuperRAM, Magna Ramcharger 256K | 16, bits 3-0 | $02 | 15 |
+| **1MB(Axlon)** | 5cfab 1056K, Magna 1M | 64, bits 5-0 | $02 | 63 |
+| 4MB(Axlon) | 5cfab Mega 4 | 256, bits 7-0 | $02 | 255 |
+| **256K(Byrd)** | the Atari 800 Plus (Byrd): a write to $D7xx ($D7FF by custom), 0 main RAM, 1-15 its banks at $4000. *That these are data bits 3-0 is read from its description, not from a schematic* | 15 | $02 | none (below) |
+| Incognito | the Incognito, with its own BIOS ([above](#the-incognito-board)) | 64 | $02 | 64 |
+
+- **At power-on** a real Axlon's, Claus's and Byrd's register holds
+  whatever it comes up with. Here it is always 0. A Mosaic's bank 0 is in
+  from the start, on the real board too.
+- **Which faults act:** Exp One Bank, Exp All Banks, Exp Bank Select Stuck
+  and Exp RAM Weak Power on every row that has banks, in the same way.
+  "Exp Bank Select Stuck" is port B's bit 2, or bit 2 of the board's
+  register; a Mosaic and a Claus have no bit 2, so it is their bit 0 (held
+  at 1: a Claus's bank is always in). "Exp Bank Window Open" and "Exp ANTIC
+  Bank Stuck" are port B's, so XL/XE only; on 4MB(Newell) they are two more
+  bank bits.
+- **Where the diag's count stops short.** v0.16.39 looks for port B's
+  banks on an XL/XE and for an Axlon's at $CFFF on a 400/800. It has no
+  look at $D7xx (Claus, Byrd: a plain 48K to it), at a Mosaic's banks at
+  $C000 or at $CFFF on an XL/XE. On 4MB(Newell) it finds 64 of the 256: it
+  only tries values that keep the OS in and open a 130XE's window.
+- **Not here:** two or three Mosaic boards (up to 192K), the Axlon type at
+  512K (1MB(Axlon) is the same but for the count), Newell's 1 Meg by its
+  other two methods, and boards whose registers we found described nowhere.
+- **Truly different boards** are not modelled: the Ultimate 1MB's own
+  registers ($D380-$D3FF), clock, flash and BIOS (its RAM sizes are rows
+  above; the Incognito's entity is that board's relative, but its register
+  map is not ours to assume without the U1MB's own chip equations and
+  flash), the 65C816 boards (Rapidus, Antonia's processor), VBXE's window
+  as RAM, and freezers' memory under their own registers.
+
+### Exp RAM Weak Power
+
+Some boards add only memory: no bank register, nothing a program can
+switch. What goes wrong with those is the supply: an 800 full of old DRAM
+boards, or an upgrade that takes more than the machine's +5 V has to give.
+This line makes that visible to a program, on every setting.
+
+**It is a model of the symptom, not of a supply.** No voltage is simulated,
+nothing gets worse with heat or load, and a real sagging rail can do more:
+crash the machine, upset the picture, or spoil writes too.
+
+- **What it does:** about 1 in 262,144 (2^18) reads of the added RAM comes
+  back with one bit wrong, any of the eight. What was written stays right,
+  so the next read of the same byte is good: the error never comes back at
+  the same place.
+- **The added RAM** is the extra banks where a setting has them. On RAM 800
+  32K, 48K and 52K, it is everything above the first 16K. On RAM 800 8K and
+  16K and RAM XL 64K there is none and the line does nothing. On a RAM
+  Board setting it is the board's banks alone, not the 48K under them.
+- **Why that rate:** the machine starts, since the OS reads that RAM only
+  some thousand times. A RAM test reads 3 to 5 million bytes a minute, so it
+  meets 12 to 20 wrong ones in a minute.
+- It goes with every other pick. In a faults file it is `FLAGS1` 0x80
+  (`weak-power.flt`).
+- A program whose screen or code lies in that RAM shows a wrong dot for one
+  frame now and then, or crashes in the end. That is the fault, too.
+- `NOISE` (a faults file) is the machine's own supply: any read, not the
+  added RAM alone.
 
 ## Chip
 
@@ -353,7 +442,7 @@ more.
 
 | Chip | Held | What it does to the Atari |
 |---|---|---|
-| **Exp Bank Select Stuck** | PB2 at 1 | two banks are one: on a 130XE port B $E3 shows the bank of $E7, and $EB that of $EF; on the larger sizes likewise, a select value with PB2 = 0 shows the bank of the same value with PB2 = 1. With "4MB(Axlon)" and on an Incognito it is bit 2 of the bank register instead: bank n is bank n + 4 |
+| **Exp Bank Select Stuck** | PB2 at 1 | (a Mosaic's and a Claus's register: bit 0) two banks are one: on a 130XE port B $E3 shows the bank of $E7, and $EB that of $EF; on the larger sizes likewise, a select value with PB2 = 0 shows the bank of the same value with PB2 = 1. With "4MB(Axlon)" and on an Incognito it is bit 2 of the bank register instead: bank n is bank n + 4 |
 | **Exp Bank Window Open** | PB4 at 0 | the CPU's window at $4000-$7FFF never shuts: main RAM there is never seen, a bank always is. On the 576K and 1088K sizes BASIC's switch (PB1) then never follows port B either: those sizes take PB1 only while PB4 is 1 |
 | **Exp ANTIC Bank Stuck** | PB5 at 0 | ANTIC always reads the bank at $4000-$7FFF, whatever the CPU sees: the 130XE and the two Compy sizes, where ANTIC has a line of its own. On the Rambo sizes and 1088K PB5 is a bank number bit: there it is a second "select bit stuck", at 0 |
 | **OS stays in** | PB0 at 1 | the OS ROM can't be switched out: the RAM beneath $C000-$FFFF is never seen |
@@ -744,6 +833,7 @@ benches show, and what the diag says about each is still to be seen
 |---|---|---|---|
 | `extra-bank-d3.flt` | `RAM_STUCK_AT = $10`, `RAM_STUCK0 = $08` | Bit stuck at 0, Exp One Bank, D3 | D3 reads 0 in the third extra bank (a 130XE's at port B $EB) and nowhere else |
 | `extra-banks-d3.flt` | `RAM_STUCK_AT = $20`, `RAM_STUCK0 = $08` | Bit stuck at 0, Exp All Banks, D3 | D3 reads 0 in every extra bank; the main 64K is good |
+| `weak-power.flt` | `FLAGS1 = $80` | Exp RAM Weak Power: On | v0.9. 1 in 2^18 reads of the added RAM has one wrong bit |
 | `extra-banks-missing.flt` | `RAM_MISSING = $20` | Bank missing, Exp All Banks | no extra bank answers: the machine looks like one without the expansion |
 | `bank-select-stuck.flt` | `MMU = $04` | Chip: Exp Bank Select Stuck | two banks are one |
 | `bank-window-open.flt` | `MMU = $10` | Chip: Exp Bank Window Open | the CPU's window never shuts |
@@ -790,7 +880,7 @@ bank 1), bit 3 is D3 (or bank 4), and so on.
 | Field | Values | What it does |
 |---|---|---|
 | `FLAGS0` | bits | 0x01 POKEY out; 0x02 POKEY RANDOM+T1 dead; 0x04 POKEY timer 4 dead; 0x08 POKEY's serial out dead; 0x10 PIA out; 0x20 PIA DDRs read FF; 0x40 GTIA collisions dead; 0x80 GTIA not there |
-| `FLAGS1` | bits | 0x01 ANTIC not there; 0x02 RDY held after a WSYNC write; 0x04 TRIG3 low (XL/XE); 0x08 PORTB bit 0 low (XL/XE); 0x10 the sound output dead; 0x20 the video output dead; 0x40 the cartridge byte at `CART_BYTE` varies |
+| `FLAGS1` | bits | 0x01 ANTIC not there; 0x02 RDY held after a WSYNC write; 0x04 TRIG3 low (XL/XE); 0x08 PORTB bit 0 low (XL/XE); 0x10 the sound output dead; 0x20 the video output dead; 0x40 the cartridge byte at `CART_BYTE` varies; 0x80 the added RAM's supply weak ([Exp RAM Weak Power](#exp-ram-weak-power), v0.9) |
 | `PIA_SEL` | 0x02, 0x03, 0x08, 0x0C, or one A0 value plus one A1 value | 0x02 A0 held at 0; 0x03 A0 held at 1; 0x08 A1 held at 0; 0x0C A1 held at 1 |
 | `PIA_LATE` | 1-255 | seconds after a reset before A1 is held (needs A1 in `PIA_SEL`) |
 | `VCOUNT` | 1, 2, 3 | 1 stuck at 0; 2 stuck at 200; 3 tops at 128 |
@@ -851,7 +941,7 @@ The core takes any file whose header, checksum and bits are right, and
 does what it says. `make` is stricter: it writes only files where every
 field it sets does something. It refuses:
 
-- a value with a bit outside its field (for example `FLAGS1=0x80`);
+- a value with a bit outside its field (for example `PIA_SEL=0x10`);
 - a field given twice;
 - `PIA_SEL` with a half that holds nothing (0x01, 0x04, 0x05, or a held
   line with a stray bit in the other half);

@@ -88,6 +88,7 @@ The last page in the main menu is "Faults". Its options:
 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF; from v0.6 Exp One Bank, Exp All Banks (the banks of a RAM expansion: RAM XL 128K and up, 4MB(Axlon), the Incognito) |
 | Chip | None; OS $D800, $E000 or $F000 chip out; OS $C000, $D800, $E000 or $F000 bit flaky; POKEY out; POKEY RANDOM+T1 dead; POKEY timer 4 dead; PIA DDRs read FF; PIA out; PIA A0 pin at 0 or 1; PIA A1 pin at 0 or 1; GTIA collisions dead; VCOUNT stuck at 0; VCOUNT stuck at 200; VCOUNT tops at 128; Cart byte varies; PIA A1 at 0 or 1 from 30s; ANTIC not there; GTIA not there; from v0.6 the MMU's six: Exp Bank Select Stuck; Exp Bank Window Open; Exp ANTIC Bank Stuck; OS stays in; BASIC stays in; Self-test stays in |
+| Exp RAM Weak Power | Off, On (v0.9): 1 in 2^18 reads of the added RAM has one wrong bit |
 | Chip2 | a second chip fault: the same list as Chip (from the build of 2026-12-24; "Chip 2" before v0.8) |
 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 | Empty reads | what a read of nothing returns: Like hardware, Last bus byte, $FF, Random |
@@ -109,6 +110,14 @@ The last page in the main menu is "Faults". Its options:
 - To end a menu fault: set RAM fault, Chip and Chip2 to None and press
   F10.
 
+**RAM expansions.** From v0.9 the Hardware & OS page has a line "RAM Board"
+under RAM XL and RAM 800, with the popular boards those two lack: 256K(Rambo),
+256K(Newell), 4MB(Newell) and 576K(Hias) on an XL/XE; 64K(Mosaic),
+64K(Claus), 128K, 256K and 1MB(Axlon) and 256K(Byrd) on a 400/800. While it
+is None the size above it counts, as ever.
+[`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md#every-ram-expansion) has every
+setting: the real boards it stands for, its banks, and which faults act.
+
 ## Faults files (.flt)
 
 A faults file is 48 bytes and can set any number of faults at once,
@@ -129,7 +138,8 @@ including many the menu doesn't have:
   START, SELECT or OPTION held, the console keys dead; fire 1 or 2 held;
   any direction of stick 1 or 2 held; a worn stick;
 - from v0.6: a RAM expansion's banks with stuck bits or missing, together
-  with the main banks'; several of the MMU's port B lines held at once.
+  with the main banks'; several of the MMU's port B lines held at once;
+- from v0.9: the added RAM's supply weak.
 
 How it works:
 
@@ -172,6 +182,7 @@ The sample files in `faults/`:
 | `worn-stick1.flt`, `worn-stick2.flt`, `worn-stick1-up-held.flt` | a worn stick: its contacts open at random while pressed; the last with up held, so up comes and goes by itself (version 2) |
 | `pokey-pia-out.flt`, `pokey-gtia-out.flt`, `gtia-pia-out.flt`, `antic-pokey-out.flt`, `antic-gtia-out.flt`, `antic-pia-out.flt` | two chips out together |
 | `extra-bank-d3.flt`, `extra-banks-d3.flt`, `extra-banks-missing.flt` | v0.6, for a machine with a RAM expansion: D3 stuck at 0 in the third extra bank, in every extra bank; every extra bank missing |
+| `weak-power.flt` | v0.9: the added RAM's supply weak, one wrong bit in 1 of 2^18 of its reads |
 | `bank-select-stuck.flt`, `bank-window-open.flt`, `antic-bank-on.flt`, `os-stays-in.flt`, `basic-stays-in.flt`, `selftest-stays-in.flt` | v0.6, the MMU: one of its port B lines held (PB2 at 1; PB4, PB5 at 0; PB0 at 1; PB1, PB7 at 0) |
 
 Make your own with `sim/flt.py` (Python 3, no other packages):
@@ -305,7 +316,8 @@ v0.4 is the same core with the new version text and name. v0.5, the
 Incognito board, and v0.6, the extra banks' and the MMU's faults
 (`docs/faults-design.md`, section 19), are not covered by it either, nor is
 v0.7, the Incognito's extra RAM on from the start (section 18.6). v0.8
-changes the menu's words only (section 19.7).
+changes the menu's words only (section 19.7). v0.9, more RAM boards and the
+weak supply, is section 20. None of these is in the script.
 
 ## Building
 
@@ -342,8 +354,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.8`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.8.rbf`, so that the MiSTer's core list tells
+faults v0.9`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.9.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
