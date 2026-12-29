@@ -34,8 +34,9 @@ sim/check_static.py's flt check holds this file to it): 48 bytes. An
 bytes, which must be 0. Version 1 has the fields in bytes 0-27 alone (its
 28-39 must be 0); version 2 adds the inputs (bytes 28-32 and 34, the fault
 scout's part 1) and, since the core's v0.6, the MMU's byte 33 and the extra
-banks' bits (4 and 5 of RAM_MISSING and RAM_STUCK_AT), with no new version:
-a core before v0.6 refuses those by its own masks. pack() writes version 1
+banks' bits (4 and 5 of RAM_MISSING and RAM_STUCK_AT), and since v0.9 the
+weak supply (FLAGS1 bit 7), with no new version: an older core refuses
+those by its own masks. pack() writes version 1
 when bytes 28-39 are all 0, so an older core reads the file too, and
 version 2 otherwise. Every field's 0 is "no fault".
 
@@ -69,7 +70,7 @@ RESERVED = (35, 36, 37, 38, 39)    # body bytes that must be 0 (the scout's part
 # table's order.
 FIELDS = [
     ("FLAGS0",          0, 1, 0xFF),
-    ("FLAGS1",          1, 1, 0x7F),
+    ("FLAGS1",          1, 1, 0xFF),     # v0.9: bit 7, the added RAM's supply weak
     ("PIA_SEL",         2, 1, 0x0F),
     ("PIA_LATE",        3, 1, 0xFF),
     ("VCOUNT",          4, 1, 0x03),
@@ -348,7 +349,7 @@ def wrong_files():
         ("refused_long", ref + b"\x00", "49 bytes"),
         ("refused_sum (the header)", pack(REFERENCE, {6: 0xAD}), "sum"),
         ("refused_sum (the body)", pack(REFERENCE, {8: 0x91}), "sum"),
-        ("refused_unknown_bit (a field)", pack(REFERENCE, {9: 0x80, 6: 0x2C, 7: 0x01}), "may set $7F"),
+        ("refused_unknown_bit (a field)", pack(REFERENCE, {10: 0x10, 6: 0xBC}), "may set $0F"),
         ("refused_unknown_bit (reserved)", pack(REFERENCE, {36: 0x01, 6: 0xAD}), "reserved"),
         # long_file, as ruling PB5 has it: files a wrapping counter would accept
         ("wrap_64", ref + bytes(16) + again, "112 bytes"),
@@ -424,7 +425,8 @@ def selftest():
 
     # what pack refuses
     refuses({"NOPE": 1}, "unknown field")
-    refuses({"FLAGS1": 0x80}, "outside its mask")
+    assert pack({"FLAGS1": 0x80})[4] == 1 and check(pack({"FLAGS1": 0x80})) == (True, "accepted")   # v0.9
+    refuses({"FLAGS1": 0x100}, "outside its mask")
     refuses({"OS_OUT": 0x01}, "outside its mask")
     refuses({"CART_BYTE": 0x800000}, "outside its mask")
     refuses({"NOISE": 16}, "outside its mask")

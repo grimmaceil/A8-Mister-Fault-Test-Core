@@ -149,6 +149,7 @@ ENTITY atari800core_simple_sdram is
 
 		-- Special config params
 		RAM_SELECT : in std_logic_vector(2 downto 0); -- 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, 4MB
+		RAM_BOARD : in std_logic_vector(2 downto 0) := "000"; -- the test core's "RAM Board": 000 none (address_decoder)
 		PAL :  in STD_LOGIC;
 		CLIP_SIDES : in STD_LOGIC;
 		GTIA_XCOLOR : in STD_LOGIC;
@@ -414,7 +415,7 @@ PORT MAP (
 RAM_DO(15 downto 8) <= (others => '0');
 ROM_IN_RAM <= '1' when internal_rom=0 else '0';
 
-RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)));
+RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)) and not(or_reduce(RAM_BOARD)));
 
 atari800xl : entity work.atari800core
 GENERIC MAP
@@ -539,6 +540,7 @@ PORT MAP
 	MEMORY_READY_DMA => MEMORY_READY_DMA,
 
 	RAM_SELECT => RAM_SELECT,
+	RAM_BOARD => RAM_BOARD,
 	CART_EMULATION_SELECT => emulated_cartridge_select,
 	CART2_EMULATION_SELECT => emulated_cartridge2_select,
 	EMU_FLASH_REQUEST => EMU_FLASH_REQUEST,

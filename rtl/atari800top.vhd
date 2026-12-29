@@ -95,6 +95,7 @@ PORT
 
 	CPU_SPEED  : IN  STD_LOGIC_VECTOR(5 downto 0);
 	RAM_SIZE   : IN  STD_LOGIC_VECTOR(2 downto 0);
+	RAM_BOARD  : IN  STD_LOGIC_VECTOR(2 downto 0) := "000"; -- the test core's "RAM Board": 000 none (address_decoder)
 	OS_MODE_800   : IN  STD_LOGIC;
 	OS_800_16K   : IN  STD_LOGIC;
 	PBI_MODE      : IN  STD_LOGIC;
@@ -458,6 +459,7 @@ PORT MAP
 	DMA_MEMORY_DATA => dma_memory_data,
 
 	RAM_SELECT => RAM_SIZE,
+	RAM_BOARD => RAM_BOARD,
 	PAL => PAL,
 	CLIP_SIDES => CLIP_SIDES,
 	GTIA_XCOLOR => GTIA_XCOLOR,
@@ -565,7 +567,7 @@ power_reset <= FKEYS(9) or cold_reset_request;
 soft_reset <= FKEYS(8) or warm_reset_request;
 -- Right Alt is the pause and the Atari's inverse key at once. With an Incognito it is the inverse key alone: its BIOS
 -- opens the set-up menu for that key held 0.36 s after a power-on, and the pause would stop the CPU before the look.
-halt_request <= ps2_keys(16#111#) and not (OS_MODE_800 and RAM_SIZE(2) and RAM_SIZE(1) and not RAM_SIZE(0));
+halt_request <= ps2_keys(16#111#) and not (OS_MODE_800 and RAM_SIZE(2) and RAM_SIZE(1) and not (RAM_SIZE(0) or RAM_BOARD(2) or RAM_BOARD(1) or RAM_BOARD(0)));
 
 HOT_KEYS <= halt_request & power_reset & soft_reset;
 

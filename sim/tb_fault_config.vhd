@@ -666,8 +666,9 @@ begin
 				report cname.all & ": " & dut & " STATUS_IN fields not zeroed: 127:116 " & bin(req(127 downto 116))
 				       & ", 109:102 " & bin(req(109 downto 102))
 				severity error;
+			assert req(1) = '0' report cname.all & ": " & dut & " STATUS_IN(1), the weak power, not zeroed" severity error;
 			for i in 0 to 127 loop
-				if not is_field(i) then
+				if not is_field(i) and i /= 1 then
 					assert req(i) = st(i)
 						report cname.all & ": " & dut & " STATUS_IN(" & integer'image(i) & ") "
 						       & std_logic'image(req(i)) & " /= STATUS(" & integer'image(i) & ") "
@@ -733,6 +734,10 @@ begin
 				chip2_a(0);
 			end loop;
 		end loop;
+		bit_a(1, '1');                -- v0.9, "Exp RAM Weak Power": a fault with a line of its own; "Empty reads" alone counts there
+		chk_mask(0, 0, "100");
+		chk_mask(3, 0, "101");
+		bit_a(1, '0');
 		fields_a(0, 0, 0, 0, 0);
 		chk_a(NO_FAULTS, 0);
 
@@ -828,7 +833,7 @@ begin
 			severity error;
 		-- fields zero; (addition) the other bits from 1 to 115 an irregular
 		-- pattern, which STATUS_IN must pass bit for bit
-		for i in 1 to 115 loop
+		for i in 2 to 115 loop
 			if not is_field(i) and (i * 37) mod 11 < 5 then
 				sb(i) := '1';
 			end if;
@@ -884,13 +889,13 @@ begin
 
 		---------------------------------------------------------------
 		-- (addition) dut_c, continued (FR9): one slot bit still '1' (each
-		-- of 127:121 and 106:102 in turn) keeps fault_ok '0' however long it stays;
+		-- of 127:121 and 106:102 in turn, and bit 1, the weak power) keeps fault_ok '0' however long it stays;
 		-- the other fields, all 1s here, play no part
 		start_case("fault_ok_waits_for_the_slots");
-		for i in 102 to 127 loop
-			if i <= 106 or i >= 121 then
+		for i in 1 to 127 loop
+			if i = 1 or (i >= 102 and i <= 106) or i >= 121 then
 				fields_c(0, 0, 7, 7, 3);
-				sc(106 downto 102) := "00000";
+				sc(106 downto 102) := "00000"; sc(1) := '0';
 				bit_c(i, '1');
 				clocks(SETTLE + 2);
 				areset_c <= '1';
@@ -954,6 +959,21 @@ begin
 				chk_c(menu_to_wide(base or config_bit(i)), 1);
 			end if;
 		end loop;
+
+		---------------------------------------------------------------
+		-- v0.9: bit 1 is B_WEAK_POWER, alone and beside another pick of the same byte
+		start_case("weak_power");
+		fields_c(0, 0, 0, 0, 0);
+		sc(106 downto 102) := "00000";
+		for i in 0 to 1 loop
+			if i = 1 then fields_c(24, 0, 0, 0, 0); end if;     -- ANTIC not there: F_FLAGS1 bit 0
+			bit_c(1, '1');
+			areset_c <= '1';
+			clocks(3);
+			areset_c <= '0';
+			chk_c(with_byte(NO_FAULTS, F_FLAGS1, 2**B_WEAK_POWER + i), 1);
+		end loop;
+		bit_c(1, '0');
 
 		---------------------------------------------------------------
 		-- (FR9) dut_d: Main_MiSTer with an MGL <option>. mgl_apply_options

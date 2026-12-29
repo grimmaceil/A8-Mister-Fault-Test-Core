@@ -225,7 +225,7 @@ menumap  (the menu fix; rulings PB31, PB32) Main_MiSTer draws the core's menu
 
 bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       Atari800.sv (its `else counts as outside), comments aside, nothing
-      touches the Faults page's status bits, 107-109 and 116-127:
+      touches the Faults page's status bits, 1, 107-109 and 116-127:
       - no O[..], R[..] or T[..], or their lowercase forms, in a string
         literal (the CONF_STR options; ranges expanded; the old letter
         notation reaches only bits 0-63);
@@ -236,7 +236,8 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
       The PokeyMax PSG options' bits, 99-106, are upstream's without the
       macro, and "Chip2"'s (106:102) with it (Task C2): the same three
       rules hold for them in every line both builds compile, and inside the
-      `ifdef only "Chip2"'s own option names them. And each of the five
+      `ifdef only "Chip2"'s own option (106:102) and "RAM Board"'s three
+      lines (101:99, v0.9) name them. And each of the five
       pokeymax_psg_* wires is tied, inside the `ifdef, to what its `else
       line gives with status 0 (PokeyMax's defaults).
       An upstream change that takes one of these bits fails the check.
@@ -276,8 +277,8 @@ loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
         FAULT_CONFIG_MAP. Each names every port of its entity, read from
         the .vhd file: a port left out fails here, not at elaboration. So
         DOWNLOAD is "ioctl_download & fault_file_sel" and XE is
-        "~menu_mode800 & (status[15:13] == 3'd1)", the bits mode800 and
-        ram_config latch while areset is high (ruling PB23).
+        "~menu_mode800 & (menu_board == 0) & (status[15:13] == 3'd1)", the
+        bits mode800, ram_board and ram_config latch while areset is high (ruling PB23).
       - Each wire of LOAD_WIRES is declared once inside an `ifdef and once
         in its `else, there as a constant 0: fault_file_sel ("ioctl_index
         == 8'd1" with the macro), finfo_req, finfo, faudio_mute.
@@ -826,8 +827,13 @@ def check_wiring():
 SV = "Atari800.sv"
 FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
 MACRO = "ATARI800_FAULTS"
-RESERVED = set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6)
-PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip2" (Task C2)
+RESERVED = {1} | set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6; v0.9: 1)
+PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip2" (Task C2) ...
+BOARD_LINES = [   # ... and 101:99 "RAM Board" (v0.9): its only lines, inside the `ifdef
+    '"H1P2O[101:99],RAM Board,None,256K(Rambo),256K(Newell),4MB(Newell),576K(Hias);",',
+    '"h1P2O[101:99],RAM Board,None,64K(Mosaic),64K(Claus),128K(Axlon),256K(Axlon),1MB(Axlon),256K(Byrd);",',
+    "wire [2:0] menu_board = (status[101:99] > (menu_mode800 ? 3'd6 : 3'd4)) ? 3'd0 : status[101:99];",
+]
 OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
 OPTION_COLS = 26    # an O line: 1 + label + value; over 26 loses the space after ':', over 27 cuts the label
 CHIP2_COLS = 27     # "Chip2" may lose that space: the 21-character value is "Chip"'s own, word for word
@@ -905,6 +911,7 @@ P6_PAGE = [
     "P6-;",
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
     "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
+    "P6O[1],Exp RAM Weak Power,Off,On;",   # v0.9
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
     CHIP2_HEAD + ",".join(CHIP_ORDER) + ";",   # Task C2: the same options
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
@@ -1272,7 +1279,7 @@ def check_bits():
         # the bits a line may not name: the page's own in an `else, the PSG's too in a shared line, the
         # PSG's inside the `ifdef (the "Chip2" entry apart, which confstr holds word for word)
         taken = PSG if side == "faults" else RESERVED if side == "plain" else RESERVED | PSG
-        if side == "faults" and CHIP2_HEAD in l:
+        if side == "faults" and (CHIP2_HEAD in l or l.split("//")[0].strip() in BOARD_LINES):
             continue
         where = ("inside" if side == "faults" else "outside") + f" `ifdef {MACRO}"
         for s in STRING.finditer(l):
@@ -1457,7 +1464,7 @@ FAULT_FILE_MAP = {
 FAULT_CONFIG_MAP = {
     "CLK": "clk_sys", "ARESET": "areset", "STATUS": "status", "CONFIG": "fault_cfg",
     "STATUS_IN": "fstatus_in", "STATUS_SET": "fstatus_set", "MENU_MASK": "fmask",
-    "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (status[15:13] == 3'd1)",
+    "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (menu_board == 0) & (status[15:13] == 3'd1)",
     "AUDIO_MUTE": "faudio_mute",
 }
 # the new wires: (name, its line inside the `ifdef, its line in the `else), spacing free. None for the
@@ -1873,10 +1880,15 @@ INCOG_SV = [
     # the plain one (6 and 7 were the same 800 there before the board), so incog and RESET_N_CORE can't be reached
     ("ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);", "faults"),
     ("ram_config <= menu_mode800 ? (status[37:35] | (status[37:36] == 2'b11)) : status[15:13];", "plain"),
+    # v0.9: RAM Board's two lines (one a machine), the value held to the machine's own list, its latch, its port;
+    # the plain core has none of it: the port's default is no board
+    *((l, "faults") for l in BOARD_LINES),
+    ("ram_board <= menu_board;", "faults"),
+    (".RAM_BOARD(ram_board),", "faults"),
 ]
 SDRAM_CORE = "rtl/common/a8core/atari800core_simple_sdram.vhd"
-INCOG_RESET = "RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)));"
-INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "110" else '0';"""
+INCOG_RESET = "RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)) and not(or_reduce(RAM_BOARD)));"
+INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "110" and ram_board = "000" else '0';"""
 INCOG_ROM = 'SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);'
 
 

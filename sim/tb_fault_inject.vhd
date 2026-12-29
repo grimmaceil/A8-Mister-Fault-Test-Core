@@ -141,7 +141,7 @@ architecture sim of tb_fault_inject is
 	-- the .flt body's "May set" column, bytes 0 to 39 (masks_kat)
 	type nat_list is array (natural range <>) of natural;
 	constant MAY_SET : nat_list(0 to 39) := (
-		16#FF#, 16#7F#, 16#0F#, 16#FF#, 16#03#, 16#03#, 16#0E#, 16#0F#,   -- flags 0, 1; PIA sel, late; VCOUNT; empty; OS out, flaky at
+		16#FF#, 16#FF#, 16#0F#, 16#FF#, 16#03#, 16#03#, 16#0E#, 16#0F#,   -- flags 0, 1 (v0.9: all eight); PIA sel, late; VCOUNT; empty; OS out, flaky at
 		16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#, 16#FF#,   -- OS flaky, stuck 0, 1; cart stuck 0, 1; open; cart byte
 		16#7F#, 16#FF#, 16#FF#, 16#0F#, 16#3F#, 16#3F#, 16#FF#, 16#FF#,   -- cart byte's top; bus stuck 0, 1; noise; RAM missing, stuck at (v0.6: the extra banks' bits 4, 5), 0, 1
 		16#0F#, 16#FF#, 16#FF#, 16#FF#,                                   -- RAM flaky at, flaky, start
@@ -1366,7 +1366,7 @@ begin
 
 		---------------------------------------------------------------
 		start_case("masks_kat");
-		byte_is("byte_mask(F_FLAGS1)", byte_mask(F_FLAGS1), 16#7F#);
+		byte_is("byte_mask(F_FLAGS1)", byte_mask(F_FLAGS1), 16#FF#);
 		byte_is("byte_mask(F_PIA_SEL)", byte_mask(F_PIA_SEL), 16#0F#);
 		byte_is("byte_mask(16)", byte_mask(16), 16#7F#);
 		byte_is("byte_mask(28)", byte_mask(28), 16#FF#);
@@ -1838,6 +1838,46 @@ begin
 		cfg(0, RAM_STUCK0, 6, 0, EMPTY_FF);
 		rdx("01", x"4000", SRC_OTHER, x"FF", x"FE");
 		rdx("11", x"4000", SRC_OTHER, x"FF", x"FE");
+
+		-- v0.9, "Exp RAM Weak Power": a read of the added RAM (an extra bank's, or "10", a 400/800 memory board's
+		-- above 16K) takes one wrong bit, LFSR(11:9), when LFSR(29:12) is all 0: 1 read in 2^18. Nothing else does
+		start_case("x_weak_power");
+		cfg(0, RAM_NONE, 0, 0, EMPTY_FF);
+		rdx("10", x"8000", SRC_RAM, x"5A", x"5A");
+		set_faults(f1(F_FLAGS1, 2**B_WEAK_POWER));
+		CPU_READY <= '1'; CPU_WRITE_N <= '1'; ADDR <= x"4000"; DATA_IN <= x"5A";
+		READ_XRAM <= "01"; READ_SOURCE <= SRC_OTHER;
+		nflip := 0;
+		for i in 1 to 2**20 loop                          -- (about 4 draws)
+			wait until falling_edge(clk);
+			if lfsr_model(29 downto 12) = "000000000000000000" then
+				nflip := nflip + 1;
+				r8 := x"5A";
+				r8(to_integer(unsigned(lfsr_model(11 downto 9)))) := not r8(to_integer(unsigned(lfsr_model(11 downto 9))));
+				for k in 0 to 7 loop                      -- the added RAM: the third bank, another, a memory board
+					case k is
+						when 0 => READ_XRAM <= "11"; READ_SOURCE <= SRC_OTHER;
+						when 1 => READ_XRAM <= "10"; READ_SOURCE <= SRC_RAM;
+						when 2 => READ_XRAM <= "01"; READ_SOURCE <= SRC_OTHER;
+						when 3 => READ_XRAM <= "00"; READ_SOURCE <= SRC_RAM;      -- not: the machine's own RAM,
+						when 4 => READ_XRAM <= "00"; READ_SOURCE <= SRC_OTHER;    -- a chip,
+						when 5 => READ_XRAM <= "11"; READ_SOURCE <= SRC_OSROM;    -- a ROM over the window,
+						when 6 => READ_XRAM <= "10"; READ_SOURCE <= SRC_CART;     -- a cartridge over the board's RAM,
+						when others => READ_XRAM <= "10"; READ_SOURCE <= SRC_OTHER;   -- BASIC there
+					end case;
+					wait for 1 ps;
+					assert (k <= 2 and DATA_OUT = r8) or (k > 2 and DATA_OUT = x"5A")
+						report cname.all & ": source " & natural'image(k) & " read " & hex(DATA_OUT) severity error;
+				end loop;
+				READ_XRAM <= "01"; READ_SOURCE <= SRC_OTHER;
+			else
+				assert DATA_OUT = x"5A" report cname.all & ": a wrong bit without the draw" severity error;
+			end if;
+		end loop;
+		assert nflip >= 1 and nflip <= 12 report cname.all & ": " & natural'image(nflip) & " draws in 2^20" severity error;
+		wait until rising_edge(clk);
+		READ_XRAM <= "00";
+		bus_idle;
 
 		-- "Bank missing" there: the read is empty
 		start_case("x_missing");

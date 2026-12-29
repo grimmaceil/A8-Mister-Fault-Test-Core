@@ -94,13 +94,13 @@ package fault_inject_pkg is
 	-- Version 2 (the fault scout's part 1, 2026-12-19) adds the inputs,
 	-- bytes 28-32 and 34; 35-39 stay reserved (0) for part 2. v0.6 uses the
 	-- room version 2 left, with no new version: byte 33 (the MMU) and bits
-	-- 5:4 of bytes 20 and 21 (the extra banks); an older core refuses such a
-	-- file by its own masks. A bit outside a byte's "may set" mask
+	-- 5:4 of bytes 20 and 21 (the extra banks), v0.9 bit 7 of byte 1 (the
+	-- weak supply); an older core refuses such a file by its own masks. A bit outside a byte's "may set" mask
 	-- (byte_mask) refuses the whole file.
 	--
 	-- idx, may set, meaning ("value only": the byte alone is no fault):
 	--   0  F_FLAGS0           FF  the B_ flags below, bits 0-7
-	--   1  F_FLAGS1           7F  the B_ flags below, bits 0-6
+	--   1  F_FLAGS1           FF  the B_ flags below, bits 0-7
 	--   2  F_PIA_SEL          0F  bits 1:0 the PIA's A0, bits 3:2 its A1:
 	--                             "10" held at 0, "11" held at 1, "0x" free
 	--   3  F_PIA_LATE         FF  seconds after a reset before A1 is held;
@@ -213,6 +213,7 @@ package fault_inject_pkg is
 	constant B_AUDIO_MUTE : natural := 4;
 	constant B_VIDEO_OFF : natural := 5;
 	constant B_CART_BYTE : natural := 6;
+	constant B_WEAK_POWER : natural := 7;   -- the added RAM's supply sags: now and then a read of it has one wrong bit
 	-- F_GTIA_IN's bits: CONSOL_IN 0-2 (GTIA pins 12-14, S0-S2) and TRIG0-1 (pins 8, 9, T0-T1)
 	constant B_START_HELD : natural := 0;
 	constant B_SELECT_HELD : natural := 1;
@@ -328,7 +329,7 @@ package body fault_inject_pkg is
 	-- or F_MMU; bits 5:4 unless it is a 2-, 3- or 4-bit one or F_OS_OUT; bit
 	-- 6 unless, besides, it is a 6-bit one (F_GTIA_IN, F_RAM_MISSING,
 	-- F_RAM_STUCK_AT), F_KEY_HELD or F_MMU; bit 7 unless, besides, it is
-	-- F_FLAGS1, the cartridge offset's top byte or a 6-bit one. The
+	-- the cartridge offset's top byte or a 6-bit one. The
 	-- reserved bytes are no field
 	function byte_mask(idx : natural) return std_logic_vector is
 		variable field, two, three, four, os_out, six, seven, mmu : boolean;
@@ -340,7 +341,7 @@ package body fault_inject_pkg is
 		four   := idx = F_PIA_SEL or idx = F_OS_FLAKY_AT or idx = F_NOISE or idx = F_RAM_FLAKY_AT or idx = F_KEY_KR2;
 		os_out := idx = F_OS_OUT;
 		six    := idx = F_GTIA_IN or idx = F_RAM_MISSING or idx = F_RAM_STUCK_AT;
-		seven  := idx = F_FLAGS1 or idx = F_CART_BYTE + 2;
+		seven  := idx = F_CART_BYTE + 2;
 		mmu    := idx = F_MMU;
 		m(0) := to_sl(field and not os_out);
 		m(1) := to_sl(field);
@@ -538,7 +539,7 @@ port (
 	ATARI800MODE   : in  std_logic;                     -- 1: 400/800
 	ADDR           : in  std_logic_vector(15 downto 0); -- PBI_ADDR_INT (the decoder's addr_next)
 	READ_SOURCE    : in  std_logic_vector(2 downto 0);  -- SRC_x
-	READ_XRAM      : in  std_logic_vector(1 downto 0);  -- with SRC_OTHER: 0 the byte is an extra 16K bank's, 1 the third one's
+	READ_XRAM      : in  std_logic_vector(1 downto 0);  -- with SRC_OTHER: 0 the byte is an extra bank's, 1 the third one's; "10" with SRC_RAM: a memory board's
 	CART_OFFSET    : in  std_logic_vector(22 downto 0); -- SDRAM_ADDR on a cartridge read
 	DATA_IN        : in  std_logic_vector(7 downto 0);  -- MEMORY_DATA(7 downto 0)
 	DATA_OUT       : out std_logic_vector(7 downto 0);  -- to the CPU, ANTIC and GTIA
@@ -604,6 +605,16 @@ end fault_inject;
 -- window (the self-test at $5000) the tag is not "other", and no bank's.
 -- The flaky group stays the main banks'.
 --
+-- The weak supply (v0.9). B_WEAK_POWER is a model of what a board that
+-- overloads the machine's +5 V does to a program, not of the rail: a read
+-- of the added RAM (an extra bank's byte, and "10", a 400/800's RAM above
+-- the first 16K, which there is a board's) has one bit wrong, any of the
+-- eight, once in 2^18 reads. A test reads a 16K bank in 0.2 to 0.3 s, so
+-- some 3 to 5 million reads a minute: 12 to 20 wrong bytes, at places
+-- that never come back. The OS's start reads that RAM a few thousand
+-- times at most (its size, a screen's clear), so the machine starts.
+-- Writes are never touched: the cell is right and the next read shows it.
+--
 -- The MMU (v0.6). F_MMU's bit n holds port B's line n on PORTB_OUT, the
 -- MMU's copy alone (the PIA and the CPU's readback keep the true pin):
 -- bits 0 and 2 at 1, bits 1, 4, 5, 7 at 0. B_PB0_LOW beats bit 0. The
@@ -618,7 +629,8 @@ end fault_inject;
 --
 -- The LFSR's bits, kept apart so the faults stay independent: a random
 -- byte is 7:0, a flaky bit inverts when bit 8 is 1, the noise's bit number
--- is 11:9 and its draw is 30:16. The worn sticks have an LFSR of their own
+-- is 11:9 and its draw is 30:16; the weak supply's bit number is 11:9 too
+-- and its draw 29:12. The worn sticks have an LFSR of their own
 -- (worn_lfsr), reset to LFSR_SEED with RESET_N and stepped once a draw in
 -- machine time, so a worn stick's run repeats from every reset. Its ms
 -- count runs free, as the seconds counter does, and never loads from
@@ -642,7 +654,7 @@ end fault_inject;
 --      (RANDOM, a PIA DDR, the collisions, VCOUNT, TRIG3, the cartridge
 --      byte). So "GTIA not there" beats the collisions and TRIG3, and
 --      "ANTIC not there" beats VCOUNT
---   2. the inversions: the flaky OS and RAM bits, the noise
+--   2. the inversions: the flaky OS and RAM bits, the weak supply, the noise
 --   3. the cartridge's open lines, which take the empty value's bits
 --   4. the stuck masks of the read's source (RAM, OS ROM, cartridge)
 --   5. the bus's stuck masks, on every read
@@ -722,6 +734,7 @@ architecture vhdl of fault_inject is
 	-- every read
 	signal bus_clr_r   : std_logic_vector(7 downto 0) := (others => '0'); -- F_BUS_STUCK0
 	signal bus_set_r   : std_logic_vector(7 downto 0) := (others => '0'); -- F_BUS_STUCK1
+	signal weak_r      : std_logic := '0'; -- B_WEAK_POWER
 	signal noise_r     : std_logic_vector(14 downto 0) := (others => '0'); -- F_NOISE = n: bit k is n > k, the draw's bits that count
 	-- the chips
 	signal pokey_out_r : std_logic := '0'; -- B_POKEY_OUT
@@ -792,6 +805,7 @@ architecture vhdl of fault_inject is
 	signal flaky_hit : std_logic; -- an OS ROM read in the flaky range, with LFSR(8) = '1'
 	signal warm_hit  : std_logic; -- a base RAM read in a flaky bank once it is warm, with LFSR(8) = '1'
 	signal noise_hit : std_logic; -- the noise's draw is all 0
+	signal weak_hit  : std_logic; -- the added RAM's byte, and the weak supply's draw is all 0
 	signal top_hit   : std_logic;
 	signal inv       : std_logic_vector(7 downto 0); -- the bits the flaky groups and the noise invert
 	signal open_m    : std_logic_vector(7 downto 0); -- the cartridge's open lines, on a cartridge read
@@ -842,6 +856,7 @@ begin
 
 			-- the cartridge
 			cart_r      <= FAULTS(8 * F_FLAGS1 + B_CART_BYTE);
+			weak_r      <= FAULTS(8 * F_FLAGS1 + B_WEAK_POWER);
 			cart_off_r  <= FAULTS(8 * F_CART_BYTE + 22 downto 8 * F_CART_BYTE);
 			cart_clr_r  <= FAULTS(8 * F_CART_STUCK0 + 7 downto 8 * F_CART_STUCK0);
 			cart_set_r  <= FAULTS(8 * F_CART_STUCK1 + 7 downto 8 * F_CART_STUCK1);
@@ -1032,10 +1047,11 @@ begin
 	-- (F_RAM_FLAKY_START); the noise, one bit on one read in 2^n
 	flaky_hit <= is_os and lfsr(8) and to_sl((os_flaky_r and os_rng) /= "0000");
 	warm_hit  <= is_ram and lfsr(8) and ram_warm_r and ram_flaky_r(to_integer(unsigned(ADDR(15 downto 14))));
+	weak_hit  <= weak_r and (is_x or (is_ram and READ_XRAM(1))) and to_sl(lfsr(29 downto 12) = "000000000000000000");
 	noise_hit <= noise_r(0) and to_sl((lfsr(30 downto 16) and noise_r) = "000000000000000");
 	gen_inv : for i in 0 to 7 generate
 		inv(i) <= (flaky_hit and os_bits_r(i)) xor (warm_hit and ram_fbits_r(i))
-		          xor (noise_hit and to_sl(unsigned(lfsr(11 downto 9)) = i));
+		          xor ((noise_hit or weak_hit) and to_sl(unsigned(lfsr(11 downto 9)) = i));
 	end generate;
 
 	-- the masks of the read's source

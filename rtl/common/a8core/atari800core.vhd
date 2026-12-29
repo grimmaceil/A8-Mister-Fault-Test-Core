@@ -173,6 +173,7 @@ ENTITY atari800core IS
 
 		-- Special config params
    		RAM_SELECT : in std_logic_vector(2 downto 0); 
+		RAM_BOARD : in std_logic_vector(2 downto 0) := "000"; -- the test core's "RAM Board": 000 none (address_decoder)
 			-- XL/XE mode  : 64K,128K,320KB Compy, 320KB Rambo, 576K Compy, 576K Rambo, 1088K, 4MB
 			-- 400/800 mode: 16K,32K,48K,52K,...? 
 		CART_EMULATION_SELECT : in std_logic_vector(7 downto 0);
@@ -699,6 +700,7 @@ PORT MAP(CLK => CLK,
 		 memac_request_complete => memac_request_complete,
 
 		 ram_select => RAM_SELECT(2 downto 0),
+		 ram_board => RAM_BOARD,
 		 ATARI800MODE => ATARI800MODE,
 		 ATARI800MODE_16K => ATARI800MODE_16K,
 		 PBI_ROM_MODE => PBI_ROM_MODE,

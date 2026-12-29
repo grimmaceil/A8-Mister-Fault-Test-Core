@@ -495,7 +495,7 @@ begin
 
 		---------------------------------------------------------------
 		start_case("refused_unknown_bit");
-		refused_file(patch(patch(patch(REF, 9, 16#80#), 6, 16#2C#), 7, 16#01#));
+		refused_file(patch(patch(REF, 10, 16#10#), 6, 16#BC#));   -- F_PIA_SEL's bit 4 (F_FLAGS1 has all eight since v0.9)
 		refused_file(patch(patch(REF, 36, 16#01#), 6, 16#AD#));
 		refused_file(fix_sum(patch(REF, 47, 16#80#)));   -- (addition) the last reserved byte
 		-- version 2's reserved bytes: 35-39 (file offset 43-47); 33 (41) is F_MMU since v0.6, bits 3 and 6 not
