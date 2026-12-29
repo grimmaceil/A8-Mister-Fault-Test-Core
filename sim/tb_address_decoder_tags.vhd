@@ -385,7 +385,9 @@ begin
 		atari800mode <= '1';
 		ram_select <= "011";
 		settle;
-		xnone(x"4000", SRC_RAM);
+		xnone(x"3FFF", SRC_RAM);
+		tag(x"4000", SRC_RAM);    -- v0.9: above 16K it is a memory board's, "Exp RAM Weak Power"'s: "10"
+		assert xr = "10" report "xram_none: a memory board's RAM isn't tagged" severity error;
 		xnone(x"C000", SRC_EMPTY);
 		xnone(x"E000", SRC_OSROM);
 

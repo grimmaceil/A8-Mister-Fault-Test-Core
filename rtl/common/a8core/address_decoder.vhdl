@@ -111,6 +111,7 @@ PORT
 	emu_flash_slave : out std_logic;
 	
 	ram_select : in std_logic_vector(2 downto 0);
+	ram_board : in std_logic_vector(2 downto 0) := "000"; -- the test core's "RAM Board": 000 none, else in ram_select's place
 	
 	CART_RD5 : in std_logic;
 	PBI_MPD_N : in std_logic;
@@ -118,7 +119,7 @@ PORT
 	-- Memory read mux output
 	MEMORY_DATA : OUT STD_LOGIC_VECTOR(31 downto 0);
 	READ_SOURCE : out std_logic_vector(2 downto 0); -- faults: byte 0's source: 000 other, 001 base RAM, 010 OS ROM, 011 cartridge, 100 none (last_bus_reg)
-	READ_XRAM : out std_logic_vector(1 downto 0); -- faults: with source 000: bit 0 the byte is an extra 16K bank's (SDRAM bank 4 up), bit 1 bank 6's, the third
+	READ_XRAM : out std_logic_vector(1 downto 0); -- faults: with source 000: bit 0 the byte is an extra bank's (SDRAM bank 4 up), bit 1 bank 6's, the third; "10" with source 001: a 400/800 memory board's RAM, above 16K
 	FAULT_PB : in std_logic_vector(7 downto 0) := x"00"; -- faults: fault_inject's PB_STUCK (F_MMU). Bit 2 holds bit 2 of the Axlon register and the Incognito's; all go to the Incognito
 	
 	-- Flash and internal RAM take 2 cycles to access. SRAM takes 1 cycle.
@@ -230,6 +231,9 @@ ARCHITECTURE vhdl OF address_decoder IS
 	signal axlon_bank_next : std_logic_vector(7 downto 0);
 	signal axlon_bank : std_logic_vector(7 downto 0); -- faults: the register as the card's decoder reads it
 	signal x_third, inc_third : std_logic; -- faults: the bank is SDRAM bank 6
+	signal mem_only : std_logic; -- faults: a 400/800's plain RAM above 16K, a memory board's
+	signal sel0 : std_logic; -- RAM Board: the bank register's one line a stuck select holds is bit 0
+	signal rom_pb : std_logic_vector(7 downto 0); -- port B as the ROMs' selects read it
 	
 	-- even though we have 3 targets (flash, ram, rom) and 3 masters, only allow access to one a a time - simpler.
 	signal state_next : std_logic_vector(2 downto 0);
@@ -434,12 +438,23 @@ BEGIN
 		end if;
 	end process;
 
-	-- Capture Axlon bank register write
-	process(axlon_bank_reg,atari_with_dma_clk_enable,data_write_next,addr_next,write_enable_next,atari800mode,portb)
+	-- Capture Axlon bank register write. The 400/800's other boards keep their bank in the same register: Claus and
+	-- Byrd (010, 110) take the data of a write to any of $D700-$D7FF; a Mosaic (001) the ADDRESS of one to
+	-- $FFC0-$FFC3, never its data, and any other write to page $FF puts its RAM out (bit 7 here). It is 0 at a cold
+	-- start: a Mosaic's bank 0 is in, as documented; an Axlon's, Claus's and Byrd's real register comes up by chance.
+	process(axlon_bank_reg,atari_with_dma_clk_enable,data_write_next,addr_next,write_enable_next,atari800mode,portb,ram_board)
 	begin
 		axlon_bank_next <= axlon_bank_reg;
 		if (atari_with_dma_clk_enable = '1') and (write_enable_next = '1') then
-			if atari800mode = '1' then
+			if atari800mode = '1' and ram_board = "001" then
+				if addr_next(15 downto 8) = x"FF" then
+					axlon_bank_next <= (not (addr_next(7) and addr_next(6)) or or_reduce(addr_next(5 downto 2))) & "00000" & addr_next(1 downto 0);
+				end if;
+			elsif atari800mode = '1' and ram_board(1 downto 0) = "10" then
+				if addr_next(15 downto 8) = x"D7" then
+					axlon_bank_next <= data_write_next(7 downto 0);
+				end if;
+			elsif atari800mode = '1' then
 				if (addr_next(15) = addr_next(14)) and (addr_next(13 downto 6) = "00111111") then
 					axlon_bank_next <= data_write_next(7 downto 0);
 				end if;
@@ -451,12 +466,12 @@ BEGIN
 		end if;
 	end process;
 
-	-- The Incognito board in a 400/800: RAM 800's value 6. Its CPLD sees every CPU and ANTIC cycle and says what
+	-- The Incognito board in a 400/800: RAM 800's value 6, with no RAM Board. Its CPLD sees every CPU and ANTIC cycle and says what
 	-- answers. Where the motherboard's chips or the cartridge do (io, s4, s5), the decode below runs on the page as
 	-- on any 800; where the board itself does, the decode below is given page 00, plain base RAM, and the block
 	-- after it puts the board's RAM bank, flash or register byte in its place. The board's memory is SDRAM that
 	-- nothing else uses: the 1 MB at $0010000 (the XL/XE sizes' extra banks), the 512K flash image at $1000000.
-	incog <= '1' when atari800mode = '1' and ram_select = "110" else '0';
+	incog <= '1' when atari800mode = '1' and ram_select = "110" and ram_board = "000" else '0';
 	inc_rd4 <= emu_cart_enable and emu_cart_rd4;
 	inc_rd5 <= emu_cart_enable and emu_cart_rd5;
 	incognito1 : entity work.incognito
@@ -902,11 +917,17 @@ BEGIN
 	extended_access_cpu <= (extended_access_addr and cpu_fetch_real_next and not(portb(4)));
 	extended_access_either <= extended_access_addr and not(portb(4));
 	
-	axlon_bank <= axlon_bank_reg(7 downto 3) & (axlon_bank_reg(2) or FAULT_PB(2)) & axlon_bank_reg(1 downto 0); -- faults: a select bit stuck: banks n and n+4 are one
+	-- faults: a select bit stuck: banks n and n+4 are one; a Mosaic's and Claus's (001, 010) have no bit 2: n and n+1
+	sel0 <= '1' when ram_board = "001" or ram_board = "010" else '0';
+	axlon_bank <= axlon_bank_reg(7 downto 3) & (axlon_bank_reg(2) or (FAULT_PB(2) and not sel0)) & axlon_bank_reg(1) & (axlon_bank_reg(0) or (FAULT_PB(2) and sel0));
 	x_third <= '1' when extended_bank = "000000110" else '0';
+	mem_only <= '1' when atari800mode = '1' and ram_board = "000" and (ram_select = "010" or ram_select = "011" or ram_select = "100")
+		and addr_next(15 downto 14) /= "00" and addr_next(15 downto 12) /= x"D" and addr_next(15 downto 13) /= "111" else '0';
+	-- a Newell 4 MB takes all eight bits for its banks: the MMU's lines 0, 1 and 7 are lifted and read 1 (the OS in, BASIC and the self-test out)
+	rom_pb <= x"FF" when atari800mode = '0' and ram_board = "011" else portb;
 	inc_third <= '1' when inc_ra = "000010" else '0';
 
-	process(extended_access_cpu_or_antic,extended_access_either,extended_access_addr,addr_next,ram_select,portb,atari800mode,atari800mode_16k,axlon_bank)
+	process(extended_access_cpu_or_antic,extended_access_either,extended_access_cpu,extended_access_addr,addr_next,ram_select,ram_board,portb,rom_pb,atari800mode,atari800mode_16k,axlon_bank)
 	begin	
 		extended_bank <= "0000000"&addr_next(15 downto 14);
 		extended_self_test <= '1';
@@ -917,6 +938,35 @@ BEGIN
 		if atari800mode = '1' then
 			extended_self_test <= '0';
 			ram_c000 <= not(atari800mode_16k);
+			if ram_board /= "000" then
+			-- the RAM Board: 48K and the board's banks, by its register's bits. 16K banks at $4000; the Axlon sizes always
+			-- have one of theirs there, Claus's and Byrd's value 0 is main RAM
+			has_ram <= not(addr_next(15)) or not(addr_next(14));
+			case ram_board is
+				when "001" => -- 64K Mosaic: 48K and four 4K banks at $C000-$CFFF, empty when out; none with a 16K OS there
+					if addr_next(15 downto 12) = x"C" then
+						has_ram <= not(atari800mode_16k) and not(axlon_bank(7));
+						extended_bank <= "0000001" & axlon_bank(1 downto 0);
+					end if;
+				when "010" => -- 64K Claus Buchholz: one bank; SDRAM bank 6, so "Exp One Bank" is it
+					if extended_access_addr = '1' and axlon_bank(0) = '1' then
+						extended_bank <= "000000110";
+					end if;
+				when "011" => -- 128K Axlon
+					if extended_access_addr = '1' then
+						extended_bank <= std_logic_vector("000000100" + unsigned("000000"&axlon_bank(2 downto 0)));
+					end if;
+				when "100" | "110" => -- 256K Axlon; 256K Byrd (Atari 800 Plus)
+					if extended_access_addr = '1' and (ram_board(1) = '0' or axlon_bank(3 downto 0) /= x"0") then
+						extended_bank <= std_logic_vector("000000100" + unsigned("00000"&axlon_bank(3 downto 0)));
+					end if;
+				when "101" => -- 1MB Axlon
+					if extended_access_addr = '1' then
+						extended_bank <= std_logic_vector("000000100" + unsigned("000"&axlon_bank(5 downto 0)));
+					end if;
+				when others =>
+			end case;
+			else
 			case ram_select is
 				when "000" => -- 8k
 					has_ram <= not(addr_next(15) or addr_next(14) or addr_next(13));
@@ -937,8 +987,31 @@ BEGIN
 					end if;
 				when others =>
 			end case;
+			end if;
 		else
-			ram_c000 <= not(portb(0));
+			ram_c000 <= not(rom_pb(0));
+			if ram_board /= "000" then
+			case ram_board is
+				when "001" => -- 256K Rambo (ICD): the 64K's chips changed for 256K ones, so its $8x group is main RAM's own four blocks
+					if extended_access_either = '1' then
+						extended_bank <= "00000"&portb(6 downto 5)&portb(3 downto 2);
+					end if;
+				when "010" => -- 256K Newell: bit 5 upside down, ANTIC always in main RAM; its main RAM group ($Ax) is taken as the window shut
+					if extended_access_cpu = '1' and portb(6 downto 5) /= "01" then
+						extended_bank <= "00000"&portb(6)&not(portb(5))&portb(3 downto 2); -- (4-15)
+					end if;
+				when "011" => -- 4MB Newell: all of port B, the window always open, for ANTIC too
+					if extended_access_addr = '1' then
+						extended_bank <= std_logic_vector("000000100" + unsigned('0'&portb));
+					end if;
+				when "100" => -- 576K Hias (512K extra): bit 7 where the Rambo has bit 1
+					if extended_access_either = '1' then
+						extended_bank <= std_logic_vector("000000100" + unsigned("0000"&portb(7 downto 5)&portb(3 downto 2)));
+						extended_self_test <= '0';
+					end if;
+				when others =>
+			end case;
+			else
 			case ram_select is
 				when "000" => -- 64k
 					-- default
@@ -949,8 +1022,8 @@ BEGIN
 				when "010" => -- 320k compy shop
 					if (extended_access_cpu_or_antic='1') then
 						extended_bank <= std_logic_vector("000000100" + unsigned("00000"&portb(7 downto 6)&portb(3 downto 2)));
-						extended_self_test <= '0';
 					end if;
+					extended_self_test <= portb(4) and portb(5); -- off while EITHER window is open, bit 7 then being a bank's (upstream looked at this access's own window, so the other master met the self-test ROM)
 				when "011" => -- 320k rambo
 					if (extended_access_either='1')then
 						extended_bank <= std_logic_vector("000000100" + unsigned("00000"&portb(6 downto 5)&portb(3 downto 2)));
@@ -958,8 +1031,8 @@ BEGIN
 				when "100" => -- 576k compy shop
 					if (extended_access_cpu_or_antic='1') then
 						extended_bank <= std_logic_vector("000000100" + unsigned("0000"&portb(7 downto 6)&portb(3 downto 1)));
-						extended_self_test <= '0';
 					end if;
+					extended_self_test <= portb(4) and portb(5);
 					basic_latched_when_banking <= '0';
 				when "101" => -- 576k rambo
 					if (extended_access_either='1') then
@@ -979,6 +1052,7 @@ BEGIN
 				when others =>
 					-- TODO - portc!
 			end case;
+			end if;
 		end if;
 	end process;
 
@@ -1050,7 +1124,7 @@ end generate;
 		ADDR_next,WRITE_enable_next, 
 	
 		-- except for these additional special address bits	
-		portb, 
+		portb, rom_pb, mem_only,
 		antic_fetch,
 		ram_select,
 		atari800mode,
@@ -1166,7 +1240,7 @@ end generate;
 		basic_next <= basic_reg;
 
 		if (portb(4)='1' or basic_latched_when_banking='1') then
-			basic_next <= not(portb(1)); -- Only update basic flag when not accessing extended ram (depending on mode)
+			basic_next <= not(rom_pb(1)); -- Only update basic flag when not accessing extended ram (depending on mode)
 		end if;
 		
 		if (atari_dma_access = '1' ) then -- bit 16,17 left out on purpose, so the Atari 64k is available as 64k-128k for zpu. The zpu has rom at 0-64k...
@@ -1183,7 +1257,7 @@ end generate;
 			request_complete <= memac_request_complete;
 		else
 			if (has_ram='1') then
-				READ_XRAM <= x_third & or_reduce(extended_bank(8 downto 2)); -- faults: where READ_SOURCE is "000" below; a later source over the window keeps its own tag
+				READ_XRAM <= (x_third or mem_only) & or_reduce(extended_bank(8 downto 2)); -- faults: where READ_SOURCE is "000" below; a later source over the window keeps its own tag
 				if (extended_bank>=std_logic_vector(to_unsigned(sdram_start_bank,9))) then
 					MEMORY_DATA_INT(7 downto 0) <= SDRAM_DATA(7 downto 0);
 					READ_SOURCE <= "00" & not(or_reduce(extended_bank(8 downto 2)));
@@ -1371,7 +1445,7 @@ end generate;
 				when 
 					X"50"|X"51"|X"52"|X"53"|X"54"|X"55"|X"56"|X"57" =>
 									
-					if (portb(7) = '0' and portb(0) = '1' and extended_self_test = '1') then
+					if (rom_pb(7) = '0' and rom_pb(0) = '1' and extended_self_test = '1') then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';	
 						memac_chip_select <= '0';
@@ -1505,7 +1579,7 @@ end generate;
 						end if;
 					end if;
 					
-					if (atari800mode='1' or (portb(0) = '1' and pbi_mpd='0')) then
+					if (atari800mode='1' or (rom_pb(0) = '1' and pbi_mpd='0')) then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';																		
 						memac_chip_select <= '0';
@@ -1576,7 +1650,7 @@ end generate;
 					X"E0"|X"E1"|X"E2"|X"E3"|X"E4"|X"E5"|X"E6"|X"E7"|X"E8"|X"E9"|X"EA"|X"EB"|X"EC"|X"ED"|X"EE"|X"EF"
 					|X"F0"|X"F1"|X"F2"|X"F3"|X"F4"|X"F5"|X"F6"|X"F7"|X"F8"|X"F9"|X"FA"|X"FB"|X"FC"|X"FD"|X"FE"|X"FF" =>
 					
-					if (atari800mode='1' or portb(0) = '1') then
+					if (atari800mode='1' or rom_pb(0) = '1') then
 						sdram_chip_select <= '0';
 						ram_chip_select <= '0';																		
 						memac_chip_select <= '0';

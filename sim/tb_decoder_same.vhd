@@ -3,7 +3,7 @@
 -- against the decoder as it was before them (library "base": the file and
 -- its chain from git, sim/run.py's BASE_REV), side by side on the same
 -- inputs. With the Incognito off (any setting but 400/800 with RAM 800's
--- value 6) every output must be the same on every clock.
+-- value 6) and no RAM Board every output must be the same on every clock.
 --
 -- Derived from Mark Watson's Atari800 core ((c) 2013 mark watson) and
 -- under the same terms: non-commercial use only (the notice in
@@ -223,6 +223,8 @@ begin
 			end if;
 			i.chip <= bits(8); i.sdram_data <= bits(16) & bits(16); i.cpu_data <= bits(8);
 			if rnd(8) = 0 then i.portb <= bits(8); end if;
+			wait for 0 ns;                                      -- v0.9 cured one thing: a Compy Shop's self-test is off while either
+			if i.m800 = '0' and (i.ram = "010" or i.ram = "100") and i.portb(7) = '0' then i.portb(5) <= i.portb(4); end if;   -- window is open (tb_decoder_boards has it)
 			i.memac <= '0'; i.frz_act <= '0';
 			if i.vbxe = '1' and rnd(8) = 0 then i.memac <= '1'; end if;
 			if rnd(64) = 0 then i.frz_act <= '1'; end if;

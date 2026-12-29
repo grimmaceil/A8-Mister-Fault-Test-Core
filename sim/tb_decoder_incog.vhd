@@ -602,7 +602,7 @@ begin
 		none(x"C000");
 		byte(x"D013", x"D0");
 		mem(x"4000", x"0004000", SRC_RAM);
-		x("00");
+		x("10");       -- (v0.9: a memory board's RAM above 16K)
 
 		report "tb_decoder_incog: PASS";
 		running <= false;

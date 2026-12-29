@@ -106,6 +106,8 @@ TESTBENCHES = {
     "tb_fault_file": [FAULT_INJECT, "rtl/fault_file.vhd", "sim/tb_fault_file.vhd"],
     # the decoder with the Incognito on: each of the board's windows
     "tb_decoder_incog": [FAULT_INJECT] + DECODER_CHAIN + ["sim/tb_decoder_incog.vhd"],
+    # every RAM setting against its board's documented banking, with a memory that keeps bytes
+    "tb_decoder_boards": DECODER_CHAIN + ["sim/tb_decoder_boards.vhd"],
     # the clock chip's content at core load, and Sunday
     "tb_ultime": ["rtl/common/a8core/ultime.vhdl", "sim/tb_ultime.vhd"],
     # the decoder with the Incognito off: clock for clock what it was (library "base")
