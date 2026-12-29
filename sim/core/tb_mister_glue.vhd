@@ -32,7 +32,7 @@ architecture sim of tb_mister_glue is
 	signal running : boolean := true;
 	signal pokeymax_config : std_logic_vector(38 downto 0);
 	signal cpu_speed : std_logic_vector(5 downto 0);
-	signal ram_size, clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
+	signal ram_size, ram_board, clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
 	signal os_mode_800, os_800_16k, pal : std_logic;
 	signal vbxe_mode : std_logic_vector(3 downto 0);
 	signal clip_sides, gtia_xcolor, sio_mode, tape_pwm_invert, interlace_enable,
@@ -42,7 +42,7 @@ begin
 
 	dut : entity work.mister_glue
 	port map (CLK => clk, ARESET => areset, STATUS => status, POKEYMAX_CONFIG => pokeymax_config,
-		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
+		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, RAM_BOARD => ram_board, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
 		PAL => pal, CLK_CONF => clk_conf, VBXE_MODE => vbxe_mode, CLIP_SIDES => clip_sides,
 		GTIA_XCOLOR => gtia_xcolor, SIO_MODE => sio_mode, TAPE_PWM_INVERT => tape_pwm_invert,
 		INTERLACE_ENABLE => interlace_enable, WARM_RESET_MENU => warm_reset_menu,
@@ -118,7 +118,29 @@ begin
 		assert os_mode_800 = '0' report "xl_130xe: OS_MODE_800" severity failure;
 		assert ram_size = "001" report "xl_130xe: RAM_SIZE" severity failure;
 		assert xe = '1' report "xl_130xe: XE" severity failure;
+		assert ram_board = "000" report "xl_130xe: RAM_BOARD" severity failure;
 		say("xl_130xe: PASS");
+
+		-- ram_board (v0.9): each machine's own list, a value past it none; a board is no 130XE
+		for b in 0 to 7 loop
+			for m in 0 to 1 loop
+				s := bit_set(5) or bit_set(13);
+				s(101 downto 99) := std_logic_vector(to_unsigned(b, 3));
+				if m = 1 then s(2) := '1'; end if;
+				set_bits(s);
+				pulse;
+				if b <= 4 + 2 * m then
+					assert unsigned(ram_board) = b report "ram_board: value " & integer'image(b) severity failure;
+				else
+					assert ram_board = "000" report "ram_board: value " & integer'image(b) & " is none's" severity failure;
+				end if;
+				assert (xe = '1') = (m = 0 and ram_board = "000") report "ram_board: XE" severity failure;
+			end loop;
+		end loop;
+		s := (others => '0');                                         -- mike_saved again
+		s(7 downto 0) := x"24";
+		s(39 downto 32) := x"08";
+		say("ram_board: PASS");
 
 		-- latch_only_in_reset: mike_saved, then bit 36 with ARESET '0'
 		set_bits(s);

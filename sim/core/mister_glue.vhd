@@ -25,6 +25,7 @@ port (CLK, ARESET : in std_logic;
       POKEYMAX_CONFIG : out std_logic_vector(38 downto 0);   -- Atari800.sv:403-447
       CPU_SPEED  : out std_logic_vector(5 downto 0);          -- :64, :731
       RAM_SIZE   : out std_logic_vector(2 downto 0);          -- ram_config, latched: :914, :934
+      RAM_BOARD  : out std_logic_vector(2 downto 0);          -- ram_board (v0.9), latched beside it: menu_board, a value past the machine's list is none
       OS_MODE_800, OS_800_16K, PAL : out std_logic;           -- latched: :907-908, :915, :928-929, :935
       CLK_CONF   : out std_logic_vector(2 downto 0);          -- video_hz_config :236 (pal_hz, ntsc_hz latched :936-937)
       VBXE_MODE  : out std_logic_vector(3 downto 0);          -- :741
@@ -37,6 +38,7 @@ end mister_glue;
 architecture sim of mister_glue is
 	signal mode800, os800_16k, pal_video, pal_hz : std_logic := '0';  -- :907, :908, :915, :916
 	signal ram_config : std_logic_vector(2 downto 0) := "000";       -- :914
+	signal ram_board_r, menu_board : std_logic_vector(2 downto 0) := "000";
 	signal ntsc_hz : std_logic_vector(1 downto 0) := "00";           -- :917
 	signal menu_mode800, menu_ntsc : std_logic;                       -- :901, :903
 
@@ -52,6 +54,7 @@ architecture sim of mister_glue is
 begin
 	menu_mode800 <= STATUS(2);                                                 -- :901
 	menu_ntsc <= STATUS(5);                                                    -- :903
+	menu_board <= "000" when STATUS(101 downto 99) = "111" or (menu_mode800 = '0' and STATUS(101 downto 99) > "100") else STATUS(101 downto 99);
 
 	process(CLK)                                                               -- :927
 	begin
@@ -64,6 +67,7 @@ begin
 				else
 					ram_config <= STATUS(15 downto 13);
 				end if;
+				ram_board_r <= menu_board;
 				pal_video <= not menu_ntsc;                                        -- :935
 				pal_hz <= STATUS(113);                                             -- :936
 				ntsc_hz <= STATUS(112 downto 111);                                 -- :937
@@ -74,6 +78,7 @@ begin
 	OS_MODE_800 <= mode800;                                                    -- :733
 	OS_800_16K <= os800_16k;                                                   -- :734
 	RAM_SIZE <= ram_config;                                                    -- :732
+	RAM_BOARD <= ram_board_r;
 	PAL <= pal_video;                                                          -- :715
 	CLK_CONF <= "10" & pal_hz when pal_video = '1' else '0' & ntsc_hz;         -- :236
 
@@ -95,7 +100,7 @@ begin
 	INTERLACE_ENABLE <= STATUS(62) or STATUS(61);                              -- :725
 	WARM_RESET_MENU <= STATUS(39);                                             -- :737
 	COLD_RESET_MENU <= STATUS(40);                                             -- :738 (buttons[1] = 0)
-	XE <= '1' when menu_mode800 = '0' and STATUS(15 downto 13) = "001" else '0'; -- :646
+	XE <= '1' when menu_mode800 = '0' and menu_board = "000" and STATUS(15 downto 13) = "001" else '0'; -- :646
 
 	-- pokeymax_config, :403-447 (the field order :425-447)
 	process(STATUS)
@@ -117,7 +122,7 @@ begin
 		c(32 downto 31) := add2(STATUS(103 downto 102), 1);       -- psg_stereo :421
 		c(30) := STATUS(104);                                     -- psg_envelope :422
 		c(29 downto 28) := STATUS(106 downto 105);                -- psg_volume :423
-		c(27 downto 26) := STATUS(101 downto 100);                -- psg_freq :420
+		c(27 downto 26) := "00";                                  -- psg_freq :420 (tied in the test core: 101:99 are RAM Board's)
 		-- 25:23 sid2_filter, 22:20 sid1_filter (:414-415)
 		if STATUS(91) = '1' then s(2 downto 1) := STATUS(91 downto 90); else s(2 downto 1) := '0' & not STATUS(90); end if;
 		s(0) := STATUS(87);
@@ -126,7 +131,7 @@ begin
 		s(0) := STATUS(86);
 		c(22 downto 20) := s;
 		c(19) := not STATUS(95);                                  -- covox_restrict :418
-		c(18) := not STATUS(99);                                  -- psg_restrict :419
+		c(18) := '1';                                             -- psg_restrict :419 (tied too)
 		c(17) := not STATUS(85);                                  -- sid_restrict :413
 		-- 16:15 pokey_restrict (:409)
 		if STATUS(81 downto 80) = "00" then

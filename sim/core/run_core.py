@@ -519,6 +519,9 @@ def make_case(a):
         basic = _env_path(a.basic, "A8_BASIC", "BASIC ROM").read_bytes()
     os16k = a.machine == "400800" and len(os_rom) == 16384
     status = cc.machine_status(a.machine, ram, os16k) | cc.fault_status(a.fault, a.ramfault, a.bank, a.dbit, a.empty)
+    if a.exp:
+        status = cc.expansion_status(a.machine, status, a.exp)
+    status |= a.weak << cc.ST_WEAK
     sel, img = cc.car_payload(car)
     image = cc.sdram_image(a.machine, os_rom, img, basic)
     flt = _env_path(a.flt, "", ".flt file").read_bytes() if a.flt else b""
@@ -664,6 +667,8 @@ def parser():
     r.add_argument("--out", required=True)
     r.add_argument("--machine", required=True, choices=["400800", "xl", "xe", "incognito"])
     r.add_argument("--ram", type=int)
+    r.add_argument("--exp", help="a RAM expansion of the menu: corecase.py's EXPANSIONS")
+    r.add_argument("--weak", action="store_true", help="Exp RAM Weak Power")
     r.add_argument("--os")
     r.add_argument("--car")
     r.add_argument("--basic")

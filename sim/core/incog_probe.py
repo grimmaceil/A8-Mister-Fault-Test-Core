@@ -28,7 +28,8 @@ ON = {0: (0,), 1: (64,), 2: (64,), 3: (0xAA,), 4: (0x01,), 5: (0x90,)}      # $D
 OFF = {**ON, 1: (0,), 2: (0,)}
 
 
-def make(car, lab, out):
+def labels(car, lab):
+    """(xcount's cartridge bank, the .lab's labels, the .car as a bytearray); refused if the two are of two builds."""
     text = Path(lab).read_text(encoding="latin-1")
     label = {m[2]: int(m[1], 16) for m in re.finditer(r"(?m)^00\t(\w{4})\t(\w+)\r?$", text)}
     bank = int(re.search(r"XRBK=(\d+)", text)[1])
@@ -36,6 +37,11 @@ def make(car, lab, out):
     at = 16 + bank * 0x2000 + label["XCOUNT"] - 0xA000
     if image[at:at + 8] != bytes((0xA9, 0, 0x8D, label["X4"] & 255, label["X4"] >> 8, 0x8D, label["NXB"] & 255, label["NXB"] >> 8)):
         raise SystemExit("xcount is not where the .lab says: the cartridge and the .lab are of two builds")
+    return bank, label, image
+
+
+def make(car, lab, out):
+    bank, label, image = labels(car, lab)
 
     def ab(op): return lambda a: bytes((op, a & 255, a >> 8))
     def im(v): return bytes((0xA9, v))

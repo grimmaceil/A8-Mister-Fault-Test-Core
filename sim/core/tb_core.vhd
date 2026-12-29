@@ -185,7 +185,7 @@ architecture sim of tb_core is
 	-- mister_glue
 	signal pokeymax_config : std_logic_vector(38 downto 0);
 	signal cpu_speed : std_logic_vector(5 downto 0);
-	signal ram_size, clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
+	signal ram_size, ram_board, clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
 	signal os_mode_800, os_800_16k, pal : std_logic;
 	signal vbxe_mode : std_logic_vector(3 downto 0);
 	signal clip_sides, gtia_xcolor, sio_mode, tape_pwm_invert, interlace_enable,
@@ -219,7 +219,7 @@ begin
 
 	glue : entity work.mister_glue
 	port map (CLK => clk_sys, ARESET => areset, STATUS => status, POKEYMAX_CONFIG => pokeymax_config,
-		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
+		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, RAM_BOARD => ram_board, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
 		PAL => pal, CLK_CONF => clk_conf, VBXE_MODE => vbxe_mode, CLIP_SIDES => clip_sides,
 		GTIA_XCOLOR => gtia_xcolor, SIO_MODE => sio_mode, TAPE_PWM_INVERT => tape_pwm_invert,
 		INTERLACE_ENABLE => interlace_enable, WARM_RESET_MENU => warm_reset_menu,
@@ -262,7 +262,7 @@ begin
 		TAPE_PWM_CONFIG => tape_pwm_config, TAPE_PWM_INVERT => tape_pwm_invert, TAPE_RESET => '0',
 		TAPE_ACTIVE => open,
 		PS2_KEY => ps2_key,
-		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
+		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, RAM_BOARD => ram_board, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
 		PBI_MODE => '0', XEX_LOADER_MODE => '0', WARM_RESET_MENU => warm_reset_menu,
 		COLD_RESET_MENU => cold_reset_menu, RTC => rtc, CLK_CONF => clk_conf,
 		VBXE_MODE => vbxe_mode, VBXE_PALETTE_RGB => "000", VBXE_PALETTE_INDEX => x"00",

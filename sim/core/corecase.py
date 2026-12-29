@@ -38,11 +38,20 @@ KEY_HOLD_S = 0.25                   # sim.py's hold for a key (tools/sim.py:562)
 
 # Atari800.sv's status bits (CONF_STR, :120-123, :136)
 ST_MODE800 = 2                      # O[2] Machine: XL/XE, 400/800
+ST_WEAK = 1                         # O[1] Exp RAM Weak Power (v0.9)
 ST_NTSC = 5                         # O[5] Video mode: PAL, NTSC
 ST_RAM_XL = 13                      # O[15:13] RAM XL: 64K, 128K, ...
 ST_RAM_800 = 35                     # O[37:35] RAM 800: 8K 16K 32K 48K 52K 4MB
+ST_RAM_BOARD = 99                   # O[101:99] RAM Board (v0.9), one field, each machine its own list
 ST_OS800_16K = 110                  # O[110] 400/800 OS ROM type: 10KB, 16KB
 RAM_800 = {8: 0, 16: 1, 32: 2, 48: 3, 52: 4}
+# Every RAM expansion of the menu but the Incognito: --exp's name -> (machine, field, value)
+EXPANSIONS = {
+    **{n: ("xl", ST_RAM_XL, i + 1) for i, n in enumerate(("128k", "320k-compy", "320k-rambo", "576k-compy", "576k-rambo", "1mb", "4mb-axlon-xl"))},
+    **{n: ("xl", ST_RAM_BOARD, i + 1) for i, n in enumerate(("256k-rambo", "256k-newell", "4mb-newell", "576k-hias"))},
+    "4mb-axlon": ("400800", ST_RAM_800, 5),
+    **{n: ("400800", ST_RAM_BOARD, i + 1) for i, n in enumerate(("64k-mosaic", "64k-claus", "128k-axlon", "256k-axlon", "1mb-axlon", "256k-byrd"))},
+}
 
 # The Faults page's fields in the status (fault_config.vhd:129-130) and in the CONFIG word
 # (15:11 chip, 10:9 RAM fault, 8:6 bank, 5:3 data bit, 2:1 empty reads, 0 spare):
@@ -92,6 +101,14 @@ def machine_status(machine, ram, os16k=False):
             raise ValueError(f"the 130XE is 128K, not {ram}")
         return 1 << ST_NTSC | 1 << ST_RAM_XL
     raise ValueError(f"machine is 400800, xl or xe, not {machine!r}")
+
+
+def expansion_status(machine, status, exp):
+    """status with the expansion exp's field set."""
+    m, field, value = EXPANSIONS[exp]
+    if m != machine:
+        raise ValueError(f"{exp} is for --machine {m}, not {machine}")
+    return status & ~(7 << field) | value << field
 
 
 def _code(table, name, what):

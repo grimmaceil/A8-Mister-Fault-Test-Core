@@ -16,7 +16,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import core_files  # noqa: E402
 from core_files import ROOT, run  # noqa: E402
-from corecase import (Case, car_payload, fault_status, machine_status, parse_keys,  # noqa: E402
+from corecase import (EXPANSIONS, Case, expansion_status, car_payload, fault_status, machine_status, parse_keys,  # noqa: E402
                       sdram_image, seconds_to_cycles, write_case, write_mem)
 
 
@@ -145,6 +145,18 @@ class TestCaseInputs(unittest.TestCase):
         self.assertEqual(machine_status("xe", 128), 0x20 | 1 << 13)
         for bad in (("xl", 128), ("400800", 64), ("xe", 64), ("5200", 16)):
             self.assertRaises(ValueError, machine_status, *bad)
+
+    def test_status_expansions(self):   # v0.9: the menu's own lists, word for word
+        sv = (Path(__file__).resolve().parents[2] / "Atari800.sv").read_text(encoding="utf-8").split("`else")[0]
+        heads = {("xl", 13): '"H1P2O[15:13],RAM XL,64K,', ("xl", 99): '"H1P2O[101:99],RAM Board,None,',
+                 ("400800", 35): '"h1P2O[37:35],RAM 800,8K,', ("400800", 99): '"h1P2O[101:99],RAM Board,None,'}
+        for name, (m, field, value) in EXPANSIONS.items():
+            word = sv.split(heads[m, field])[1].split(';"')[0].split(",")[value - 1]
+            size, board = name.split("-")[0], (name.split("-") + [""])[1]
+            self.assertEqual(word.lower(), size + (f"({board})" if board else ""))
+        self.assertEqual(expansion_status("400800", machine_status("400800", 48), "4mb-axlon"), 0x24 | 0x28 << 32)
+        self.assertEqual(expansion_status("xl", 0x20, "576k-hias"), 0x20 | 4 << 99)
+        self.assertRaises(ValueError, expansion_status, "xl", 0x20, "4mb-axlon")
 
     def test_fault_chip(self):
         self.assertEqual(fault_status("12"), 12 << 123)
