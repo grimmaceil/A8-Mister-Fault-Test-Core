@@ -2728,3 +2728,11 @@ own and stay as they were. "Exp Bank Select Stuck" is 21 characters: on
 "Chip" 26 columns, on "Chip 2" 28, where menu.cpp cuts the row's name (over
 27, section 6). So that row is "Chip2" now: 27, whole, without the space
 after the colon. CONF_STR is 5,082 characters, its longest entry 570.
+
+**The build** (Quartus 25.1 at `5726d6e`, seed 2, 34 min): 23,471 ALMs
+(56 %), 28,671 registers, 4,809,730 memory bits, 552 of 553 RAM blocks, 72
+DSPs, no negative slack; the SDRAM clock (pll c1) has 0.860 ns, the HDMI
+clock 0.173, the smallest hold 0.209. Seed 1 missed the HDMI clock's setup
+by 0.207 ns (pll c1 1.087) and is not used: the copy's
+`Atari800_Faults.qsf` has `SEED 2` as its last line. The `.rbf`: 4,207,100
+bytes, md5 `e5f4ebf2123da4b10972ffed6bfaac2f`. Not yet run on a MiSTer.
