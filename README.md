@@ -68,10 +68,10 @@ the machine, RAM and video once and use "Save settings".
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version. (The sources are at v0.6:
+fork is based on, then the fork's own version. (The sources are at v0.7:
 v0.5 added the Incognito board below, v0.6 the faults in a RAM expansion's
-banks and on the MMU's lines. Both build and their `.rbf`s exist, but
-neither has run on a MiSTer yet, so the release here is still v0.4.)
+banks and on the MMU's lines, v0.7 starts the Incognito with its extra RAM
+on. The release here is still v0.4.)
 
 ## The Faults page
 
@@ -190,15 +190,18 @@ it (the 800's memory and OS upgrade: 1 MB of RAM, a 512K flash with its own
 BIOS, OS slots, BASIC and SpartaDOS X). It is there to try a program
 against that board's memory map without owning one.
 
-**Status: simulated and built, not yet on a MiSTer.** The board's logic
+**Status.** On a MiSTer v0.6 has started the board's BIOS and a cartridge
+from it, with the board's extra RAM off, as its settings then were. v0.7
+turns it on and has run in simulation only. The board's logic
 and its hooks pass their GHDL benches (below). In the whole-core GHDL
 bench the board's own BIOS 4.2 starts from reset, reads the clock chip,
 locks the board and hands over to the 800's OS, and a cartridge in the
 slot is entered from there; with the board's cartridge bit never cleared
 the same check fails, as it must (`sim/core/README.md`, "The Incognito's
 hand-over"). v0.5 fits and meets timing in Quartus
-(`docs/faults-design.md`, 18.5). No screen has been seen, no key pressed:
-that is the MiSTer's part.
+(`docs/faults-design.md`, 18.5), v0.7 too (18.6). In the same bench, with
+v0.7's settings, a program in the cartridge slot finds the 64 extra banks
+through $CFFF, and none with v0.6's.
 
 **To set it**
 
@@ -213,11 +216,23 @@ that is the MiSTer's part.
   passed on or changed.
 - **The first start needs no set-up.** The board keeps its settings in its
   clock chip's memory. The core's clock chip starts with a valid set: an
-  800 ("Colleen"), 48K, with Axlon, Mosaic, BASIC, SpartaDOS X and the
-  splash screen off. Change them in the BIOS's own set-up menu; they last
-  until the core is loaded again.
+  800 ("Colleen"), 48K, **Axlon 1024K on** (from v0.7; off before), with
+  Mosaic, BASIC, SpartaDOS X and the splash screen off.
+- **The set-up menu (from v0.7): hold Right Alt, press and let go of F10,
+  and keep Right Alt down for another second.** F9 in F10's place does it
+  too. To turn the extra RAM off: cursor down to "Extended RAM", Return,
+  cursor to "Disabled", Return, then S to save, and F10. Settings saved
+  there stay through F9 and F10, until the core is loaded again; then the
+  set above is back.
+- **Right Alt does not pause the core with this setting.** On every other
+  machine here it is the pause and the Atari's inverse key at once. In v0.5
+  and v0.6 it paused the Incognito too, before its BIOS had looked at the
+  key: the menu could not be opened.
 - **F9 is the RESET key as that board wires it:** a reset of the whole
   machine, into the BIOS first. F10 is the power-on.
+- **The wires of the real board's installation are in the core:** RD4 and
+  RD5 (the cartridge's lines), HALT (ANTIC's cycles, for a bank of its own
+  at 576K) and RNMI (the RESET key). `docs/faults-design.md`, 18.1.
 - With another RAM 800 value the core is the plain 800 it was: the decoder
   is compared with its old self clock by clock (`tb_decoder_same`).
 - The TurboFreezer has no load line in the test core: "Incognito flash" has
@@ -284,9 +299,9 @@ which was one row off; the script is its full check. `20261224` adds the
 second chip fault ("Chip 2"), ANTIC and GTIA not there on the menu, and
 the input faults with their sample files; the script doesn't cover those yet.
 v0.4 is the same core with the new version text and name. v0.5, the
-Incognito board, is built and has run in simulation only, on no MiSTer;
-so has v0.6, the extra banks' and the MMU's faults
-(`docs/faults-design.md`, section 19).
+Incognito board, and v0.6, the extra banks' and the MMU's faults
+(`docs/faults-design.md`, section 19), are not covered by it either, nor is
+v0.7, the Incognito's extra RAM on from the start (section 18.6).
 
 ## Building
 
@@ -323,8 +338,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.6`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.6.rbf`, so that the MiSTer's core list tells
+faults v0.7`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.7.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
@@ -461,7 +476,7 @@ Practically, to use an HDD image with SDX you would first turn on the PBI, set t
 ### Differences from original version
 * Joystick/Paddle mode switched by joystick. Press **Paddle1/2** to switch to paddle mode (analog X/Y). Press **Fire** to switch to joystick mode (digital X/Y).
 * Use ` key as a **Break** on reduced keyboards.
-* The original core used the Win key for pausing, right Alt(Gr) does this instead.
+* The original core used the Win key for pausing, right Alt(Gr) does this instead (not with the Incognito board, above).
 * Cursor keys are mapped to Atari cursor keys.
 * PAL/NTSC mode switch in settings menu (A800)
 * Video aspect ratio switch in settings menu

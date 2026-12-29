@@ -2359,9 +2359,20 @@ Incognito board. The user's guide is the README's "The Incognito board".
 | `address_decoder.vhdl` | `incog`; the entity; `page`, the case's selector, which is 00 where the board answers for itself; one block after the case for the 1 MB, the flash, empty places and the board's own byte; `POWER_RESET` in |
 | `atari800core.vhd` | `POWER_RESET` to the decoder |
 | `atari800core_simple_sdram.vhd` | the RESET key (RNMI) also resets the core while `incog` |
-| `ultime.vhdl` | the clock chip wakes with 16 settings bytes at $20-$2F and a date; a Sunday from the MiSTer (0) is stored as 7 |
+| `ultime.vhdl` | the clock chip wakes with 16 settings bytes at $20-$2F (Axlon off until v0.6, on from v0.7: 18.6) and a date; a Sunday from the MiSTer (0) is stored as 7 |
 | `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5. Normal core only: a saved RAM 800 value 6 is latched as 7 (both builds share the "ATARI800" settings file; 6 and 7 were the same `when others` 800), so `incog` and the RESET line can't be reached there |
 
+- **The installation's wires,** which a real board needs besides its slots:
+
+  | Wire | In the core |
+  |---|---|
+  | RD4 | `address_decoder`: `inc_rd4`, the emulated cartridge's RD4, into `incognito` `rd4`: gates S4 |
+  | RD5 | `inc_rd5` into `rd5`: gates S5, and takes BASIC off $A000 |
+  | HALT | `antic_fetch_real_next` into `antic`: used where ANTIC's bank is its own, the XL/XE map at 576K |
+  | RNMI | `RESET_N_CORE` in `atari800core_simple_sdram.vhd`: the RESET key's line (F9) resets the whole machine, as RNMI tied to the 800's COLD-RESET does |
+
+  REF, a fifth, has no cycle to mark here: refresh is not on the core's
+  bus. IRQ and RDY are for PBI cards, which are not in.
 - **SDRAM.** Base 64K at 0 as ever, the board's I/O RAM being the base RAM
   at its own address. The 1 MB: `$0010000 + bank * $4000`, the place of
   the XL/XE sizes' extra banks, with the bank number the chip's own lines
@@ -2472,6 +2483,50 @@ first compile of its side of the `ifdef`s.
 - The `.rbf`: 4,201,384 bytes, md5 `d68845da36cc1b66490efacc2a4a0773`,
   sha256 `be737732...`. It is not in `releases/` and the README's Install
   line still names v0.4: a release follows the MiSTer.
+
+### 18.6 The extra RAM on, and the set-up menu's key (v0.7)
+
+On a MiSTer v0.6 started the BIOS and the diag's cartridge, which named the
+board and said its extra RAM was off in the set-up; and holding Right Alt
+gave a black screen until it was let go, then a normal start, no menu.
+
+**The settings.** Our own start settings had Axlon off. $20 is now $10: the
+BIOS puts bit 4 in $D381 bit 3, the board's Axlon enable. The sum in $2F is
+$AA plus $20 to $2E, each added with the carry dropped, as the BIOS adds
+them at $EDE5: $17. Nothing else changed.
+
+**The key.** BIOS 4.2 opens its set-up ($C295) for the inverse key, looked
+at twice, just before the hand-over and not again: POKEY's "key down now"
+bit (SKSTAT bit 2) and the key code $27 ($D874, called at $C164 and $C186).
+START and SELECT do the same only when the settings say so, and ours don't.
+The inverse key is Right Alt, and Right Alt was also this core's pause:
+`HOT_KEYS(2)`, which Main_MiSTer reads and returns as SET_PAUSE_IN
+(`check_reset_pause`, atari800.cpp). So the CPU stood still for as long as
+the key was down and never came to the look with it down. With an Incognito
+Right Alt is now the inverse key alone (`halt_request`, `atari800top.vhd`);
+every other machine keeps the pause.
+
+**The whole core** (`sim/core/README.md`, "The Incognito's extra RAM and its
+set-up menu"; the BIOS image as it comes from the maker, 2026-12-29):
+
+| | v0.7 | v0.6's two files |
+|---|---|---|
+| $D381 at the hand-over | $08 | $00 |
+| Extra banks, by the diag's own count | **64** | 0 |
+| Banks $40-$01 that keep a byte of their own | **64** | 0 |
+| Bank 0 after them | $AA, its own | $AA |
+| $D383, $D384, $D303 | $01, $90, $3C | the same |
+| Right Alt held through F10 | the menu, 0.347 s after F10 is let go | the CPU stands until Right Alt is let go, then a start with no menu |
+| Right Alt held through F9 | the menu, 0.063 s after F9 is let go | the CPU stands until Right Alt is let go |
+
+**Settings and resets.** The clock chip's 128 bytes are cleared by no reset,
+so what the menu saves stays through F9 and F10 and goes at the next core
+load (`tb_ultime`). In a scratch bench the real `ultime.vhdl` answered the
+BIOS's own traffic at $D3E2 (power-on, menu, Axlon off saved, RESET, start
+again; 664 reads, 232 of them after the RESET) with no byte wrong. The menu
+was not worked with keys in the whole core.
+
+**The build:** not finished yet; no `.rbf` of v0.7 exists.
 
 ## 19. The extra banks and the MMU (v0.6)
 

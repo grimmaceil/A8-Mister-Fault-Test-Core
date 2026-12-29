@@ -114,7 +114,8 @@ The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
 along the bottom of the main page and the About page say `ATARI800 v260823
 faults v0.4` (v0.5 from the build with the Incognito board, v0.6 from the
-one with the extra banks' and the MMU's faults): the MiSTer release the core
+one with the extra banks' and the MMU's faults, v0.7 from the one whose
+Incognito starts with its extra RAM on): the MiSTer release the core
 is based on, then the fault core's own version.
 
 ## The Incognito board
@@ -135,6 +136,12 @@ and what is left out. For this page:
   ([the extra banks](#the-extra-banks), [the MMU](#the-mmu)).
 - **"Empty reads"** covers the board's empty places too: $C000-$CFFF on a
   48K setting, RAM above the set size, the write-only registers.
+- **The board's extra RAM (Axlon, 1024K by $CFFF) is on from the start**
+  since v0.7; before, it was off. To turn it off: hold Right Alt, press and
+  let go of F10, keep Right Alt down for another second, and the board's
+  set-up menu opens; "Extended RAM" to "Disabled", S to save, F10. It is on
+  again when the core is loaded again. Right Alt does not pause the core
+  with this setting.
 - **F9 resets the whole machine** with this setting, into the board's BIOS,
   as the board wires the RESET key. A pick still takes effect at F10.
 - The diag cartridge starts only after the BIOS has handed over to the OS.

@@ -471,6 +471,50 @@ The ten ran so, ten at once, in about 14 hours. `--backend llvm` runs them on
 GHDL's LLVM backend (below); `--plan` then estimates with its speed four at
 once.
 
+## The Incognito's extra RAM and its set-up menu
+
+`incog_probe.py make` puts a small program in the start of a diag 8 Mbit
+cartridge: after the BIOS it calls the diag's own count of the extra banks
+(`xcount`), counts again with a byte of its own in each of banks $40 to $01
+and bank 0, and reads the board's name bytes. `check` reads the seven
+results from the run, `menu` lists each start of the BIOS, the set-up menu's
+opening ($C295) and the hand-over.
+
+```
+python sim/core/incog_probe.py make CAR LAB PROBE.car
+python sim/core/run_core.py run --lean --backend llvm --machine incognito --os FLASH --car PROBE.car \
+    --t0 lock --seconds 0.11 --pc 0:0.001 --reads 0x0480-0x0486 --rtc 2612290010002 --out RUN
+python sim/core/incog_probe.py check RUN on
+python sim/core/run_core.py run --lean --backend llvm --machine incognito --os FLASH --car PROBE.car \
+    --t0 reset --seconds 0.42 --pc 0:0.42 --keys RALT:0.004:0.5,F10:0.006:0.004 --rtc 2612290010002 --out RUN2
+python sim/core/incog_probe.py menu RUN2
+```
+
+Keys F9, F10, RALT, UP and DOWN came with it, and Main_MiSTer's side of them:
+from the release the bench does what `check_reset_pause` (atari800.cpp) does
+with `HOT_KEYS`, every 2^15 clocks. F10 is the reset, F9 the RESET line on a
+400/800, and each of them and the pause key also stops the CPU while held.
+For that `atari800top` needs one reset's edge before the release (its request
+registers have no start value; an FPGA's are 0), which the bench now gives.
+
+**The runs** (2026-12-29, six at once, about an hour): `check on` 64 and 64
+banks, `PASS`; the control, the same with v0.6's `ultime.vhdl` and
+`atari800top.vhd`, `check off` 0 and 0, `PASS`. The menu, v0.7:
+
+```
+0.0000 s  the BIOS starts ($C024)
+0.0040 s  key $11 ext down
+0.0060 s  key $09 down
+0.0100 s  key $09 up
+0.0111 s  the BIOS starts ($C024)
+0.3580 s  the set-up menu ($C295)
+```
+
+and with v0.6's two files, Right Alt let go at 0.1 s: no fetch from the BIOS
+until 0.1004 s, then the hand-over at 0.4832 s and no menu. F9 in F10's place
+(`--seconds 0.50`, `RALT:0.385:0.2,F9:0.387:0.004`): the BIOS starts again at
+0.3910 s and opens the menu at 0.4543 s.
+
 ## The Incognito's hand-over
 
 `--machine incognito` is Machine 400/800 with RAM 800 = Incognito
