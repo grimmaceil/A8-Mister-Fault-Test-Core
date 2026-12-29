@@ -39,11 +39,12 @@ signal data_count: std_logic_vector(2 downto 0);
 signal spi_write: std_logic;
 
 -- An Incognito keeps its settings in the user RAM at $20-$2F and its BIOS stops in the set-up menu when their
--- sum is wrong, which all 0 is. So the chip wakes with a valid set: Colleen, 48K, Axlon, Mosaic, BASIC and SDX
--- off, splash off, and the sum. Settings, not BIOS code; the BIOS's menu changes them until the next core load.
+-- sum is wrong, which all 0 is. So the chip wakes with a valid set: Colleen, 48K, Axlon 1024K ON ($20 bit 4, which
+-- the BIOS puts in $D381 bit 3), Mosaic, BASIC and SDX off, splash off. $2F is the sum: $AA + $20 to $2E, carries
+-- dropped. Settings, not BIOS code; the BIOS's menu changes them until the next core load (no reset clears them).
 signal memory: memory_type := (
-	16#20# => x"00", 16#21# => x"52", 16#22# => x"08", 16#23# => x"03", 16#24# => x"00", 16#25# => x"20", 16#26# => x"1F", 16#27# => x"02",
-	16#28# => x"40", 16#29# => x"7F", 16#2F# => x"07", others => x"00");
+	16#20# => x"10", 16#21# => x"52", 16#22# => x"08", 16#23# => x"03", 16#24# => x"00", 16#25# => x"20", 16#26# => x"1F", 16#27# => x"02",
+	16#28# => x"40", 16#29# => x"7F", 16#2F# => x"17", others => x"00");
 signal write_protect : std_logic;
 
 type clock_type is array(0 to 6) of std_logic_vector(7 downto 0);

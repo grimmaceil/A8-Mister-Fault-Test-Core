@@ -238,7 +238,7 @@ localparam CONF_STR = {
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	// upstream's release this fork is based on, then the fork's own version: only that
 	// one goes up with a build (28 of the About page's 30 characters with the name)
-	"V,v260823 faults v0.6"
+	"V,v260823 faults v0.7"
 `else
 	"V,v",`BUILD_DATE
 `endif

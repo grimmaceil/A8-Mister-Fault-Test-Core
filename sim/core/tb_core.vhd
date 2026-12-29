@@ -38,6 +38,9 @@
 --           after fault_config's SETTLE_CLKS (fault_config.vhd:95)
 --   + 64    SET_RESET_IN and SET_PAUSE_IN '0': the release. The R and F
 --           lines at the first clock with ARESET '0'.
+-- From there Main_MiSTer's poll (check_reset_pause, atari800.cpp), here every 2^15 clocks (1.1 ms), on HOT_KEYS:
+-- F10 held is SET_RESET_IN, F9 held the same on an XL/XE and SET_RESET_RNMI_IN on a 400/800, and any of them or
+-- the pause key held is SET_PAUSE_IN. Without its new RAM pattern at F10. c goes on through a reset, by the clock.
 -- The DMA test instead: after SDRAM_READY, SET_RESET_IN '0' with
 -- SET_PAUSE_IN '1' (Main_MiSTer's downloads run paused), 48 bytes written
 -- through HPS_DMA_* as Atari800.sv:451-476 does it (HPS_DMA_REQ held until
@@ -160,6 +163,8 @@ architecture sim of tb_core is
 	signal reset_n : std_logic := '0';
 	signal status : std_logic_vector(127 downto 0) := machine_bits(CS.status);
 	signal set_reset, set_pause : std_logic := '1';
+	signal set_rnmi : std_logic := '0';
+	signal hot : std_logic_vector(2 downto 0);            -- pause, power, RESET
 	signal ps2_key : std_logic_vector(10 downto 0) := (others => '0');
 	signal rtc : std_logic_vector(64 downto 0) := '0' & CS.rtc;
 	signal hps_dma_addr : std_logic_vector(25 downto 0) := (others => '0');
@@ -248,10 +253,10 @@ begin
 		HPS_DMA_DATA_OUT => hps_dma_data_out, HPS_DMA_DATA_IN => hps_dma_data_in, HPS_DMA_READY => hps_dma_ready,
 		SET_RESET_IN => set_reset, SET_PAUSE_IN => set_pause,
 		SET_FREEZER_IN => '1',            -- Main_MiSTer after a cold reboot (atari800.cpp:346)
-		SET_RESET_RNMI_IN => '0', SET_OPTION_FORCE_IN => '0', SET_START_FORCE_IN => '0',
+		SET_RESET_RNMI_IN => set_rnmi, SET_OPTION_FORCE_IN => '0', SET_START_FORCE_IN => '0',
 		SET_SPACE_FORCE_IN => '0',
 		CART1_SELECT_IN => cart1_select, CART2_SELECT_IN => x"00",
-		EMU_FLASH_REQUEST => open, EMU_FLASH_SLAVE => open, HOT_KEYS => open,
+		EMU_FLASH_REQUEST => open, EMU_FLASH_SLAVE => open, HOT_KEYS => hot,
 		UART_ADDR => "00000", UART_ENABLE => '0', UART_WR => '0', UART_DATA_WRITE => x"00", UART_DATA_READ => open,
 		TAPE_DATA => x"00000000", TAPE_DATA_WR => '0', TAPE_FIFO_FULL => open, TAPE_FIFO_EMPTY => open,
 		TAPE_PWM_CONFIG => tape_pwm_config, TAPE_PWM_INVERT => tape_pwm_invert, TAPE_RESET => '0',
@@ -425,6 +430,10 @@ begin
 						status(127 downto 116) <= CS.status(127 downto 116);
 						status(109 downto 107) <= CS.status(109 downto 107);
 					end if;
+					-- a reset's edge, paused: atari800top's reset requests and forced START/OPTION have no start value here
+					-- ('0' in an FPGA), and 'U' would reach the pause and CONSOL
+					if k = K_RELEASE - 32 then set_reset <= '0'; end if;
+					if k = K_RELEASE - 16 then set_reset <= '1'; end if;
 					if k = K_RELEASE then
 						set_reset <= '0'; set_pause <= '0';
 					end if;
@@ -444,7 +453,12 @@ begin
 			end if;
 
 			if released then
-				if probe_enable_179 = '1' then
+				if k mod 2 ** 15 = 0 and not CS.dmatest then
+					set_reset <= hot(1) or (hot(0) and not os_mode_800);
+					set_rnmi <= hot(0) and os_mode_800;
+					set_pause <= hot(2) or hot(1) or hot(0);
+				end if;
+				if probe_enable_179 = '1' or ((set_reset = '1' or set_rnmi = '1') and k mod 16 = 0) then
 					c := c + 1;
 					if CS.heartbeat > 0 and c >= hb_next then
 						write(l, string'("H ")); write(l, c); emit(l);

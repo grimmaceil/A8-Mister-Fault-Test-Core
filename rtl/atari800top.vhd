@@ -563,7 +563,9 @@ joy <= joy1 or joy2 or joy3 or joy4;
 
 power_reset <= FKEYS(9) or cold_reset_request;
 soft_reset <= FKEYS(8) or warm_reset_request;
-halt_request <= ps2_keys(16#111#);
+-- Right Alt is the pause and the Atari's inverse key at once. With an Incognito it is the inverse key alone: its BIOS
+-- opens the set-up menu for that key held 0.36 s after a power-on, and the pause would stop the CPU before the look.
+halt_request <= ps2_keys(16#111#) and not (OS_MODE_800 and RAM_SIZE(2) and RAM_SIZE(1) and not RAM_SIZE(0));
 
 HOT_KEYS <= halt_request & power_reset & soft_reset;
 

@@ -26,8 +26,9 @@ CHIPS = {
 CHIP_MAX = 31
 
 # PS/2 set 2 codes (code, extended), as ps2_to_atari800.vhdl maps them: the console
-# keys F6 F7 F8 (:227-229), SPACE, RETURN, ESC and the letters and digits (:158-213).
+# keys F6 F7 F8 (:227-229), F9 and F10 (RESET, power), RALT (inverse), UP, DOWN, SPACE, RETURN, ESC and the letters and digits (:158-213).
 KEYS = {"START": (0x0B, 0), "SELECT": (0x83, 0), "OPTION": (0x0A, 0),
+        "F9": (0x01, 0), "F10": (0x09, 0), "RALT": (0x11, 1), "UP": (0x75, 1), "DOWN": (0x72, 1),
         "SPACE": (0x29, 0), "RETURN": (0x5A, 0), "ESC": (0x76, 0)}
 KEYS.update(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                 ((c, 0) for c in (0x1C, 0x32, 0x21, 0x23, 0x24, 0x2B, 0x34, 0x33, 0x43, 0x3B, 0x42, 0x4B, 0x3A,
