@@ -2526,7 +2526,11 @@ BIOS's own traffic at $D3E2 (power-on, menu, Axlon off saved, RESET, start
 again; 664 reads, 232 of them after the RESET) with no byte wrong. The menu
 was not worked with keys in the whole core.
 
-**The build:** not finished yet; no `.rbf` of v0.7 exists.
+**The build** (Quartus 25.1, seed 1, 45 min): 23,754 ALMs (57 %), 552 of 553
+RAM blocks, no negative slack; the SDRAM clock (pll c1) has 0.663 ns (v0.6
+1.162, v0.5 0.549), the HDMI clock 0.268. The first run died in synthesis by
+an internal error of Quartus (OPT, `opt_arm_carry.cpp` line 500); the same
+tree from a clean folder then went through.
 
 ## 19. The extra banks and the MMU (v0.6)
 
