@@ -645,10 +645,10 @@ Linux server, sixteen side by side, 183 s each, 167 s of it the preamble):
 | OS stays in | C3: the ROM's byte, not the RAM's 3C | |
 | BASIC stays in, Exp ANTIC Bank Stuck | as none | this program can't see them: the bench has a cartridge at $A000 and the program shows no picture |
 
-## Every RAM expansion (v0.9)
+## Every RAM expansion
 
-`run_core.py run --exp NAME` sets a RAM expansion of the menu (RAM XL, RAM
-800 or RAM Board; the names are `corecase.py`'s `EXPANSIONS`), `--weak` is
+`run_core.py run --exp NAME` sets a RAM expansion of the menu (RAM XL or
+RAM 800; the names are `corecase.py`'s `EXPANSIONS`), `--weak` is
 "Exp RAM Weak Power". `exp_probe.py` counts each of them twice: with the
 diag's own `xcount`, from its cartridge, and by our own bytes. Its program
 lies in the OS ROM's place, so nobody's ROM is needed.
@@ -660,8 +660,8 @@ python sim/core/run_core.py run --lean --backend llvm --machine 400800 --exp 128
 python sim/core/exp_probe.py check RUN 128k-axlon
 ```
 
-**The runs** (2026-12-29, 24 side by side, 13 minutes; the diag v0.16.39's
-cartridge). `X4` is Atari's four ("banks 5-8"), `NXB` the "EXP. RAM" count,
+**The runs** (the core's v0.9, 2026-12-29, 24 side by side, 13 minutes; the diag v0.16.39's
+cartridge, and in brackets what v0.16.41 counts where that differs). `X4` is Atari's four ("banks 5-8"), `NXB` the "EXP. RAM" count,
 "own" how many different memories our bytes find in the window, the main one
 included where the register can show it:
 
@@ -673,14 +673,18 @@ included where the register can show it:
 | 1mb | 4 | 60 | 65 |
 | 256k-rambo | 4 | 8 | 16 (12 and main RAM's four) |
 | 256k-newell | 4 | 8 | 13 |
-| 4mb-newell | 4 | 60 | 256 |
-| 4mb-axlon-xl | 0 | 0 | 256 |
+| 4mb-newell | 4 | 60 (251) | 256 |
+| 4mb-axlon-xl | 0 | 0 (255) | 256 |
 | 128k-axlon, 256k-axlon, 1mb-axlon | 0 | 7, 15, 63 | 8, 16, 64 |
-| 64k-mosaic | 0 | 0 | 4 |
-| 64k-claus | 0 | 0 | 2 |
-| 256k-byrd | 0 | 0 | 16 |
+| 64k-mosaic | 0 | 0 (4, of 4K) | 4 |
+| 64k-claus | 0 | 0 (1) | 2 |
+| 256k-byrd | 0 | 0 (15) | 16 |
 | 64k-claus with "Exp Bank Select Stuck" | 0 | 0 | 1 |
 | 576k-hias with it | 2 | 14 | 17 |
+
+The core's v0.10 (one RAM line, the diag v0.16.41), one a machine: 576k-hias
+4, 28, 33 in 0.2 s; 256k-byrd 0, 15, 16, at 0.218 s: that diag asks $CFFF's 255
+values before $D7FF, so give a 400/800 board 0.25.
 
 RAM 800's 4mb-axlon has no row: with 0.12 s and with 0.215 s the diag's walk of
 255 banks had not ended (give it 0.28). `tb_decoder_boards` has all its 256.

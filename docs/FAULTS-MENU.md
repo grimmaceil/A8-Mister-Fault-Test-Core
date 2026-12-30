@@ -104,15 +104,13 @@ The menu can have **one RAM fault and two chip faults** at a time. They
 share the data bit, so a stuck RAM bit and a flaky OS bit together are the
 same bit number. A faults file has no such limits.
 
-This core has no PokeyMax PSG options on its Audio page: Chip2 uses their
-place in the settings, and the PSGs stay at their defaults. The normal
-core keeps those options, and its settings file is a different one
-(`ATARI800.CFG`; this core's is `ATARI800_v90.CFG`), so a pick here
-changes nothing there. The older fault cores do share this one's
-settings file: if you save the settings with a Chip2 pick and then load
-one of them (20261219 or before), its PSG options come up changed. That
-does nothing while PokeyMax is Off/Mono; set them back on its Audio page
-if you use PokeyMax.
+This core has no PokeyMax PSG options on its Audio page: the RAM lines use
+their place in the settings (Chip2 did before v0.10), and the PSGs stay at
+their defaults. The normal core keeps those options, and its settings file
+is a different one (`ATARI800.CFG`; this core's is `ATARI800_v90.CFG`), so
+nothing set here changes anything there, or the other way round. The older
+fault cores do share this one's settings file: [what a saved RAM setting
+becomes](#a-saved-ram-setting).
 
 The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
@@ -120,13 +118,13 @@ along the bottom of the main page and the About page say `ATARI800 v260823
 faults v0.4` (v0.5 from the build with the Incognito board, v0.6 from the
 one with the extra banks' and the MMU's faults, v0.7 from the one whose
 Incognito starts with its extra RAM on, v0.8 from the one with "Exp" in the
-menu, v0.9 from the one with "RAM Board" and "Exp RAM Weak Power"): the
-MiSTer release the core
+menu, v0.9 from the one with more RAM boards and "Exp RAM Weak Power", v0.10
+from the one with all of them in one RAM line): the MiSTer release the core
 is based on, then the fault core's own version.
 
 ## The Incognito board
 
-Since v0.5 "RAM 800" on the Hardware & OS page has a seventh value,
+Since v0.5 "RAM 800" on the Hardware & OS page has one more value, its last,
 **Incognito**: the 800 with that memory and OS upgrade in it. It is not a
 fault. [The README](../README.md#the-incognito-board) says how to set it
 (you bring the board's 512K flash image and load it with "Incognito
@@ -236,49 +234,45 @@ $02 at $CFFF, Mosaic's bank 2, or port B $09 in its XL/XE map at 1088K.
 
 ### Every RAM expansion
 
-Machine XL/XE has **RAM XL** and Machine 400/800 has **RAM 800**, as in the
-normal core. Since v0.9 each has a second line under it, **RAM Board**. Set
-to None, the size above it counts. Set to a board, the board counts and the
-size above it does nothing. The two machines share the line's place in the
-settings: a value the other machine's list doesn't have is None. Every
-older saved RAM setting keeps its meaning. Like RAM XL, it takes effect at
-the next cold reset (F10).
+Machine XL/XE has **RAM XL** and Machine 400/800 has **RAM 800**: one line,
+with every size and board in it, by size (since v0.10). A pick takes effect
+at the next cold reset (F10). The tables are in the menu's order.
 
 The names say the size as the menu's others do: 256K(Rambo) is a machine
 with 256K in all; 64K(Claus) and 64K(Mosaic) are 48K and the board's 16K;
 the Axlon sizes and 256K(Byrd) are what the cards were sold as.
 
-**XL/XE.** All by port B with the window at $4000-$7FFF, except the last
-row. "Banks" is the extra ones, 16K each.
+**XL/XE.** All by port B with the window at $4000-$7FFF, except
+4MB(Axlon). "Banks" is the extra ones, 16K each.
 
-| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.39 counts |
+| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.41 counts |
 |---|---|---|---|---|
-| RAM XL 64K | 800XL, 65XE; a 600XL with a 1064 or any 64K upgrade | 0 | - | - |
+| 64K | 800XL, 65XE; a 600XL with a 1064 or any 64K upgrade | 0 | - | - |
 | 128K | 130XE; an 800XL or 65XE changed to be one | 4, bits 3-2; ANTIC apart (bit 5) | $EB | banks 5-8 |
+| 256K(Rambo) | ICD's Rambo XL: the 64K's chips changed for 256K. Its $83 $87 $8B $8F are main RAM's own four blocks | 12, bits 6 5 3 2 | $AB | 5-8 and 8 |
+| 256K(Newell) | Newell's 256K XL: the same with bit 5 upside down; ANTIC always in main RAM. *Not proven: what its main group ($A3-$AF) shows; taken here as the window shut* | 12 | $8B | 5-8 and 8 |
 | 320K(Compy) | Compy Shop 320K | 16, bits 7 6 3 2; ANTIC apart | $2B | 5-8 and 12 |
 | 320K(Rambo) | Rambo-type 320K; Ultimate 1MB, 1088XEL/XLD and an Incognito's XL/XE map set to 320K; Peterson's 320K (where ANTIC stays in main RAM: not so here) | 16, bits 6 5 3 2 | $8B | 5-8 and 12 |
 | 576K(Compy) | Compy Shop 576K; the Ultimate 1MB family at 576K | 32, bits 7 6 3 2 1; ANTIC apart | $25 | 5-8 and 28 |
 | 576K(Rambo) | Rambo-type 576K | 32, bits 6 5 3 2 1 | $85 | 5-8 and 28 |
+| 576K(Hias) | HIAS's 512K, Schmidt's, a Turbo Freezer 2011's RAM as a Rambo, Magna's (the last two with ANTIC in main RAM: not so here) | 32, bits 7 6 5 3 2 | $0B | 5-8 and 28 |
 | 1MB | 1088K boards; the Ultimate 1MB family at 1088K | 64, bits 7 6 5 3 2 1 | $05 | 5-8 and 60 |
-| **256K(Rambo)** | ICD's Rambo XL: the 64K's chips changed for 256K. Its $83 $87 $8B $8F are main RAM's own four blocks | 12, bits 6 5 3 2 | $AB | 5-8 and 8 |
-| **256K(Newell)** | Newell's 256K XL: the same with bit 5 upside down; ANTIC always in main RAM. *Not proven: what its main group ($A3-$AF) shows; taken here as the window shut* | 12 | $8B | 5-8 and 8 |
-| **4MB(Newell)** | Newell's 4 MB: all eight bits are the bank and the window is always open, for ANTIC too. The OS is then always in, BASIC and the self-test out | 256 | $02 | 5-8 and 60 (below) |
-| **576K(Hias)** | HIAS's 512K, Schmidt's, a Turbo Freezer 2011's RAM as a Rambo, Magna's (the last two with ANTIC in main RAM: not so here) | 32, bits 7 6 5 3 2 | $0B | 5-8 and 28 |
-| 4MB(Axlon) | an Axlon-type register in an XL/XE; Antonia set to Axlon (from its owners' forum) | 256, any write to $CFFF | $02 at $CFFF | none (below) |
+| 4MB(Axlon) | an Axlon-type register in an XL/XE; Antonia set to Axlon (from its owners' forum) | 256, any write to $CFFF | $02 at $CFFF | 255 |
+| 4MB(Newell) | Newell's 4 MB: all eight bits are the bank and the window is always open, for ANTIC too. The OS is then always in, BASIC and the self-test out | 256 | $02 | 5-8 and 251 |
 
 **400/800.** The register is written, never read.
 
-| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.39 counts |
+| Setting | Boards it is the same as, to a program | Banks | "Exp One Bank" is | The diag v0.16.41 counts |
 |---|---|---|---|---|
-| RAM 800 8K-48K | Atari's own boards; 32K and 48K from Mosaic, Intec, Tara, Tiny Tek, Newell; **Claus Buchholz's 48K** (a 400) | 0 | - | - |
+| 8K, 16K, 32K, 48K | Atari's own boards; 32K and 48K from Mosaic, Intec, Tara, Tiny Tek, Newell; **Claus Buchholz's 48K** (a 400) | 0 | - | - |
 | 52K | Newell 52K, Tiny Tek 52K, XTRA52: 4K more at $C000 | 0 | - | - |
-| **64K(Mosaic)** | one Mosaic 64K Select: 48K and four 4K banks at $C000-$CFFF. A write to $FFC0-$FFC3 picks one, by the address; any other write to $FFxx switches them off. Not there with a 16K OS | 4 of 4K | $FFC2 | none (below) |
-| **64K(Claus)** | Claus Buchholz's 48K with his extra 16K: any write to $D700-$D7FF, bit 0 = 1 shows it at $4000, 0 main RAM | 1 | it | none (below) |
-| **128K(Axlon)** | Axlon RAMDisk 128K; Newell's 128K | 8; $4000 is always one of them. A write to $CFC0-$CFFF or $0FC0-$0FFF, bits 2-0 | $02 | 7 (its bank 0 is `BANK 2`) |
-| **256K(Axlon)** | CCP RAMCard, Super Products SuperRAM, Magna Ramcharger 256K | 16, bits 3-0 | $02 | 15 |
-| **1MB(Axlon)** | 5cfab 1056K, Magna 1M | 64, bits 5-0 | $02 | 63 |
+| 64K(Claus) | Claus Buchholz's 48K with his extra 16K: any write to $D700-$D7FF, bit 0 = 1 shows it at $4000, 0 main RAM | 1 | it | 1 |
+| 64K(Mosaic) | one Mosaic 64K Select: 48K and four 4K banks at $C000-$CFFF. A write to $FFC0-$FFC3 picks one, by the address; any other write to $FFxx switches them off. Not there with a 16K OS | 4 of 4K | $FFC2 | 4 (of 4K) |
+| 128K(Axlon) | Axlon RAMDisk 128K; Newell's 128K | 8; $4000 is always one of them. A write to $CFC0-$CFFF or $0FC0-$0FFF, bits 2-0 | $02 | 7 (its bank 0 is `BANK 2`) |
+| 256K(Axlon) | CCP RAMCard, Super Products SuperRAM, Magna Ramcharger 256K | 16, bits 3-0 | $02 | 15 |
+| 256K(Byrd) | the Atari 800 Plus (Byrd): a write to $D7xx ($D7FF by custom), 0 main RAM, 1-15 its banks at $4000. *That these are data bits 3-0 is read from its description, not from a schematic* | 15 | $02 | 15 |
+| 1MB(Axlon) | 5cfab 1056K, Magna 1M | 64, bits 5-0 | $02 | 63 |
 | 4MB(Axlon) | 5cfab Mega 4 | 256, bits 7-0 | $02 | 255 |
-| **256K(Byrd)** | the Atari 800 Plus (Byrd): a write to $D7xx ($D7FF by custom), 0 main RAM, 1-15 its banks at $4000. *That these are data bits 3-0 is read from its description, not from a schematic* | 15 | $02 | none (below) |
 | Incognito | the Incognito, with its own BIOS ([above](#the-incognito-board)) | 64 | $02 | 64 |
 
 - **At power-on** a real Axlon's, Claus's and Byrd's register holds
@@ -291,11 +285,10 @@ row. "Banks" is the extra ones, 16K each.
   at 1: a Claus's bank is always in). "Exp Bank Window Open" and "Exp ANTIC
   Bank Stuck" are port B's, so XL/XE only; on 4MB(Newell) they are two more
   bank bits.
-- **Where the diag's count stops short.** v0.16.39 looks for port B's
-  banks on an XL/XE and for an Axlon's at $CFFF on a 400/800. It has no
-  look at $D7xx (Claus, Byrd: a plain 48K to it), at a Mosaic's banks at
-  $C000 or at $CFFF on an XL/XE. On 4MB(Newell) it finds 64 of the 256: it
-  only tries values that keep the OS in and open a 130XE's window.
+- **The diag's count** is v0.16.41's, which finds every bank there is; the
+  "5-8" are Atari's four. An older diag misses some: v0.16.39 finds none of
+  64K(Claus), 64K(Mosaic), 256K(Byrd) and an XL/XE's 4MB(Axlon), and 64 of
+  4MB(Newell)'s 256.
 - **Not here:** two or three Mosaic boards (up to 192K), the Axlon type at
   512K (1MB(Axlon) is the same but for the count), Newell's 1 Meg by its
   other two methods, and boards whose registers we found described nowhere.
@@ -305,6 +298,25 @@ row. "Banks" is the extra ones, 16K each.
   map is not ours to assume without the U1MB's own chip equations and
   flash), the 65C816 boards (Rapidus, Antonia's processor), VBXE's window
   as RAM, and freezers' memory under their own registers.
+
+#### A saved RAM setting
+
+The normal core's settings file is its own, so nothing changes there. The
+test cores v0.4 to v0.10 share one, and v0.10 keeps the RAM in a new place
+in it: four bits a line, which the old places don't have. **So pick the RAM
+once more and save.** Until then a file saved by an older test core reads:
+
+| Saved by v0.4 to v0.9 | v0.10 shows and runs |
+|---|---|
+| RAM XL, any size | 64K |
+| RAM 800, any size or Incognito | 8K |
+| v0.9's second line set to a board | RAM XL 64K; RAM 800 16K, 32K, 48K, 52K, 64K(Claus) or 64K(Mosaic) for its values 1 to 6 |
+| a Chip2 pick (number n in its list) | RAM XL's value n/2, rounded down; with n odd, RAM 800's is 8 further on |
+
+Every other option keeps its meaning. Back on an older test core, pick the
+RAM there again, and look at its Audio page's PSG options if it is older
+than Chip2. A value past the end of a list, which no menu can pick, is the
+first: 64K, or 8K.
 
 ### Exp RAM Weak Power
 
@@ -323,8 +335,8 @@ crash the machine, upset the picture, or spoil writes too.
   the same place.
 - **The added RAM** is the extra banks where a setting has them. On RAM 800
   32K, 48K and 52K, it is everything above the first 16K. On RAM 800 8K and
-  16K and RAM XL 64K there is none and the line does nothing. On a RAM
-  Board setting it is the board's banks alone, not the 48K under them.
+  16K and RAM XL 64K there is none and the line does nothing. On
+  64K(Claus) and up it is the board's banks alone, not the 48K under them.
 - **Why that rate:** the machine starts, since the OS reads that RAM only
   some thousand times. A RAM test reads 3 to 5 million bytes a minute, so it
   meets 12 to 20 wrong ones in a minute.

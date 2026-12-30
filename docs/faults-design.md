@@ -226,8 +226,9 @@ to upstream until v0.9 took it (20.2).
 
 **The second chip line (2026-12-24).** With no bit free, "Chip 2" takes
 106:102 from upstream's PokeyMax PSG options (99 to 106), in the faults
-build only: section 6. v0.9's "RAM Board" takes the other three, 101:99.
-**The test core has no status bit left.**
+build only: section 6. v0.9 put its RAM boards on the other three. **v0.10
+moved them all:** the RAM lines have 106:99, Chip2 120:116, RAM bank 15:13,
+Empty reads 36:35 (section 21). One bit is left in the test core, 37.
 
 ## 5. Where each fault goes
 
@@ -528,10 +529,10 @@ Fields, all 0 = no fault:
 | Status bits | Field | Values |
 |---|---|---|
 | 127:123 | Chip fault (OSD label "Chip") | 0 None; 1-3 OS $D800 / $E000 / $F000 chip out; 4-7 OS $C000 / $D800 / $E000 / $F000 bit flaky; 8 POKEY out; 9 POKEY RANDOM+T1 dead; 10 POKEY timer 4 dead; 11 PIA DDRs read FF; 12 PIA out; 13-14 PIA A0 pin at 0 / 1; 15-16 PIA A1 pin at 0 / 1; 17 GTIA collisions dead; 18 VCOUNT stuck at 0; 19 VCOUNT stuck at 200; 20 VCOUNT tops at 128; 21 Cart byte varies; 22-23 PIA A1 at 0 / 1 from 30s (section 14, answer 6); 24 ANTIC not there; 25 GTIA not there (the scout's part 1, 17.3); 26-31 spare |
-| 106:102 | Second chip fault (OSD label "Chip2") | the same codes as 127:123 |
+| 120:116 | Second chip fault (OSD label "Chip2") | the same codes as 127:123 |
 | 122:121 | RAM fault | None, Bit stuck at 0, Bit stuck at 1, Bank missing |
-| 120:118 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
-| 117:116 | Empty reads | Like hardware, Last bus byte, $FF, Random |
+| 15:13 | RAM bank | All, 1 $0000-$3FFF, 2 $4000-$7FFF, 3 $8000-$BFFF, 4 $C000-$FFFF (5-7 unused, taken as All) |
+| 36:35 | Empty reads | Like hardware, Last bus byte, $FF, Random |
 | 109:107 | Data bit | D0 to D7: the stuck RAM bit, and the flaky OS bit |
 
 Chip codes 1 to 25 are a fault and 26 to 31 are None (1 to 23 and 24 to
@@ -552,7 +553,8 @@ options).**
 - **The bits.** The page's 15 were all used, so its five come from options
   this core doesn't need: the PokeyMax PSGs' (106:99; the diag's set-up is
   PokeyMax Off/Mono, where they are greyed out). It takes 106:102, next to
-  the data bit; 101:99 are "RAM Board"'s since v0.9 (20.1). With the macro, `Atari800.sv` leaves
+  the data bit (since v0.10 it has 120:116, and 106:99 are the RAM lines':
+  section 21). With the macro, `Atari800.sv` leaves
   the five PSG entries out of CONF_STR and ties their signals to what
   status 0 gives, so an old saved setting can't act. Without the macro the
   source is as it was. The settings file is this core's own
@@ -567,7 +569,7 @@ options).**
   part bits, `F_OS_FLAKY_AT`, are then ORed: the data bit is shared, so
   two flaky picks are both parts flaky in that bit. A file is merged after
   this, by 16.5's rules, with the two lines as "the menu".
-- **Around it.** The clear at core load zeroes 106:102 too, `fault_ok`
+- **Around it.** The clear at core load zeroes its bits too, `fault_ok`
   waits for them, and masks E and F follow either line.
 - **The label.** "Chip2" with v0.8's 21-character "Exp Bank Select Stuck"
   is 27 columns: whole, but without the space after the colon (FR11,
@@ -596,11 +598,11 @@ commas or semicolons inside a label):
 	"P6FC1,FLT,Load faults;",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
+	"hDP6O[15:13],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there;",
-	"P6O[106:102],Chip2,<the same options, word for word>;",
+	"P6O[120:116],Chip2,<the same options, word for word>;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
-	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+	"hFP6O[36:35],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ```
 
 The `FC1` line and the `I` entry are Part B's (`Atari800.sv:209`, `:227`;
@@ -701,7 +703,7 @@ fault_file fault_file(.CLK(clk_sys), .ARESET(areset), .DOWNLOAD(ioctl_download &
 	.WR(ioctl_wr), .DATA(ioctl_dout), .FILE_FAULTS(ffile_faults), .INFO_REQ(finfo_req), .INFO(finfo));
 fault_config fault_config(.CLK(clk_sys), .ARESET(areset), .STATUS(status), .CONFIG(fault_cfg),
 	.STATUS_IN(fstatus_in), .STATUS_SET(fstatus_set), .MENU_MASK(fmask),
-	.FILE_FAULTS(ffile_faults), .XE(~menu_mode800 & (status[15:13] == 3'd1)), .AUDIO_MUTE(faudio_mute));
+	.FILE_FAULTS(ffile_faults), .XE(~menu_mode800 & (menu_ram == 4'd1)), .AUDIO_MUTE(faudio_mute));
 // atari800top: .FAULT_CONFIG(fault_cfg)
 ```
 
@@ -735,11 +737,11 @@ What `fault_config` does:
   `user_io_init` holds status bit 0 high while it sends the saved
   settings, then drops it. At that first fall the block raises
   `status_set` for one clock, and `hps_io` takes `status_in`: the status
-  with bits 127:116 and 109:102 zeroed. Main_MiSTer writes it back, so the
+  with the fault fields (127:116, 109:107, 36:35, 15:13 and 1) zeroed. Main_MiSTer writes it back, so the
   page reads None. A later pulse of bit 0 (the OSD's "Reset (Detach All)")
   clears nothing.
-- **`fault_ok`** (ruling FR9) rises once the slot fields, bits 127:121
-  and 106:102, have read zero for `SETTLE_CLKS` clocks in a row after that clear was
+- **`fault_ok`** (ruling FR9) rises once the slot fields, bits 127:116
+  and 1, have read zero for `SETTLE_CLKS` clocks in a row after that clear was
   asked for, and then stays 1. The default is 2^20 clocks: 36.6 ms at
   28.636 MHz. Any slot bit at 1 restarts the count. The wait is for an MGL
   `<option>`: there Main_MiSTer sends the status with bit 0 already 0 and
@@ -1446,7 +1448,9 @@ After each rebase:
 
 1. The status bits: list every `O[...]`, `R[...]` and `status[...]` outside
    the faults blocks (skipping `R[7:0]`, the video mixer's) and check that
-   1, 107-109 and 116-127 are still free, that menu mask bits D-F are free,
+   1, 107-109 and 116-127 are still free, that 13-15, 35-37 and 99-106 are
+   still its RAM and PSG options alone (this core's RAM lines, RAM bank and
+   Empty reads lie there), that menu mask bits D-F are free,
    and that upstream has no `v` entry with our number. If upstream took a
    bit, move the fault fields: only the faults core's own settings file is
    affected.
@@ -2362,7 +2366,7 @@ Incognito board. The user's guide is the README's "The Incognito board".
 | `atari800core.vhd` | `POWER_RESET` to the decoder |
 | `atari800core_simple_sdram.vhd` | the RESET key (RNMI) also resets the core while `incog` |
 | `ultime.vhdl` | the clock chip wakes with 16 settings bytes at $20-$2F (Axlon off until v0.6, on from v0.7: 18.6) and a date; a Sunday from the MiSTer (0) is stored as 7 |
-| `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5. Normal core only: a saved RAM 800 value 6 is latched as 7 (both builds share the "ATARI800" settings file; 6 and 7 were the same `when others` 800), so `incog` and the RESET line can't be reached there |
+| `Atari800.sv` | test core only: the menu value, "Incognito flash" (menu index 3, TurboFreezer's) to SDRAM $1000000; version v0.5. Normal core only: RAM 800 value 6, which its menu hasn't, is latched as 7 (6 and 7 were the same `when others` 800), so `incog` and the RESET line can't be reached there |
 
 - **The installation's wires,** which a real board needs besides its slots:
 
@@ -2767,16 +2771,12 @@ its banks and register.
   shut, ANTIC read the self-test ROM at $5000-$57FF in the banks with bit 7
   at 0, and the CPU the other way round. The self-test now needs both
   switches off (`extended_self_test <= portb(4) and portb(5)`).
-- **`ram_board`**, three bits into the decoder, 000 none. A board is a row
-  in the same `case` as the sizes, by the same `extended_bank`; the $D7xx
+- **In the decoder** (one setting with the sizes since v0.10: section 21) a board
+  is a row in the same `case` as the sizes, by the same `extended_bank`; the $D7xx
   and Mosaic registers are the Axlon's eight flip-flops with another
   address rule. So "Exp One Bank" is SDRAM bank 6 on every row (EB2).
-- **A second line, not longer lists.** RAM XL's three bits are full, RAM
-  800's have one value left, and Main_MiSTer takes one range of bits a line.
-  Moving them would have changed what a saved setting means. So the boards
-  got a line of their own on 101:99, under both; None is 0, which is what
-  every saved file of v0.4 on has there. A value past the machine's list is
-  None, as the OSD shows it.
+- **A second line, not longer lists,** was v0.9's menu, to keep every saved
+  setting's meaning. It was wrong: a machine has one RAM. Section 21.
 - **Not taken:** the lists end where the documents do. What is inferred is
   marked in the user's table (Newell 256K's main group; Byrd's data bits).
 
@@ -2826,3 +2826,53 @@ is 0.240. 0 errors, no critical warning. The `.rbf`: 4,205,784 bytes, md5
 `docs/` only. Not yet run on a MiSTer. The macro-off revision: analysis and
 elaboration only, 0 errors. It shares the decoder, so it has the Compy
 self-test cure too, and nothing else of this section.
+
+## 21. One RAM line a machine (v0.10)
+
+Mike, 2026-12-30, on v0.9's menu: "Why did you create a second entry for
+ram? The menus now allow two ram expansions. Does that make any sense?" It
+does not. RAM XL and RAM 800 each list every size and board, by size, and
+the second line is gone.
+
+- **The bits.** 13 values need four bits in a row (Main_MiSTer takes one
+  range a line), and neither 15:13 nor 37:35 has a neighbour that isn't
+  another option's. So RAM 800 is 102:99 and RAM XL 106:103, the PSG
+  options' place, and three fault fields moved: Chip2 to 120:116, RAM bank to
+  15:13, Empty reads to 36:35. Faults are cleared at core load, so what an
+  old file has there is never acted on; no option but the RAM changes its
+  meaning. Bit 37 is spare.
+- **Saved settings.** Main_MiSTer names the file by the core's name and the
+  `v` entry: `ATARI800_v90.CFG` here, `ATARI800.CFG` for the normal core.
+  Neither reads the other's. An older test core's file has nothing in the
+  new places (its second RAM line and Chip2 aside), so it reads 64K and 8K
+  and the RAM is picked once more: the table is in `FAULTS-MENU.md`, "A
+  saved RAM setting". A translation at load would need a bit to say it was
+  done, and logic kept for one start.
+- **From the list to the decoder.** `RAM_XL` and `RAM_800` in `Atari800.sv`
+  turn a line's value into the one `ram_select`, now four bits: 0 to 7 are
+  upstream's sizes, so the normal core ties bit 3 to 0 and the boards fold
+  away; 8 up are the boards. A list can be put in another order there
+  without touching the decoder. A value past the list is the first size.
+- **Less logic:** `ram_board` is gone from the four levels it passed, with
+  each "and no board" beside a compare (the Incognito's enable, its RESET
+  and HALT, the weak supply's plain RAM, the 130XE), and the decoder has one
+  `case` a machine for two.
+
+| Check | Says |
+|---|---|
+| `check_static.py ram` | all 16 values of both lines: the name in the menu, the code in the table (and in `mister_glue.vhd`'s), and that `tb_decoder_boards` proves that board under that code. Two entries swapped, in either table, or a bench set under another code, fail it |
+| `tb_mister_glue` | the same 32 values through the latch, clocked; v0.9's saved settings; the 130XE |
+| `tb_fault_config` | the fields' new places, the clear, and that it passes every other bit |
+| `tb_decoder_boards`, `tb_decoder_same`, `tb_decoder_incog` | the boards as in v0.9; the sizes against the old decoder clock by clock |
+| the whole core | one board a machine, and "Exp One Bank" (RAM bank's new bits): 576K(Hias) 4 + 28 banks, 256K(Byrd) 15, by the diag v0.16.41's count and by our own bytes (33 and 16); `xram_probe.py x1-stuck0-d3` |
+
+### 21.1 The build
+
+Quartus 25.1 at `47f2bd6`, seed 2, 44 min: 23,422 ALMs (56 %; v0.9 23,493),
+28,700 registers, 4,809,730 memory bits and 552 of 553 RAM blocks as in
+v0.9, 72 DSPs. No negative slack: the SDRAM clock (pll c1) has 0.775 ns,
+`clk_sys` (pll c0) 4.132, the HDMI clock 0.225, the smallest hold is 0.242. 0
+errors, no critical warning. The `.rbf`: 4,209,792 bytes, md5
+`d84c7ced2fdccbc26cdf60a7a4420f93`. The commits after it change `docs/` and
+`sim/core/README.md` only. Not yet run on a MiSTer. The macro-off revision:
+analysis and elaboration only, 0 errors.

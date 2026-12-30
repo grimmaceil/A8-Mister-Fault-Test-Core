@@ -68,11 +68,11 @@ the machine, RAM and video once and use "Save settings".
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
 the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version. (The sources are at v0.8:
+fork is based on, then the fork's own version. (The sources are at v0.10:
 v0.5 added the Incognito board below, v0.6 the faults in a RAM expansion's
 banks and on the MMU's lines, v0.7 starts the Incognito with its extra RAM
-on, v0.8 marks the RAM expansion's faults "Exp" in the menu.
-The release here is still v0.4.)
+on, v0.8 marks the RAM expansion's faults "Exp" in the menu, v0.9 added RAM
+boards and the weak supply, v0.10 has one RAM line a machine. The release here is still v0.4.)
 
 ## The Faults page
 
@@ -96,8 +96,8 @@ The last page in the main menu is "Faults". Its options:
 - **"Exp" marks a fault of a RAM expansion** (from v0.8): its banks, or the
   logic that selects them. Every other fault is the machine's own.
 - The menu can have one RAM fault and two chip faults at a time: Chip and
-  Chip2 both apply. This core has no PokeyMax PSG options, whose place in
-  the settings Chip2 uses.
+  Chip2 both apply. This core has no PokeyMax PSG options: the RAM lines
+  use their place in the settings.
   "RAM bank", "Data bit" and "Empty reads" show only when a pick uses
   them.
 - **A pick takes effect at the next cold reset (F10).** On an XL/XE the
@@ -110,11 +110,12 @@ The last page in the main menu is "Faults". Its options:
 - To end a menu fault: set RAM fault, Chip and Chip2 to None and press
   F10.
 
-**RAM expansions.** From v0.9 the Hardware & OS page has a line "RAM Board"
-under RAM XL and RAM 800, with the popular boards those two lack: 256K(Rambo),
-256K(Newell), 4MB(Newell) and 576K(Hias) on an XL/XE; 64K(Mosaic),
-64K(Claus), 128K, 256K and 1MB(Axlon) and 256K(Byrd) on a 400/800. While it
-is None the size above it counts, as ever.
+**RAM expansions.** The machine's one RAM line on the Hardware & OS page, RAM
+XL or RAM 800, lists every size and board, by size (v0.10), with the popular
+boards the normal core lacks: 256K(Rambo), 256K(Newell), 576K(Hias) and
+4MB(Newell) on an XL/XE; 64K(Claus), 64K(Mosaic), 128K, 256K and 1MB(Axlon)
+and 256K(Byrd) on a 400/800. **Coming from an older test core, pick the RAM
+once more and save:** the lines have a new place in the settings file.
 [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md#every-ram-expansion) has every
 setting: the real boards it stands for, its banks, and which faults act.
 
@@ -251,10 +252,8 @@ through $CFFF, and none with v0.6's.
   is compared with its old self clock by clock (`tb_decoder_same`).
 - The TurboFreezer has no load line in the test core: "Incognito flash" has
   its place. The normal core keeps it.
-- The normal core has no Incognito. Both cores keep their settings in one
-  file, so a saved "RAM 800 = Incognito" reaches it: there it is the
-  plain 800 that value always was, the menu showing no
-  value until one is picked.
+- The normal core has no Incognito, and its settings are a file of their
+  own, so a saved "RAM 800 = Incognito" never reaches it.
 
 **What is modelled** is the board's CPLD, logic version **JED 2.0** (the
 maker's file `Incognito_031021.jed`), written from the chip's decoded
@@ -317,7 +316,8 @@ Incognito board, and v0.6, the extra banks' and the MMU's faults
 (`docs/faults-design.md`, section 19), are not covered by it either, nor is
 v0.7, the Incognito's extra RAM on from the start (section 18.6). v0.8
 changes the menu's words only (section 19.7). v0.9, more RAM boards and the
-weak supply, is section 20. None of these is in the script.
+weak supply, is section 20; v0.10, one RAM line a machine, section 21. None
+of these is in the script.
 
 ## Building
 
@@ -354,8 +354,8 @@ Build 1129) with Cyclone V support. `docs/faults-design.md`, section
 **Versions.** Upstream's release number stays as it is until newer upstream
 code is merged in. The fork's own version comes after it and goes up by one
 with each fault build. The `V` line of `Atari800.sv` has both, `v260823
-faults v0.9`, and the core's menu shows it. The `.rbf`'s name has the fork's
-own alone, `Atari800_Faults_v0.9.rbf`, so that the MiSTer's core list tells
+faults v0.10`, and the core's menu shows it. The `.rbf`'s name has the fork's
+own alone, `Atari800_Faults_v0.10.rbf`, so that the MiSTer's core list tells
 the builds apart: the list hides a date in a name (it cuts at the first
 `_20`). The builds before v0.4 have dates as names; `20261224` was the third.
 
