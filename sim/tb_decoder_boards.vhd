@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------
--- tb_decoder_boards.vhd: every RAM setting of the menu (RAM XL, RAM 800,
--- RAM Board) against its real board's documented banking, in the address
+-- tb_decoder_boards.vhd: every RAM setting of the menu (RAM XL, RAM
+-- 800) against its real board's documented banking, in the address
 -- decoder with a memory that keeps bytes.
 --
 -- Derived from Mark Watson's Atari800 core ((c) 2013 mark watson) and
@@ -44,7 +44,7 @@ architecture sim of tb_decoder_boards is
 	signal cpu_f, antic_f, wr_n : std_logic := '0';
 	signal cpu_d, portb, fpb : std_logic_vector(7 downto 0) := x"00";
 	signal m800, m16k : std_logic := '0';
-	signal ram, board : std_logic_vector(2 downto 0) := "000";
+	signal ram : std_logic_vector(3 downto 0) := "0000";
 	signal rdy_c, rdy_a, sd_req, sd_we, sd_done : std_logic := '0';
 	signal sd_a : std_logic_vector(24 downto 0);
 	signal sd_q, md, wd : std_logic_vector(31 downto 0) := (others => '0');
@@ -56,22 +56,22 @@ architecture sim of tb_decoder_boards is
 
 	constant MAIN : natural := 1;                                      -- $4000-$7FFF of the main 64K is SDRAM bank 1
 
-	-- the settings: machine, the menu line's value, RAM Board's, the extra banks, how many with a bank select stuck,
+	-- the settings: machine, ram_select (check_static.py ram: which menu value it is), the extra banks, how many with a bank select stuck,
 	-- the register's value that is "Exp One Bank"
 	type kind_t is (K128, C320, R320, C576, R576, M1, AXXL, R256, N256, N4, H576, AX800, A128, A256, A1M, MOS, CLA, BYR);
 	type set_t is record
-		k : kind_t; m800 : std_logic; ram, board : natural; banks, stuck, third : natural;
+		k : kind_t; m800 : std_logic; ram : natural; banks, stuck, third : natural;
 	end record;
 	type sets_t is array (natural range <>) of set_t;
 	constant SETS : sets_t := (
-		(K128,  '0', 1, 0,   4,   2, 16#EB#), (C320,  '0', 2, 0,  16,   8, 16#2B#), (R320,  '0', 3, 0,  16,   8, 16#8B#),
-		(C576,  '0', 4, 0,  32,  16, 16#25#), (R576,  '0', 5, 0,  32,  16, 16#85#), (M1,    '0', 6, 0,  64,  32, 16#05#),
-		(AXXL,  '0', 7, 0, 256, 128, 2),
-		(R256,  '0', 0, 1,  12,   6, 16#AB#), (N256,  '0', 0, 2,  12,   6, 16#8B#), (N4,    '0', 0, 3, 256, 128, 2),
-		(H576,  '0', 0, 4,  32,  16, 16#0B#),
-		(AX800, '1', 5, 0, 256, 128, 2),      (MOS,   '1', 0, 1,   4,   2, 2),      (CLA,   '1', 0, 2,   1,   1, 1),
-		(A128,  '1', 0, 3,   8,   4, 2),      (A256,  '1', 0, 4,  16,   8, 2),      (A1M,   '1', 0, 5,  64,  32, 2),
-		(BYR,   '1', 0, 6,  15,   8, 2));     -- (Byrd's select bit 2 stuck: values 4-7 and 12-15, no main RAM)
+		(K128,  '0',  1,   4,   2, 16#EB#), (C320,  '0',  2,  16,   8, 16#2B#), (R320,  '0',  3,  16,   8, 16#8B#),
+		(C576,  '0',  4,  32,  16, 16#25#), (R576,  '0',  5,  32,  16, 16#85#), (M1,    '0',  6,  64,  32, 16#05#),
+		(AXXL,  '0',  7, 256, 128, 2),
+		(R256,  '0',  9,  12,   6, 16#AB#), (N256,  '0', 10,  12,   6, 16#8B#), (N4,    '0', 11, 256, 128, 2),
+		(H576,  '0', 12,  32,  16, 16#0B#),
+		(AX800, '1',  5, 256, 128, 2),      (MOS,   '1',  9,   4,   2, 2),      (CLA,   '1', 10,   1,   1, 1),
+		(A128,  '1', 11,   8,   4, 2),      (A256,  '1', 12,  16,   8, 2),      (A1M,   '1', 13,  64,  32, 2),
+		(BYR,   '1', 14,  15,   8, 2));     -- (Byrd's select bit 2 stuck: values 4-7 and 12-15, no main RAM)
 
 	-- the SDRAM bank at $4000 (MOS: at $C000) for register value v: 4 + the board's bank number, or the main bank
 	function bank_of(k : kind_t; v : natural; antic : boolean) return natural is
@@ -130,7 +130,7 @@ begin
 		PBI_DATA => x"03", ULTIME_DATA => x"04", PBI_TAKEOVER => '0', PBI_RELEASE => '0',
 		RAM_REQUEST_COMPLETE => '0', ROM_REQUEST_COMPLETE => '0', PBI_REQUEST_COMPLETE => '0',
 		PORTB => portb, reset_n => reset_n, rom_in_ram => '1', atari800mode => m800, atari800mode_16k => m16k,
-		cart_select => x"00", cart2_select => x"00", ram_select => ram, ram_board => board, CART_RD5 => '0', PBI_MPD_N => '1',
+		cart_select => x"00", cart2_select => x"00", ram_select => ram, CART_RD5 => '0', PBI_MPD_N => '1',
 		MEMORY_DATA => md, READ_SOURCE => src, READ_XRAM => xr, FAULT_PB => fpb,
 		MEMORY_READY_ANTIC => rdy_a, MEMORY_READY_CPU => rdy_c,
 		SDRAM_ADDR => sd_a, SDRAM_WRITE_EN => sd_we, SDRAM_REQUEST => sd_req, SDRAM_REQUEST_COMPLETE => sd_done,
@@ -217,7 +217,7 @@ begin
 		procedure init(x : set_t) is
 		begin
 			s := x;
-			m800 <= s.m800; m16k <= '0'; ram <= std_logic_vector(to_unsigned(s.ram, 3)); board <= std_logic_vector(to_unsigned(s.board, 3));
+			m800 <= s.m800; m16k <= '0'; ram <= std_logic_vector(to_unsigned(s.ram, 4));
 			portb <= x"FF"; fpb <= x"00"; reset_n <= '0';
 			wait until rising_edge(clk); wait until rising_edge(clk);
 			reset_n <= '1';
@@ -336,7 +336,7 @@ begin
 
 		-- a memory board on a 400/800: "10" on its RAM above 16K; none with 8K, 16K, an XL's 64K
 		for r in 0 to 4 loop
-			init((AX800, '1', r, 0, 0, 0, 0));
+			init((AX800, '1', r, 0, 0, 0));
 			for a in 0 to 3 loop
 				peek(a * 16#4000#);
 				assert (qx = "10") = (r >= 2 and a > 0 and qs = "001")
@@ -344,7 +344,7 @@ begin
 			end loop;
 			peek(16#D000#); assert qx = "00" report "memory board: GTIA tagged" severity error;
 		end loop;
-		init((K128, '0', 0, 0, 0, 0, 0)); peek(16#4000#); assert qx = "00" report "an XL's 64K tagged" severity error;
+		init((K128, '0', 0, 0, 0, 0)); peek(16#4000#); assert qx = "00" report "an XL's 64K tagged" severity error;
 
 		report "tb_decoder_boards: PASS";
 		running <= false;

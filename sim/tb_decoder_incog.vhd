@@ -47,7 +47,7 @@ architecture sim of tb_decoder_incog is
 	signal CPU_FETCH   : std_logic := '0';
 	signal CPU_WRITE_N : std_logic := '1';
 	signal CPU_DATA    : std_logic_vector(7 downto 0) := x"00";
-	signal ram_select  : std_logic_vector(2 downto 0) := "110";   -- RAM 800 = Incognito
+	signal ram_select  : std_logic_vector(3 downto 0) := "0110";   -- RAM 800 = Incognito
 	signal cart_select : std_logic_vector(7 downto 0) := x"00";
 
 	signal SDRAM_REQUEST, SDRAM_WRITE_EN, MEMORY_READY_CPU, ULTIME_WR, PIA_RD, PIA_WR, GTIA_WR : std_logic;
@@ -545,7 +545,7 @@ begin
 
 		-- an Axlon card in the plain 800 (RAM 800 = 4MB(Axlon)): bank n of the card is SDRAM bank 4 + n
 		reset("axlon_800");
-		ram_select <= "101";
+		ram_select <= "0101";
 		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
 		w(x"CFFF", x"00");
 		mem(x"4123", x"0010123", SRC_OTHER);
@@ -576,7 +576,7 @@ begin
 		-- and on an XL/XE (RAM XL = 4MB(Axlon)): the register at $CFFF while the OS is in, the same bit held
 		reset("axlon_xl");
 		m800 <= '0';
-		ram_select <= "111";
+		ram_select <= "0111";
 		PORTB <= x"FF";
 		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
 		w(x"CFFF", x"02");
@@ -596,7 +596,7 @@ begin
 
 		-- the control: another RAM size is the plain 800 again
 		reset("incognito_off");
-		ram_select <= "011";
+		ram_select <= "0011";
 		for i in 1 to 4 loop wait until rising_edge(clk); end loop;
 		mem(x"E000", x"070A000", SRC_OSROM);
 		none(x"C000");

@@ -14,9 +14,9 @@
 -- Notation ($ = hex):
 --   fields_a(chip, ram, bank, dbit, empty)  the brief's fields(): sets the
 --                  five fault fields of dut_a's STATUS (127:123, 122:121,
---                  120:118, 109:107, 117:116); fields_b to fields_d the
+--                  15:13, 109:107, 36:35); fields_b to fields_d the
 --                  same for dut_b to dut_d
---   chip2_a(c)     dut_a's second chip slot, "Chip2" (106:102) (chip2_e
+--   chip2_a(c)     dut_a's second chip slot, "Chip2" (120:116) (chip2_e
 --                  the same for dut_e); fields_x leaves it as it is
 --   bit_a(i, v)    dut_a's STATUS(i) <= v (bit_b to bit_d the same)
 --   edges          the rising edges of STATUS_SET as hps_io sees them: a
@@ -28,7 +28,7 @@
 --                  so far, and STATUS_SET '1' for n clocks so far (one
 --                  per edge); chk_b, chk_c, chk_d the same
 --   SETTLE         every instance's SETTLE_CLKS: fault_ok rises once the
---                  slot fields (127:121, 106:102) have read zero for SETTLE clocks
+--                  slot fields (127:116) have read zero for SETTLE clocks
 --                  in a row in state 2 (ruling FR9)
 -- dut_a runs the load sequence case after case; dut_b runs no_saved_fault.
 -- dut_c (an addition to the brief) runs hps_send_order, Main_MiSTer's own
@@ -171,10 +171,10 @@ architecture sim of tb_fault_config is
 		return s;
 	end bin;
 
-	-- a fault field's bit: 127:116, 109:107 or 106:102
+	-- a fault field's bit: 127:116, 109:107, 36:35 or 15:13
 	function is_field(i : natural) return boolean is
 	begin
-		return i >= 116 or (i >= 102 and i <= 109);
+		return i >= 116 or (i >= 107 and i <= 109) or i = 35 or i = 36 or (i >= 13 and i <= 15);
 	end is_field;
 
 	constant NO_FAULTS : fault_vec := (others => '0');
@@ -214,19 +214,21 @@ architecture sim of tb_fault_config is
 	end file_byte;
 
 	-- the 16-bit menu config (make_config's layout) for STATUS field bit i
-	-- alone: 127:118 -> 15:6, 117:116 -> 2:1, 109:107 -> 5:3, and "Chip2"
-	-- as "Chip", 106:102 -> 15:11
+	-- alone: 127:121 -> 15:9, 15:13 -> 8:6, 109:107 -> 5:3, 36:35 -> 2:1,
+	-- and "Chip2" as "Chip", 120:116 -> 15:11
 	function config_bit(i : natural) return std_logic_vector is
 		variable v : std_logic_vector(15 downto 0) := x"0000";
 	begin
-		if i >= 118 then
+		if i >= 121 then
 			v(i - 112) := '1';
 		elsif i >= 116 then
-			v(i - 115) := '1';
-		elsif i <= 106 then
-			v(i - 91) := '1';
-		else
+			v(i - 105) := '1';
+		elsif i >= 107 then
 			v(i - 104) := '1';
+		elsif i >= 35 then
+			v(i - 34) := '1';
+		else
+			v(i - 7) := '1';
 		end if;
 		return v;
 	end config_bit;
@@ -459,8 +461,8 @@ begin
 		begin
 			v(127 downto 123) := std_logic_vector(to_unsigned(chip, 5));
 			v(122 downto 121) := std_logic_vector(to_unsigned(ram, 2));
-			v(120 downto 118) := std_logic_vector(to_unsigned(bank, 3));
-			v(117 downto 116) := std_logic_vector(to_unsigned(empty, 2));
+			v(15 downto 13) := std_logic_vector(to_unsigned(bank, 3));
+			v(36 downto 35) := std_logic_vector(to_unsigned(empty, 2));
 			v(109 downto 107) := std_logic_vector(to_unsigned(dbit, 3));
 		end set_fields;
 
@@ -484,7 +486,7 @@ begin
 
 		procedure chip2_a(chip : natural) is
 		begin
-			sa(106 downto 102) := std_logic_vector(to_unsigned(chip, 5));
+			sa(120 downto 116) := std_logic_vector(to_unsigned(chip, 5));
 			status_a <= sa;
 		end chip2_a;
 
@@ -575,7 +577,7 @@ begin
 
 		procedure chip2_e(chip : natural) is
 		begin
-			se(106 downto 102) := std_logic_vector(to_unsigned(chip, 5));
+			se(120 downto 116) := std_logic_vector(to_unsigned(chip, 5));
 			status_e <= se;
 		end chip2_e;
 
@@ -662,13 +664,10 @@ begin
 		-- equal to STATUS in that clock
 		procedure chk_req(dut : string; req, st : std_logic_vector(127 downto 0)) is
 		begin
-			assert req(127 downto 116) = x"000" and req(109 downto 102) = x"00"
-				report cname.all & ": " & dut & " STATUS_IN fields not zeroed: 127:116 " & bin(req(127 downto 116))
-				       & ", 109:102 " & bin(req(109 downto 102))
-				severity error;
-			assert req(1) = '0' report cname.all & ": " & dut & " STATUS_IN(1), the weak power, not zeroed" severity error;
 			for i in 0 to 127 loop
-				if not is_field(i) and i /= 1 then
+				if is_field(i) or i = 1 then
+					assert req(i) = '0' report cname.all & ": " & dut & " STATUS_IN(" & integer'image(i) & "), a fault's, not zeroed" severity error;
+				else
 					assert req(i) = st(i)
 						report cname.all & ": " & dut & " STATUS_IN(" & integer'image(i) & ") "
 						       & std_logic'image(req(i)) & " /= STATUS(" & integer'image(i) & ") "
@@ -889,13 +888,13 @@ begin
 
 		---------------------------------------------------------------
 		-- (addition) dut_c, continued (FR9): one slot bit still '1' (each
-		-- of 127:121 and 106:102 in turn, and bit 1, the weak power) keeps fault_ok '0' however long it stays;
+		-- of 127:116 in turn, and bit 1, the weak power) keeps fault_ok '0' however long it stays;
 		-- the other fields, all 1s here, play no part
 		start_case("fault_ok_waits_for_the_slots");
 		for i in 1 to 127 loop
-			if i = 1 or (i >= 102 and i <= 106) or i >= 121 then
+			if i = 1 or i >= 116 then
 				fields_c(0, 0, 7, 7, 3);
-				sc(106 downto 102) := "00000"; sc(1) := '0';
+				sc(120 downto 116) := "00000"; sc(1) := '0';
 				bit_c(i, '1');
 				clocks(SETTLE + 2);
 				areset_c <= '1';
@@ -904,7 +903,7 @@ begin
 				chk_c(NO_FAULTS, 1);
 			end if;
 		end loop;
-		sc(106 downto 102) := "00000";
+		sc(120 downto 116) := "00000";
 		-- the slots zero and the other fields left at 1s: fault_ok after
 		-- SETTLE clocks, and the latch takes the fields as they are
 		fields_c(0, 0, 7, 7, 3);
@@ -936,8 +935,8 @@ begin
 		start_case("latch_each_bit");
 		for i in 0 to 127 loop
 			if is_field(i) then
-				sc(106 downto 102) := "00000";
-				if (i >= 118 and i <= 120) or (i >= 107 and i <= 109) then
+				sc(120 downto 116) := "00000";
+				if (i >= 13 and i <= 15) or (i >= 107 and i <= 109) then
 					base := make_config(0, RAM_STUCK0, 0, 0, 0);
 					fields_c(0, RAM_STUCK0, 0, 0, 0);
 				else
@@ -964,7 +963,7 @@ begin
 		-- v0.9: bit 1 is B_WEAK_POWER, alone and beside another pick of the same byte
 		start_case("weak_power");
 		fields_c(0, 0, 0, 0, 0);
-		sc(106 downto 102) := "00000";
+		sc(120 downto 116) := "00000";
 		for i in 0 to 1 loop
 			if i = 1 then fields_c(24, 0, 0, 0, 0); end if;     -- ANTIC not there: F_FLAGS1 bit 0
 			bit_c(1, '1');
@@ -1108,7 +1107,7 @@ begin
 		chk_e(menu_e, 1);          -- the menu alone: its RAM group and its "Empty reads" count again
 
 		---------------------------------------------------------------
-		-- Task C2: "Chip2" (106:102), the same codes as "Chip"
+		-- Task C2: "Chip2" (120:116), the same codes as "Chip"
 		start_case("second_chip");
 		-- each code on line 2 alone = the same code on line 1 alone, with
 		-- the RAM slot, the data bit and "Empty reads" beside it; and the

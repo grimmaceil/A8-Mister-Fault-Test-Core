@@ -233,11 +233,11 @@ bits  (Task 6; spec 4.4) Outside every `ifdef ATARI800_FAULTS block of
         as it can't be checked);
       - no use of the whole status but its declaration and hps_io's
         .status(status).
-      The PokeyMax PSG options' bits, 99-106, are upstream's without the
-      macro, and "Chip2"'s (106:102) with it (Task C2): the same three
-      rules hold for them in every line both builds compile, and inside the
-      `ifdef only "Chip2"'s own option (106:102) and "RAM Board"'s three
-      lines (101:99, v0.9) name them. And each of the five
+      The bits of upstream's RAM XL and RAM 800 (13-15, 35-37) and of its
+      PokeyMax PSG options (99-106) are upstream's without the macro and
+      other options' with it (v0.10): the same three rules hold for them in
+      every line both builds compile, and inside the `ifdef only OWN_LINES,
+      held word for word, name them. And each of the five
       pokeymax_psg_* wires is tied, inside the `ifdef, to what its `else
       line gives with status 0 (PokeyMax's defaults).
       An upstream change that takes one of these bits fails the check.
@@ -277,8 +277,7 @@ loadpath  (Part B's Task 7) The faults file's way in: ioctl index 1's bytes
         FAULT_CONFIG_MAP. Each names every port of its entity, read from
         the .vhd file: a port left out fails here, not at elaboration. So
         DOWNLOAD is "ioctl_download & fault_file_sel" and XE is
-        "~menu_mode800 & (menu_board == 0) & (status[15:13] == 3'd1)", the
-        bits mode800, ram_board and ram_config latch while areset is high (ruling PB23).
+        "~menu_mode800 & (menu_ram == 4'd1)", the bits mode800 and ram_config latch while areset is high (ruling PB23).
       - Each wire of LOAD_WIRES is declared once inside an `ifdef and once
         in its `else, there as a constant 0: fault_file_sel ("ioctl_index
         == 8'd1" with the macro), finfo_req, finfo, faudio_mute.
@@ -828,11 +827,29 @@ SV = "Atari800.sv"
 FAULT_INJECT = "rtl/common/a8core/fault_inject.vhd"
 MACRO = "ATARI800_FAULTS"
 RESERVED = {1} | set(range(107, 110)) | set(range(116, 128))  # the Faults page's status bits (spec 4.4, 6; v0.9: 1)
-PSG = set(range(99, 107))  # the PokeyMax PSG options: only without the macro; with it 106:102 is "Chip2" (Task C2) ...
-BOARD_LINES = [   # ... and 101:99 "RAM Board" (v0.9): its only lines, inside the `ifdef
-    '"H1P2O[101:99],RAM Board,None,256K(Rambo),256K(Newell),4MB(Newell),576K(Hias);",',
-    '"h1P2O[101:99],RAM Board,None,64K(Mosaic),64K(Claus),128K(Axlon),256K(Axlon),1MB(Axlon),256K(Byrd);",',
-    "wire [2:0] menu_board = (status[101:99] > (menu_mode800 ? 3'd6 : 3'd4)) ? 3'd0 : status[101:99];",
+# upstream's RAM sizes and PokeyMax PSG options: theirs only without the macro. With it (v0.10) RAM bank, Empty reads and
+# the two RAM lines, four bits each, have them, on these lines alone
+SHARED = {13, 14, 15, 35, 36, 37} | set(range(99, 107))
+RAM_LINES = {   # machine -> its menu line
+    "xl": '"H1P2O[106:103],RAM XL,64K,128K,256K(Rambo),256K(Newell),320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),576K(Hias),1MB,4MB(Axlon),4MB(Newell);",',
+    "800": '"h1P2O[102:99],RAM 800,8K,16K,32K,48K,52K,64K(Claus),64K(Mosaic),128K(Axlon),256K(Axlon),256K(Byrd),1MB(Axlon),4MB(Axlon),Incognito;",',
+}
+RAM_CODES = {"xl": "RAM_XL", "800": "RAM_800"}   # -> the table from the line's value to the decoder's ram_select
+# what each menu name must reach: ram_select's code, and tb_decoder_boards' name of the board it proves behind that code
+# (None: a plain size, or the Incognito, which tb_decoder_incog has)
+RAM_BOARDS = {
+    "xl": {"64K": (0, None), "128K": (1, "K128"), "256K(Rambo)": (9, "R256"), "256K(Newell)": (10, "N256"),
+           "320K(Compy)": (2, "C320"), "320K(Rambo)": (3, "R320"), "576K(Compy)": (4, "C576"), "576K(Rambo)": (5, "R576"),
+           "576K(Hias)": (12, "H576"), "1MB": (6, "M1"), "4MB(Axlon)": (7, "AXXL"), "4MB(Newell)": (11, "N4")},
+    "800": {"8K": (0, None), "16K": (1, None), "32K": (2, None), "48K": (3, None), "52K": (4, None), "64K(Claus)": (10, "CLA"),
+            "64K(Mosaic)": (9, "MOS"), "128K(Axlon)": (11, "A128"), "256K(Axlon)": (12, "A256"), "256K(Byrd)": (14, "BYR"),
+            "1MB(Axlon)": (13, "A1M"), "4MB(Axlon)": (5, "AX800"), "Incognito": (6, None)},
+}
+MENU_RAM = "wire [3:0] menu_ram = menu_mode800 ? RAM_800[status[102:99]] : RAM_XL[status[106:103]];"
+OWN_LINES = [
+    *RAM_LINES.values(), MENU_RAM,
+    '"hDP6O[15:13],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",',
+    '"hFP6O[36:35],Empty reads,Like hardware,Last bus byte,$FF,Random;",',
 ]
 OSD_TEXT_COLS = 28  # the OSD's width for a "-," text line; menu.cpp writes " " + the text
 OPTION_COLS = 26    # an O line: 1 + label + value; over 26 loses the space after ':', over 27 cuts the label
@@ -845,7 +862,7 @@ CONF_ENTRY_MAX = 1024 * 2      # and one entry into buffer[(1024 * 2) + 1]
 
 P5_LAST = "P5O[6],Mouse Y,Normal,Inverted;"
 CHIP_HEAD = "P6O[127:123],Chip,"
-CHIP2_HEAD = "P6O[106:102],Chip2,"
+CHIP2_HEAD = "P6O[120:116],Chip2,"
 
 # The Chip fault labels, in code order (spec 6; answer 6 for 22 and 23).
 CHIP_ORDER = [
@@ -910,12 +927,12 @@ P6_PAGE = [
     "P6FC1,FLT,Load faults;",   # Part B's Task 7: the faults file, ioctl index 1; it takes no status bit
     "P6-;",
     "P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-    "hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
+    "hDP6O[15:13],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
     "P6O[1],Exp RAM Weak Power,Off,On;",   # v0.9
     CHIP_HEAD + ",".join(CHIP_ORDER) + ";",
     CHIP2_HEAD + ",".join(CHIP_ORDER) + ";",   # Task C2: the same options
     "hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
-    "hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+    "hFP6O[36:35],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 ]
 
 # Part B's Task 7. The faults file's entry, and the info popups' texts in INFO's order, 1 to 4
@@ -1276,10 +1293,10 @@ def check_bits():
     for n, (l, side) in enumerate(zip(lines, sides), 1):
         if side in ("dead", "directive"):
             continue
-        # the bits a line may not name: the page's own in an `else, the PSG's too in a shared line, the
-        # PSG's inside the `ifdef (the "Chip2" entry apart, which confstr holds word for word)
-        taken = PSG if side == "faults" else RESERVED if side == "plain" else RESERVED | PSG
-        if side == "faults" and (CHIP2_HEAD in l or l.split("//")[0].strip() in BOARD_LINES):
+        # the bits a line may not name: the page's own in an `else, the shared ones too in a line both builds
+        # have, the shared ones inside the `ifdef (OWN_LINES apart)
+        taken = SHARED if side == "faults" else RESERVED if side == "plain" else RESERVED | SHARED
+        if side == "faults" and l.split("//")[0].strip() in OWN_LINES:
             continue
         where = ("inside" if side == "faults" else "outside") + f" `ifdef {MACRO}"
         for s in STRING.finditer(l):
@@ -1464,7 +1481,7 @@ FAULT_FILE_MAP = {
 FAULT_CONFIG_MAP = {
     "CLK": "clk_sys", "ARESET": "areset", "STATUS": "status", "CONFIG": "fault_cfg",
     "STATUS_IN": "fstatus_in", "STATUS_SET": "fstatus_set", "MENU_MASK": "fmask",
-    "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (menu_board == 0) & (status[15:13] == 3'd1)",
+    "FILE_FAULTS": "ffile_faults", "XE": "~menu_mode800 & (menu_ram == 4'd1)",
     "AUDIO_MUTE": "faudio_mute",
 }
 # the new wires: (name, its line inside the `ifdef, its line in the `else), spacing free. None for the
@@ -1867,7 +1884,7 @@ def check_menumap():
 
 # the Incognito (README, "The Incognito board"): (the line's code, the side of `ifdef ATARI800_FAULTS it is on)
 INCOG_SV = [
-    ('"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon),Incognito;",', "faults"),   # value 6: the decoder's incog
+    ('"H1P2O[15:13],RAM XL,64K,128K,320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),1MB,4MB(Axlon);",', "plain"),
     ('"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon);",', "plain"),
     ('"P2FC3,ROMBIN,Incognito flash;",', "faults"),                                     # in TurboFreezer's place
     ('"P2FC3,ROMBIN,TurboFreezer;",', "plain"),
@@ -1876,19 +1893,17 @@ INCOG_SV = [
     ("wire incognito_rom_index = 1'b0;", "plain"),
     ("wire turbofreezer_rom_index = ioctl_index[5:0] == 3;", "plain"),
     ("incognito_rom_index ? {7'b1100000, ioctl_addr[18:0]} :", None),                   # SDRAM $1000000, 512K
-    # both builds are "ATARI800" and share one saved settings file: a 6 saved by the test core is latched as 7 in
-    # the plain one (6 and 7 were the same 800 there before the board), so incog and RESET_N_CORE can't be reached
-    ("ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);", "faults"),
+    # a 6 (no menu value there) is latched as 7 in the plain core, the same 800: incog and RESET_N_CORE can't be reached
+    ("ram_config <= menu_ram;", "faults"),
     ("ram_config <= menu_mode800 ? (status[37:35] | (status[37:36] == 2'b11)) : status[15:13];", "plain"),
-    # v0.9: RAM Board's two lines (one a machine), the value held to the machine's own list, its latch, its port;
-    # the plain core has none of it: the port's default is no board
-    *((l, "faults") for l in BOARD_LINES),
-    ("ram_board <= menu_board;", "faults"),
-    (".RAM_BOARD(ram_board),", "faults"),
+    # the test core's own lines on bits that are upstream's in the plain one; the setting's one way into the core
+    *((l, "faults") for l in OWN_LINES),
+    (".RAM_SIZE(ram_config),", None),
 ]
+GLUE, TB_BOARDS = "sim/core/mister_glue.vhd", "sim/tb_decoder_boards.vhd"
 SDRAM_CORE = "rtl/common/a8core/atari800core_simple_sdram.vhd"
-INCOG_RESET = "RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)) and not(or_reduce(RAM_BOARD)));"
-INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "110" and ram_board = "000" else '0';"""
+INCOG_RESET = 'RESET_N_CORE <= RESET_N and not(RESET_RNMI and ATARI800MODE and not(RAM_SELECT(3)) and RAM_SELECT(2) and RAM_SELECT(1) and not(RAM_SELECT(0)));'
+INCOG_ON = """incog <= '1' when atari800mode = '1' and ram_select = "0110" else '0';"""
 INCOG_ROM = 'SDRAM_ADDR <= "100000" & inc_fa & addr_next(11 downto 0);'
 
 
@@ -1908,7 +1923,7 @@ def check_incognito():
         if dec.count(want) != 1:
             problems.append(f"{DECODER}: {want!r} is there {dec.count(want)} times, not once")
     top = [l.split("--")[0].strip() for l in read_lines(SDRAM_CORE)]
-    if top.count(INCOG_RESET) != 1 or sum("RESET_N_CORE <=" in l for l in top) != 1:   # = RESET_N unless RAM_SELECT is 110
+    if top.count(INCOG_RESET) != 1 or sum("RESET_N_CORE <=" in l for l in top) != 1:   # = RESET_N unless RAM_SELECT is 0110
         problems.append(f"{SDRAM_CORE}: RESET_N_CORE is not the one line {INCOG_RESET!r}")
     for qip in ("files800.qip", "files5200.qip"):
         if "VHDL_FILE rtl/common/a8core/incognito.vhd" not in (ROOT / qip).read_text(encoding="latin-1"):
@@ -1916,7 +1931,39 @@ def check_incognito():
     return not problems, None, problems
 
 
+def check_ram():
+    """Each menu value of both RAM lines, index by index: the name in CONF_STR, through the table Atari800.sv latches it
+    with (mister_glue.vhd's copy too), must reach RAM_BOARDS' ram_select, under which tb_decoder_boards proves that board.
+    The values past a list are 0, the plain size the OSD shows for them. The plain build has no table: bit 3 stays 0."""
+    problems = []
+    lines, sides = read_sv(problems)
+    glue = "\n".join(code(l) for l in read_lines(GLUE))
+    bench = "".join("\n".join(code(l) for l in read_lines(TB_BOARDS)).split())
+    total = 0
+    for m, line in RAM_LINES.items():
+        want = [v[0] for v in RAM_BOARDS[m].values()] + [0] * (16 - len(RAM_BOARDS[m]))
+        names = line.split(";")[0].split(",")[2:]
+        if names != list(RAM_BOARDS[m]):
+            problems.append(f"check_static.py: RAM_LINES and RAM_BOARDS differ for {m}")
+        t = RAM_CODES[m]
+        for where, found in ((SV, [l for l, s in zip(lines, sides) if s == "faults" and l.startswith(f"wire [3:0] {t}[16]")]),
+                             (GLUE, re.findall(rf"constant {t} : codes_t := \([^)]*\)", glue))):
+            got = [int(x) for x in re.findall(r"(?:4'd|\b)(\d+)\b(?!')", found[0].split("=", 1)[1].split("//")[0])] if len(found) == 1 else []
+            if len(got) != 16:
+                problems.append(f"{where}: {t}: {len(found)} tables, {len(got)} values, not one of 16")
+                continue
+            for i, (g, w) in enumerate(zip(got, want)):
+                total += 1
+                if g != w:
+                    problems.append(f"{where}: {t}[{i}], {(names + ['(no value)'] * 16)[i]}: ram_select {g}, not {w}")
+        for name, (c, kind) in RAM_BOARDS[m].items():
+            if kind and f"({kind},'{int(m == '800')}',{c}," not in bench:
+                problems.append(f"{TB_BOARDS}: {name} ({kind}) isn't proven as machine {m}, ram_select {c}")
+    return not problems, f"{total} values", problems
+
+
 CHECKS = {
+    "ram": check_ram,
     "tags": check_tags,
     "wiring": check_wiring,
     "confstr": check_confstr,

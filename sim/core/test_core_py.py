@@ -136,26 +136,25 @@ class TestLean(unittest.TestCase):
 
 
 class TestCaseInputs(unittest.TestCase):
-    def test_status_mike_saved(self):  # his ATARI800_v90.CFG: 24 00 00 00 08 (xl-mode.md section 1)
-        self.assertEqual(machine_status("400800", 16), 0x24 | 0x08 << 32)
+    def test_status_mike_saved(self):  # his setup: a 400/800, NTSC, 16K
+        self.assertEqual(machine_status("400800", 16), 0x24 | 1 << 99)
 
     def test_status_others(self):
-        self.assertEqual(machine_status("400800", 48), 0x24 | 0x18 << 32)
+        self.assertEqual(machine_status("400800", 48), 0x24 | 3 << 99)
         self.assertEqual(machine_status("xl", 64), 0x20)
-        self.assertEqual(machine_status("xe", 128), 0x20 | 1 << 13)
+        self.assertEqual(machine_status("xe", 128), 0x20 | 1 << 103)
         for bad in (("xl", 128), ("400800", 64), ("xe", 64), ("5200", 16)):
             self.assertRaises(ValueError, machine_status, *bad)
 
-    def test_status_expansions(self):   # v0.9: the menu's own lists, word for word
+    def test_status_expansions(self):   # v0.10: the menu's own lists, word for word
         sv = (Path(__file__).resolve().parents[2] / "Atari800.sv").read_text(encoding="utf-8").split("`else")[0]
-        heads = {("xl", 13): '"H1P2O[15:13],RAM XL,64K,', ("xl", 99): '"H1P2O[101:99],RAM Board,None,',
-                 ("400800", 35): '"h1P2O[37:35],RAM 800,8K,', ("400800", 99): '"h1P2O[101:99],RAM Board,None,'}
+        heads = {("xl", 103): '"H1P2O[106:103],RAM XL,', ("400800", 99): '"h1P2O[102:99],RAM 800,'}
         for name, (m, field, value) in EXPANSIONS.items():
-            word = sv.split(heads[m, field])[1].split(';"')[0].split(",")[value - 1]
+            word = sv.split(heads[m, field])[1].split(';"')[0].split(",")[value]
             size, board = name.split("-")[0], (name.split("-") + [""])[1]
             self.assertEqual(word.lower(), size + (f"({board})" if board else ""))
-        self.assertEqual(expansion_status("400800", machine_status("400800", 48), "4mb-axlon"), 0x24 | 0x28 << 32)
-        self.assertEqual(expansion_status("xl", 0x20, "576k-hias"), 0x20 | 4 << 99)
+        self.assertEqual(expansion_status("400800", machine_status("400800", 48), "4mb-axlon"), 0x24 | 11 << 99)
+        self.assertEqual(expansion_status("xl", 0x20, "576k-hias"), 0x20 | 8 << 103)
         self.assertRaises(ValueError, expansion_status, "xl", 0x20, "4mb-axlon")
 
     def test_fault_chip(self):
@@ -167,14 +166,14 @@ class TestCaseInputs(unittest.TestCase):
         self.assertEqual(fault_status("0xF800"), 31 << 123)
 
     def test_fault_ram(self):
-        v = 1 << 121 | 2 << 118 | 3 << 107
+        v = 1 << 121 | 2 << 13 | 3 << 107
         self.assertEqual(fault_status(None, "stuck0", "2", 3), v)
         self.assertEqual(fault_status("0x0298"), v)
-        self.assertEqual(fault_status(None, "stuck0", "x1", 3), 1 << 121 | 5 << 118 | 3 << 107)   # v0.6: the extra banks
-        self.assertEqual(fault_status(None, "missing", "xall"), 3 << 121 | 6 << 118)
+        self.assertEqual(fault_status(None, "stuck0", "x1", 3), 1 << 121 | 5 << 13 | 3 << 107)   # v0.6: the extra banks
+        self.assertEqual(fault_status(None, "missing", "xall"), 3 << 121 | 6 << 13)
 
     def test_fault_empty(self):
-        self.assertEqual(fault_status(None, empty="ff"), 2 << 116)
+        self.assertEqual(fault_status(None, empty="ff"), 2 << 35)
 
     def test_fault_refused(self):
         for bad in (("0x0001",), ("32",), ("0x03C0",), (None, "stuck0", "5")):   # no chip code is spare (v0.6); bank 7 is none
@@ -220,7 +219,7 @@ class TestCaseInputs(unittest.TestCase):
             p = Path(tmp) / "case.txt"
             write_case(p, Case(status=machine_status("400800", 48), cart=0x10, stop=seconds_to_cycles(5)))
             lines = p.read_text().splitlines()
-        self.assertEqual(lines[:4], ["1 0 36", "1 1 0", "1 2 24", "1 3 0"])
+        self.assertEqual(lines[:4], ["1 0 36", "1 1 0", "1 2 0", "1 3 0"])
         self.assertEqual(lines[8], "2 16")
         self.assertIn("9 8948863", lines)
         self.assertNotIn("10 1", lines)
@@ -796,7 +795,7 @@ class TestIncognito(unittest.TestCase):
         return bytes(c)
 
     def test_status_and_image(self):
-        self.assertEqual(machine_status("incognito", 0), 1 << 2 | 1 << 5 | 6 << 35)
+        self.assertEqual(machine_status("incognito", 0), 1 << 2 | 1 << 5 | 12 << 99)
         img = sdram_image("incognito", self.flash(), b"\x55" * 0x2000)
         self.assertEqual(img[(0x1000000 + 0x64000 + 0x2476) // 2], 120 << 8)
         self.assertEqual(img[0x704000 // 2], 0xFFFF)       # no OS ROM chips on that board

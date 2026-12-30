@@ -13,12 +13,12 @@
 -- or bundled with anything sold.
 ---------------------------------------------------------------------------
 -- The Faults page's fields in hps_io's status (design section 6), all 0 =
--- no fault: 127:123 chip fault, 106:102 the second chip fault ("Chip2",
--- the same codes; upstream's PokeyMax PSG options have those bits in the
--- normal core, and Atari800.sv leaves them out here), 122:121 RAM fault,
--- 120:118 RAM bank (5 and 6: the extra banks, v0.6), 117:116 empty reads,
--- 109:107 data bit, 1 the added RAM's weak supply (v0.9: a line of its
--- own, so it goes with any other pick). The chip fields' 32 codes are all faults but 0
+-- no fault: 127:123 chip fault, 122:121 RAM fault, 120:116 the second chip
+-- fault ("Chip2", the same codes), 109:107 data bit, 36:35 empty reads,
+-- 15:13 RAM bank (5 and 6: the extra banks, v0.6), 1 the added RAM's weak
+-- supply (v0.9: a line of its own, so it goes with any other pick).
+-- (v0.10: 15:13 and 37:35 are the normal core's RAM sizes; the RAM lines
+-- need four bits each here and have 106:99.) The chip fields' 32 codes are all faults but 0
 -- (v0.6: 26-31 are the MMU's six).
 --
 -- The latch: on each clock with ARESET '1', CONFIG takes a 320-bit fault
@@ -70,7 +70,7 @@
 -- then to fall (state 1). At that fall it moves to state 2 and holds
 -- STATUS_SET '1' for one clock: hps_io takes STATUS_IN, the status with
 -- the fault fields zeroed, and Main_MiSTer writes it back.
--- fault_ok turns '1' in state 2 once the slot fields (127:121, 106:102 and
+-- fault_ok turns '1' in state 2 once the slot fields (127:116 and
 -- 1, the RAM, the two chip and the weak supply's slot) have read zero for SETTLE_CLKS clocks in
 -- a row; any slot bit at '1' restarts the count. Then it stays '1'. Until then the latch
 -- takes 0 for the menu's part, so a pick saved in the settings file is
@@ -114,7 +114,7 @@ port (
 	STATUS_SET : out std_logic;                        -- to hps_io status_set (hps_io acts on its rising edge)
 	MENU_MASK  : out std_logic_vector(2 downto 0);     -- 2: F empty reads, 1: E data bit, 0: D bank
 	FILE_FAULTS : in std_logic_vector(319 downto 0);   -- from fault_file: the loaded file's faults, or all 0
-	XE         : in  std_logic;                        -- '1': XL/XE with RAM XL 128K and no RAM Board (the 130XE)
+	XE         : in  std_logic;                        -- '1': XL/XE with RAM XL 128K (the 130XE)
 	AUDIO_MUTE : out std_logic                         -- the latched B_AUDIO_MUTE (N8)
 );
 end fault_config;
@@ -133,15 +133,14 @@ architecture rtl of fault_config is
 	signal menu_cfg   : std_logic_vector(15 downto 0);            -- the fields, in make_config's order
 
 	alias chip : std_logic_vector(4 downto 0) is STATUS(127 downto 123);
-	alias chip2 : std_logic_vector(4 downto 0) is STATUS(106 downto 102);
+	alias chip2 : std_logic_vector(4 downto 0) is STATUS(120 downto 116);
 	alias ram  : std_logic_vector(1 downto 0) is STATUS(122 downto 121);
 	alias weak : std_logic is STATUS(1);
 
 	signal slots_zero : boolean;
 begin
-	slots_zero <= STATUS(127 downto 121) = "0000000" and chip2 = "00000" and weak = '0';
-	menu_cfg   <= STATUS(127 downto 123) & STATUS(122 downto 121) & STATUS(120 downto 118)
-	            & STATUS(109 downto 107) & STATUS(117 downto 116) & '0';
+	slots_zero <= STATUS(127 downto 116) = x"000" and weak = '0';
+	menu_cfg   <= chip & ram & STATUS(15 downto 13) & STATUS(109 downto 107) & STATUS(36 downto 35) & '0';
 
 	process(CLK)
 		variable chip_v, chip2_v : fault_vec;   -- each Chip line's vector, the RAM slot in both
@@ -193,7 +192,7 @@ begin
 	CONFIG     <= config_reg;
 	AUDIO_MUTE <= config_reg(8 * F_FLAGS1 + B_AUDIO_MUTE);
 	STATUS_SET <= set_reg;
-	STATUS_IN  <= x"000" & STATUS(115 downto 110) & x"00" & STATUS(101 downto 2) & '0' & STATUS(0);
+	STATUS_IN  <= x"000" & STATUS(115 downto 110) & "000" & STATUS(106 downto 37) & "00" & STATUS(34 downto 16) & "000" & STATUS(12 downto 2) & '0' & STATUS(0);
 
 	MENU_MASK(0) <= '1' when unsigned(ram) /= 0 else '0';                                    -- D
 	MENU_MASK(1) <= '1' when unsigned(ram) = 1 or unsigned(ram) = 2

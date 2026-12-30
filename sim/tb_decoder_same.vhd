@@ -2,8 +2,8 @@
 -- tb_decoder_same.vhd: the address decoder with the Incognito's hooks
 -- against the decoder as it was before them (library "base": the file and
 -- its chain from git, sim/run.py's BASE_REV), side by side on the same
--- inputs. With the Incognito off (any setting but 400/800 with RAM 800's
--- value 6) and no RAM Board every output must be the same on every clock.
+-- inputs. With one of upstream's own RAM sizes (ram_select 0-7, but for a
+-- 400/800's 6, the Incognito) every output must be the same on every clock.
 --
 -- Derived from Mark Watson's Atari800 core ((c) 2013 mark watson) and
 -- under the same terms: non-commercial use only (the notice in
@@ -62,9 +62,11 @@ architecture sim of tb_decoder_same is
 		st : std_logic_vector(1 downto 0);
 	end record;
 	signal ob, nw : outs;   -- before the hooks, with them
+	signal ram4 : std_logic_vector(3 downto 0);   -- bit 3: the test core's boards, off
 	signal sd_done, ram_done, rom_done : std_logic := '0';
 	signal clocks : natural := 0;
 begin
+	ram4 <= '0' & i.ram;
 	-- the same port map twice: only the library and the record differ (the new decoder's POWER_RESET stays at its default)
 	was : entity base.address_decoder
 	generic map (low_memory => 0, system => 0, sdram_start_bank => 0)
@@ -115,7 +117,7 @@ begin
 		PORTB => i.portb, reset_n => reset_n, rom_in_ram => i.rom_in_ram,
 		atari800mode => i.m800, atari800mode_16k => i.m16k, pbi_rom_mode => i.pbi_rom, xex_loader_mode => i.xex,
 		cart_select => i.cart, cart2_select => i.cart2, emu_flash_request => nw.flash_req, emu_flash_slave => nw.flash_slave,
-		ram_select => i.ram, CART_RD5 => i.cart_rd5, PBI_MPD_N => i.mpd_n,
+		ram_select => ram4, CART_RD5 => i.cart_rd5, PBI_MPD_N => i.mpd_n,
 		MEMORY_DATA => nw.md, READ_SOURCE => nw.src,
 		MEMORY_READY_ANTIC => nw.rdy_antic, MEMORY_READY_DMA => nw.rdy_dma, MEMORY_READY_CPU => nw.rdy_cpu,
 		GTIA_WR_ENABLE => nw.gtia_wr, POKEY_WR_ENABLE => nw.pokey_wr, POKEY_REQ => nw.pokey_req, ANTIC_WR_ENABLE => nw.antic_wr,

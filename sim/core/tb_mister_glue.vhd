@@ -11,10 +11,11 @@
 -- binary form and derived works." The Atari800_Faults .rbf is never sold,
 -- or bundled with anything sold.
 ---------------------------------------------------------------------------
--- mike_saved is the status of Mike's saved settings file, ATARI800_v90.CFG:
--- its first bytes 24 00 00 00 08 00 ... are the status word's bytes from
--- bit 0 up (the diag project's mister-findings xl-mode.md, section 1):
--- bit 2 (400/800), bit 5 (NTSC), bit 35 (RAM 800 = 1, 16K).
+-- mike_saved is the status of Mike's saved settings, bit 2 (400/800), bit
+-- 5 (NTSC) and RAM 800 = 1, 16K, at v0.10's place (bit 99). v09_saved is
+-- the file as v0.9 and before wrote it, ATARI800_v90.CFG's first bytes 24
+-- 00 00 00 08: its RAM 800 was in bits 37:35, which are "Empty reads"'
+-- now, so it is an 8K machine until RAM 800 is picked once.
 -- Each case starts with a 4-clock ARESET pulse; outputs are checked at a
 -- falling edge. A full run ends with "tb_mister_glue: PASS".
 ---------------------------------------------------------------------------
@@ -32,7 +33,8 @@ architecture sim of tb_mister_glue is
 	signal running : boolean := true;
 	signal pokeymax_config : std_logic_vector(38 downto 0);
 	signal cpu_speed : std_logic_vector(5 downto 0);
-	signal ram_size, ram_board, clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
+	signal ram_size : std_logic_vector(3 downto 0);
+	signal clk_conf, tape_pwm_config : std_logic_vector(2 downto 0);
 	signal os_mode_800, os_800_16k, pal : std_logic;
 	signal vbxe_mode : std_logic_vector(3 downto 0);
 	signal clip_sides, gtia_xcolor, sio_mode, tape_pwm_invert, interlace_enable,
@@ -42,7 +44,7 @@ begin
 
 	dut : entity work.mister_glue
 	port map (CLK => clk, ARESET => areset, STATUS => status, POKEYMAX_CONFIG => pokeymax_config,
-		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, RAM_BOARD => ram_board, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
+		CPU_SPEED => cpu_speed, RAM_SIZE => ram_size, OS_MODE_800 => os_mode_800, OS_800_16K => os_800_16k,
 		PAL => pal, CLK_CONF => clk_conf, VBXE_MODE => vbxe_mode, CLIP_SIDES => clip_sides,
 		GTIA_XCOLOR => gtia_xcolor, SIO_MODE => sio_mode, TAPE_PWM_INVERT => tape_pwm_invert,
 		INTERLACE_ENABLE => interlace_enable, WARM_RESET_MENU => warm_reset_menu,
@@ -86,15 +88,21 @@ begin
 		end function;
 
 		variable s : std_logic_vector(127 downto 0);
+		type codes_t is array (0 to 1, 0 to 15) of natural;
+		constant CODES : codes_t := (       -- the decoder's code for each value of RAM XL, of RAM 800
+			-- 64K 128K 256R 256N 320C 320R 576C 576R 576H 1MB 4MA 4MN, none
+			(0, 1, 8+1, 8+2, 2, 3, 4, 5, 8+4, 6, 7, 8+3, 0, 0, 0, 0),
+			-- 8K 16K 32K 48K 52K Claus Mosaic 128A 256A Byrd 1MA 4MA Incognito, none
+			(0, 1, 2, 3, 4, 8+2, 8+1, 8+3, 8+4, 8+6, 8+5, 5, 6, 0, 0, 0));
 	begin
 		-- mike_saved
 		s := (others => '0');
 		s(7 downto 0) := x"24";
-		s(39 downto 32) := x"08";
+		s(99) := '1';
 		set_bits(s);
 		pulse;
 		assert os_mode_800 = '1' report "mike_saved: OS_MODE_800" severity failure;
-		assert ram_size = "001" report "mike_saved: RAM_SIZE" severity failure;
+		assert ram_size = "0001" report "mike_saved: RAM_SIZE" severity failure;
 		assert os_800_16k = '0' report "mike_saved: OS_800_16K" severity failure;
 		assert pal = '0' report "mike_saved: PAL" severity failure;
 		assert cpu_speed = "000001" report "mike_saved: CPU_SPEED" severity failure;
@@ -106,51 +114,57 @@ begin
 			report "mike_saved: POKEYMAX_CONFIG" severity failure;
 		say("mike_saved: PASS");
 
-		-- ram48: bits 2, 5, 35, 36
-		set_bits(bit_set(2) or bit_set(5) or bit_set(35) or bit_set(36));
+		set_bits(bit_set(2) or bit_set(5) or bit_set(35));
 		pulse;
-		assert ram_size = "011" report "ram48: RAM_SIZE" severity failure;
+		assert ram_size = "0000" report "v09_saved: RAM_SIZE" severity failure;
+		set_bits(bit_set(5) or bit_set(13));                          -- (its 130XE, RAM XL in 15:13: an XL with 64K)
+		pulse;
+		assert ram_size = "0000" and xe = '0' report "v09_saved: the 130XE" severity failure;
+		say("v09_saved: PASS");
+
+		-- ram48: bits 2, 5, 99, 100
+		set_bits(bit_set(2) or bit_set(5) or bit_set(99) or bit_set(100));
+		pulse;
+		assert ram_size = "0011" report "ram48: RAM_SIZE" severity failure;
 		say("ram48: PASS");
 
-		-- xl_130xe: bits 5, 13
-		set_bits(bit_set(5) or bit_set(13));
+		-- xl_130xe: bits 5, 103
+		set_bits(bit_set(5) or bit_set(103));
 		pulse;
 		assert os_mode_800 = '0' report "xl_130xe: OS_MODE_800" severity failure;
-		assert ram_size = "001" report "xl_130xe: RAM_SIZE" severity failure;
+		assert ram_size = "0001" report "xl_130xe: RAM_SIZE" severity failure;
 		assert xe = '1' report "xl_130xe: XE" severity failure;
-		assert ram_board = "000" report "xl_130xe: RAM_BOARD" severity failure;
 		say("xl_130xe: PASS");
 
-		-- ram_board (v0.9): each machine's own list, a value past it none; a board is no 130XE
-		for b in 0 to 7 loop
+		-- ram_lines (v0.10): every value of both lines, the other line at 1s; only an XL/XE's 128K is the 130XE; the PSGs stay tied
+		for v in 0 to 15 loop
 			for m in 0 to 1 loop
-				s := bit_set(5) or bit_set(13);
-				s(101 downto 99) := std_logic_vector(to_unsigned(b, 3));
-				if m = 1 then s(2) := '1'; end if;
+				s := bit_set(5);
+				s(106 downto 99) := x"FF";
+				if m = 1 then s(2) := '1'; s(102 downto 99) := std_logic_vector(to_unsigned(v, 4));
+				else s(106 downto 103) := std_logic_vector(to_unsigned(v, 4)); end if;
 				set_bits(s);
 				pulse;
-				if b <= 4 + 2 * m then
-					assert unsigned(ram_board) = b report "ram_board: value " & integer'image(b) severity failure;
-				else
-					assert ram_board = "000" report "ram_board: value " & integer'image(b) & " is none's" severity failure;
-				end if;
-				assert (xe = '1') = (m = 0 and ram_board = "000") report "ram_board: XE" severity failure;
+				assert unsigned(ram_size) = CODES(m, v)
+					report "ram_lines: machine " & integer'image(m) & ", value " & integer'image(v) & ": " & integer'image(to_integer(unsigned(ram_size))) severity failure;
+				assert (xe = '1') = (m = 0 and v = 1) report "ram_lines: XE" severity failure;
+				assert pokeymax_config(32 downto 26) = "0100000" and pokeymax_config(18) = '1' report "ram_lines: a PSG option moved" severity failure;
 			end loop;
 		end loop;
 		s := (others => '0');                                         -- mike_saved again
 		s(7 downto 0) := x"24";
-		s(39 downto 32) := x"08";
-		say("ram_board: PASS");
+		s(99) := '1';
+		say("ram_lines: PASS");
 
-		-- latch_only_in_reset: mike_saved, then bit 36 with ARESET '0'
+		-- latch_only_in_reset: mike_saved, then bit 100 with ARESET '0'
 		set_bits(s);
 		pulse;
-		assert ram_size = "001" report "latch_only_in_reset: RAM_SIZE after mike_saved" severity failure;
-		set_bits(s or bit_set(36));
+		assert ram_size = "0001" report "latch_only_in_reset: RAM_SIZE after mike_saved" severity failure;
+		set_bits(s or bit_set(100));
 		ticks(8);
-		assert ram_size = "001" report "latch_only_in_reset: RAM_SIZE changed without ARESET" severity failure;
+		assert ram_size = "0001" report "latch_only_in_reset: RAM_SIZE changed without ARESET" severity failure;
 		pulse;
-		assert ram_size = "011" report "latch_only_in_reset: RAM_SIZE after ARESET" severity failure;
+		assert ram_size = "0011" report "latch_only_in_reset: RAM_SIZE after ARESET" severity failure;
 		say("latch_only_in_reset: PASS");
 
 		say("tb_mister_glue: PASS");

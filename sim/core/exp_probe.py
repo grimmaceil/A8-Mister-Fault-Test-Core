@@ -22,16 +22,16 @@ from incog_probe import labels  # noqa: E402
 
 ORG, RUN, OUT = 0xE100, 0x2000, 0x0480
 PORTB, CFFF, D7FF, MOSAIC = 0xD301, 0xCFFF, 0xD7FF, 0xFFC0
-# name: register, (X4, NXB as the diag v0.16.39 counts, different memories in the window, the main one too where it can be there)
+# name: register, (X4, NXB as the diag v0.16.41 counts, different memories in the window, the main one too where it can be there)
 WANT = {
     "128k": (PORTB, (4, 0, 5)), "320k-compy": (PORTB, (4, 12, 17)), "320k-rambo": (PORTB, (4, 12, 17)),
     "576k-compy": (PORTB, (4, 28, 33)), "576k-rambo": (PORTB, (4, 28, 33)), "1mb": (PORTB, (4, 60, 65)),
-    "4mb-axlon-xl": (CFFF, (0, 0, 0)),
+    "4mb-axlon-xl": (CFFF, (0, 255, 0)),
     "256k-rambo": (PORTB, (4, 8, 16)),       # ($8x is the machine's own four)
-    "256k-newell": (PORTB, (4, 8, 13)), "4mb-newell": (PORTB, (4, 60, 0)), "576k-hias": (PORTB, (4, 28, 33)),
+    "256k-newell": (PORTB, (4, 8, 13)), "4mb-newell": (PORTB, (4, 251, 0)), "576k-hias": (PORTB, (4, 28, 33)),
     "4mb-axlon": (CFFF, (0, 255, 0)), "128k-axlon": (CFFF, (0, 7, 8)), "256k-axlon": (CFFF, (0, 15, 16)),
     "1mb-axlon": (CFFF, (0, 63, 64)),
-    "64k-mosaic": (MOSAIC, (0, 0, 4)), "64k-claus": (D7FF, (0, 0, 2)), "256k-byrd": (D7FF, (0, 0, 16)),
+    "64k-mosaic": (MOSAIC, (0, 4, 4)), "64k-claus": (D7FF, (0, 1, 2)), "256k-byrd": (D7FF, (0, 15, 16)),
 }
 
 

@@ -40,23 +40,23 @@ KEY_HOLD_S = 0.25                   # sim.py's hold for a key (tools/sim.py:562)
 ST_MODE800 = 2                      # O[2] Machine: XL/XE, 400/800
 ST_WEAK = 1                         # O[1] Exp RAM Weak Power (v0.9)
 ST_NTSC = 5                         # O[5] Video mode: PAL, NTSC
-ST_RAM_XL = 13                      # O[15:13] RAM XL: 64K, 128K, ...
-ST_RAM_800 = 35                     # O[37:35] RAM 800: 8K 16K 32K 48K 52K 4MB
-ST_RAM_BOARD = 99                   # O[101:99] RAM Board (v0.9), one field, each machine its own list
+ST_RAM_XL = 103                     # O[106:103] RAM XL: 64K, 128K, ... (v0.10)
+ST_RAM_800 = 99                     # O[102:99] RAM 800: 8K 16K 32K 48K 52K ... (v0.10)
 ST_OS800_16K = 110                  # O[110] 400/800 OS ROM type: 10KB, 16KB
 RAM_800 = {8: 0, 16: 1, 32: 2, 48: 3, 52: 4}
-# Every RAM expansion of the menu but the Incognito: --exp's name -> (machine, field, value)
+INCOGNITO = 12                      # RAM 800's last value
+# Every RAM expansion of the menu but the Incognito: --exp's name -> (machine, its RAM line's field, value)
 EXPANSIONS = {
-    **{n: ("xl", ST_RAM_XL, i + 1) for i, n in enumerate(("128k", "320k-compy", "320k-rambo", "576k-compy", "576k-rambo", "1mb", "4mb-axlon-xl"))},
-    **{n: ("xl", ST_RAM_BOARD, i + 1) for i, n in enumerate(("256k-rambo", "256k-newell", "4mb-newell", "576k-hias"))},
-    "4mb-axlon": ("400800", ST_RAM_800, 5),
-    **{n: ("400800", ST_RAM_BOARD, i + 1) for i, n in enumerate(("64k-mosaic", "64k-claus", "128k-axlon", "256k-axlon", "1mb-axlon", "256k-byrd"))},
+    **{n: ("xl", ST_RAM_XL, i) for i, n in enumerate(("128k", "256k-rambo", "256k-newell", "320k-compy", "320k-rambo", "576k-compy",
+                                                      "576k-rambo", "576k-hias", "1mb", "4mb-axlon-xl", "4mb-newell"), 1)},
+    **{n: ("400800", ST_RAM_800, i) for i, n in enumerate(("64k-claus", "64k-mosaic", "128k-axlon", "256k-axlon", "256k-byrd",
+                                                          "1mb-axlon", "4mb-axlon"), 5)},
 }
 
 # The Faults page's fields in the status (fault_config.vhd:129-130) and in the CONFIG word
 # (15:11 chip, 10:9 RAM fault, 8:6 bank, 5:3 data bit, 2:1 empty reads, 0 spare):
 # (status low bit, CONFIG low bit, width)
-F_CHIP, F_RAM, F_BANK, F_DBIT, F_EMPTY = (123, 11, 5), (121, 9, 2), (118, 6, 3), (107, 3, 3), (116, 1, 2)
+F_CHIP, F_RAM, F_BANK, F_DBIT, F_EMPTY = (123, 11, 5), (121, 9, 2), (13, 6, 3), (107, 3, 3), (35, 1, 2)
 RAMFAULTS = {"none": 0, "stuck0": 1, "stuck1": 2, "missing": 3}
 BANKS = {"all": 0, "1": 1, "2": 2, "3": 3, "4": 4, "x1": 5, "xall": 6}   # x1: the third extra bank; xall: every extra bank
 EMPTIES = {"hw": 0, "last": 1, "ff": 2, "random": 3}
@@ -84,8 +84,8 @@ def seconds_to_cycles(s):
 def machine_status(machine, ram, os16k=False):
     """The status word's machine bits for Mike's saved settings (NTSC, CPU 1x, PokeyMax
     Off, VBXE Disabled, SIO Emu, bootX Enabled: every other bit 0)."""
-    if machine == "incognito":       # Machine 400/800, RAM 800 = Incognito (value 6): the board has its own sizes
-        return 1 << ST_MODE800 | 1 << ST_NTSC | 6 << ST_RAM_800
+    if machine == "incognito":       # Machine 400/800, RAM 800 = Incognito: the board has its own sizes
+        return 1 << ST_MODE800 | 1 << ST_NTSC | INCOGNITO << ST_RAM_800
     if machine == "400800":
         if ram not in RAM_800:
             raise ValueError(f"RAM 800 is 8, 16, 32, 48 or 52K, not {ram}")
@@ -108,7 +108,7 @@ def expansion_status(machine, status, exp):
     m, field, value = EXPANSIONS[exp]
     if m != machine:
         raise ValueError(f"{exp} is for --machine {m}, not {machine}")
-    return status & ~(7 << field) | value << field
+    return status & ~(15 << field) | value << field
 
 
 def _code(table, name, what):
@@ -121,8 +121,8 @@ def _code(table, name, what):
 
 
 def fault_status(fault=None, ramfault=None, bank=None, dbit=None, empty=None):
-    """The Faults page's status bits: 127:123 chip, 122:121 RAM fault, 120:118 bank,
-    109:107 data bit, 117:116 empty reads. fault is None, a chip code "0"-"31", a CHIPS
+    """The Faults page's status bits: 127:123 chip, 122:121 RAM fault, 15:13 bank,
+    109:107 data bit, 36:35 empty reads. fault is None, a chip code "0"-"31", a CHIPS
     name, or "0x" and a 16-bit CONFIG word (then the other four must be None)."""
     fields = {F_CHIP: 0, F_RAM: 0, F_BANK: 0, F_DBIT: 0, F_EMPTY: 0}
     if fault is not None and str(fault).lower().startswith("0x"):

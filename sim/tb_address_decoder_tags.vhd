@@ -51,7 +51,7 @@ architecture sim of tb_address_decoder_tags is
 	signal PORTB            : std_logic_vector(7 downto 0) := x"00";
 	signal atari800mode     : std_logic := '1';
 	signal atari800mode_16k : std_logic := '0';
-	signal ram_select       : std_logic_vector(2 downto 0) := "011";
+	signal ram_select       : std_logic_vector(3 downto 0) := "0011";
 	signal cart_select      : std_logic_vector(7 downto 0) := x"00";
 	signal DRIVE_POKEY_DATA : std_logic := '1';
 
@@ -270,7 +270,7 @@ begin
 
 		-- the 800, 32K: nothing from $8000
 		start_case("tags_800_32k");
-		ram_select <= "010";
+		ram_select <= "0010";
 		settle;
 		tag(x"7FFF", SRC_RAM);
 		tag(x"8000", SRC_EMPTY);
@@ -278,7 +278,7 @@ begin
 
 		-- the 800, 48K, an 8K cartridge at $A000 (RD5)
 		start_case("tags_800_cart8k");
-		ram_select <= "011";
+		ram_select <= "0011";
 		cart_select <= "00000001";
 		settle;
 		tag(x"A000", SRC_CART);
@@ -289,7 +289,7 @@ begin
 
 		-- the 800, 48K, a 16K cartridge at $8000 (RD4 and RD5)
 		start_case("tags_800_cart16k");
-		ram_select <= "011";
+		ram_select <= "0011";
 		cart_select <= "00100001";
 		settle;
 		tag(x"8000", SRC_CART);
@@ -301,7 +301,7 @@ begin
 		-- an XL, 64K: PORTB picks OS ROM, self-test and BASIC or RAM
 		start_case("tags_xl_64k");
 		atari800mode <= '0';
-		ram_select <= "000";
+		ram_select <= "0000";
 		PORTB <= x"FF";
 		settle;
 		tag(x"0000", SRC_RAM);
@@ -325,7 +325,7 @@ begin
 
 		-- a 130XE, 128K: the CPU in an extended bank is not the base 64K
 		start_case("tags_xe_extended");
-		ram_select <= "001";
+		ram_select <= "0001";
 		PORTB <= x"E3";           -- bit 4 = 0, bits 3-2 = 00: the CPU sees extended bank 0 at $4000
 		settle;
 		tag(x"4000", SRC_OTHER);
@@ -357,7 +357,7 @@ begin
 		xtag(x"5800", "11");
 		-- 320K Rambo: bank = PB6, PB5, PB3, PB2
 		start_case("xram_320k");
-		ram_select <= "011";
+		ram_select <= "0011";
 		PORTB <= x"8B";           -- 0010: the third
 		settle;
 		xtag(x"4000", "11");
@@ -369,7 +369,7 @@ begin
 		xtag(x"4000", "01");
 		-- 1088K: bank = PB7-PB5, PB3-PB1
 		start_case("xram_1088k");
-		ram_select <= "110";
+		ram_select <= "0110";
 		PORTB <= x"05";           -- 000 010: the third
 		settle;
 		xtag(x"4000", "11");
@@ -378,12 +378,12 @@ begin
 		xtag(x"4000", "01");
 		-- no extra bank: 64K, and the plain 800
 		start_case("xram_none");
-		ram_select <= "000";
+		ram_select <= "0000";
 		PORTB <= x"EB";
 		settle;
 		xnone(x"4000", SRC_RAM);
 		atari800mode <= '1';
-		ram_select <= "011";
+		ram_select <= "0011";
 		settle;
 		xnone(x"3FFF", SRC_RAM);
 		tag(x"4000", SRC_RAM);    -- v0.9: above 16K it is a memory board's, "Exp RAM Weak Power"'s: "10"

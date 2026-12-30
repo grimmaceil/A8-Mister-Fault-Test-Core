@@ -123,9 +123,9 @@ def read_case(core_out):
     status = sum(r[2] << 16 * r[1] for r in rec if r[0] == 1)
     if status >> ST_MODE800 & 1:
         machine = "400800"
-        code = status >> ST_RAM_800 & 7
+        code = status >> ST_RAM_800 & 15
         ram = {v: k for k, v in RAM_800.items()}[code]
-    elif status >> ST_RAM_XL & 7 == 1:
+    elif status >> ST_RAM_XL & 15 == 1:
         machine, ram = "xe", 128
     else:
         machine, ram = "xl", 64

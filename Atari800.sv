@@ -119,14 +119,11 @@ localparam CONF_STR = {
 	"P2-;",
 	"P2O[2],Machine,XL/XE,400/800;",
 	"d1P2O[110],400/800 OS ROM type,10KB,16KB;",
-	"H1P2O[15:13],RAM XL,64K,128K,320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),1MB,4MB(Axlon);",
-`ifdef ATARI800_FAULTS   // the test core: RAM 800's value 6 is an Incognito board (address_decoder's incog)
-	"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon),Incognito;",
-	// more RAM expansions, in place of the size above: one field, each machine its own list. It has a line and bits of
-	// its own (101:99) because nothing is free beside 15:13 and 37:35, and Main_MiSTer takes a range of bits only
-	"H1P2O[101:99],RAM Board,None,256K(Rambo),256K(Newell),4MB(Newell),576K(Hias);",
-	"h1P2O[101:99],RAM Board,None,64K(Mosaic),64K(Claus),128K(Axlon),256K(Axlon),1MB(Axlon),256K(Byrd);",
+`ifdef ATARI800_FAULTS   // the test core: every size and board, by size; four bits each, so not upstream's 15:13 and 37:35
+	"H1P2O[106:103],RAM XL,64K,128K,256K(Rambo),256K(Newell),320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),576K(Hias),1MB,4MB(Axlon),4MB(Newell);",
+	"h1P2O[102:99],RAM 800,8K,16K,32K,48K,52K,64K(Claus),64K(Mosaic),128K(Axlon),256K(Axlon),256K(Byrd),1MB(Axlon),4MB(Axlon),Incognito;",
 `else
+	"H1P2O[15:13],RAM XL,64K,128K,320K(Compy),320K(Rambo),576K(Compy),576K(Rambo),1MB,4MB(Axlon);",
 	"h1P2O[37:35],RAM 800,8K,16K,32K,48K,52K,4MB(Axlon);",
 `endif
 	"d5P2O[42],PBI BIOS,Disabled,Enabled;",
@@ -199,7 +196,7 @@ localparam CONF_STR = {
 	"dAP4O[94:92],SID/CVX1+2 LB src,Pokey1+2,Pokey3+4,Covox,SID,PSG,GTIA,Tape;",
 	"d8P4O[98:96],Covox3+4 LB src,Pokey3+4,Covox,SID,PSG,GTIA,Tape,Pokey1+2;",
 	"P4-;",
-`ifndef ATARI800_FAULTS   // the test core's "Chip2" and "RAM Board" have the PSG options' bits (106:102, 101:99)
+`ifndef ATARI800_FAULTS   // the test core's RAM XL and RAM 800 have the PSG options' bits (106:103, 102:99)
 	"d6P4O[99],PSGs,Enabled,Disabled;",
 	"d9P4O[101:100],PSG clock,2MHz,1MHz,1.79MHz;",
 	"d9P4O[103:102],PSG stereo,Polish,Czech,By chip,Mono;",
@@ -223,12 +220,12 @@ localparam CONF_STR = {
 	"P6FC1,FLT,Load faults;",
 	"P6-;",
 	"P6O[122:121],RAM fault,None,Bit stuck at 0,Bit stuck at 1,Bank missing;",
-	"hDP6O[120:118],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
+	"hDP6O[15:13],RAM bank,All,1 $0000-$3FFF,2 $4000-$7FFF,3 $8000-$BFFF,4 $C000-$FFFF,Exp One Bank,Exp All Banks;",
 	"P6O[1],Exp RAM Weak Power,Off,On;",
 	"P6O[127:123],Chip,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Exp Bank Select Stuck,Exp Bank Window Open,Exp ANTIC Bank Stuck,OS stays in,BASIC stays in,Self-test stays in;",
-	"P6O[106:102],Chip2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Exp Bank Select Stuck,Exp Bank Window Open,Exp ANTIC Bank Stuck,OS stays in,BASIC stays in,Self-test stays in;",
+	"P6O[120:116],Chip2,None,OS $D800 chip out,OS $E000 chip out,OS $F000 chip out,OS $C000 bit flaky,OS $D800 bit flaky,OS $E000 bit flaky,OS $F000 bit flaky,POKEY out,POKEY RANDOM+T1 dead,POKEY timer 4 dead,PIA DDRs read FF,PIA out,PIA A0 pin at 0,PIA A0 pin at 1,PIA A1 pin at 0,PIA A1 pin at 1,GTIA collisions dead,VCOUNT stuck at 0,VCOUNT stuck at 200,VCOUNT tops at 128,Cart byte varies,PIA A1 at 0 from 30s,PIA A1 at 1 from 30s,ANTIC not there,GTIA not there,Exp Bank Select Stuck,Exp Bank Window Open,Exp ANTIC Bank Stuck,OS stays in,BASIC stays in,Self-test stays in;",
 	"hEP6O[109:107],Data bit,D0,D1,D2,D3,D4,D5,D6,D7;",
-	"hFP6O[117:116],Empty reads,Like hardware,Last bus byte,$FF,Random;",
+	"hFP6O[36:35],Empty reads,Like hardware,Last bus byte,$FF,Random;",
 `endif
 	"-;",
 	"R[39],Warm Reset (F9);",
@@ -243,7 +240,7 @@ localparam CONF_STR = {
 	"I,Faults file loaded,Faults file REFUSED,Faults file: no faults,Faults file ACTIVE;",
 	// upstream's release this fork is based on, then the fork's own version: only that
 	// one goes up with a build (28 of the About page's 30 characters with the name)
-	"V,v260823 faults v0.9"
+	"V,v260823 faults v0.10"
 `else
 	"V,v",`BUILD_DATE
 `endif
@@ -435,8 +432,8 @@ wire [2:0] pokeymax_mix_sel1 = status[94:92] < 3'b101 ? status[94:92] : status[9
 wire [2:0] pokeymax_mix_sel2 = status[98:96] < 3'b100 ? status[98:96] + 3'b001 : status[98:96] + 3'b010;
 wire       pokeymax_covox_restrict = ~status[95];
 `ifdef ATARI800_FAULTS
-// The PSG options at their defaults (what status 0 gives below), whatever 106:99 hold: 106:102 is
-// the Faults page's "Chip2" (fault_config), and an old saved setting can't act.
+// The PSG options at their defaults (what status 0 gives below), whatever 106:99 hold: here they are
+// the two RAM lines' (menu_ram).
 wire       pokeymax_psg_restrict = 1'b1;
 wire [1:0] pokeymax_psg_freq = 2'b00;
 wire [1:0] pokeymax_psg_stereo = 2'b01;
@@ -657,16 +654,16 @@ fault_file fault_file
 	.INFO(finfo)
 );
 
-// RAM Board's value; one past the machine's own list (picked for the other
-// machine) is None, as the menu shows it.
-wire [2:0] menu_board = (status[101:99] > (menu_mode800 ? 3'd6 : 3'd4)) ? 3'd0 : status[101:99];
-reg [2:0] ram_board = 0;
+// The RAM line's value, the list's order, to the decoder's ram_select: 0-7 upstream's sizes, 8 up the boards it lacks.
+// A value past the list (none is ever picked) is the first size, as the OSD shows it. sim/check_static.py ram has the names.
+wire [3:0] RAM_XL[16]  = '{4'd0,4'd1,4'd9,4'd10,4'd2,4'd3,4'd4,4'd5,4'd12,4'd6,4'd7,4'd11,4'd0,4'd0,4'd0,4'd0};
+wire [3:0] RAM_800[16] = '{4'd0,4'd1,4'd2,4'd3,4'd4,4'd10,4'd9,4'd11,4'd12,4'd14,4'd13,4'd5,4'd6,4'd0,4'd0,4'd0};
+wire [3:0] menu_ram = menu_mode800 ? RAM_800[status[102:99]] : RAM_XL[status[106:103]];
 
 // The Faults page: the latch at reset (the file's faults and the menu's
 // picks), the clear of a saved pick at core load, and the menu masks
 // (rtl/fault_config.vhd; docs/faults-design.md 6). XE is the 130XE: an
-// XL/XE with RAM XL at 128K and no RAM Board, from the bits mode800,
-// ram_config and ram_board latch.
+// XL/XE with RAM XL at 128K, from the bits mode800 and ram_config latch.
 fault_config fault_config
 (
 	.CLK(clk_sys),
@@ -677,7 +674,7 @@ fault_config fault_config
 	.STATUS_SET(fstatus_set),
 	.MENU_MASK(fmask),
 	.FILE_FAULTS(ffile_faults),
-	.XE(~menu_mode800 & (menu_board == 0) & (status[15:13] == 3'd1)),
+	.XE(~menu_mode800 & (menu_ram == 4'd1)),
 	.AUDIO_MUTE(faudio_mute)
 );
 `endif
@@ -764,9 +761,6 @@ atari800top atari800top
 
 	.CPU_SPEED(CPU_SPEEDS[status[9:7]]),
 	.RAM_SIZE(ram_config),
-`ifdef ATARI800_FAULTS
-	.RAM_BOARD(ram_board),
-`endif
 	.OS_MODE_800(mode800),
 	.OS_800_16K(os800_16k),
 	.PBI_MODE(modepbi),
@@ -957,7 +951,7 @@ wire xex_loader_mode;
 reg splashpbi = 0;
 reg [7:0] drivesmodepbi = 0;
 reg [2:0] bootpbi = 0;
-reg [2:0] ram_config = 0;
+reg [3:0] ram_config = 0;
 reg pal_video = 0;
 reg pal_hz = 0;
 reg [1:0] ntsc_hz = 0;
@@ -978,9 +972,8 @@ always @(posedge clk_sys) if(areset) begin
 	bootpbi <= status[54:52];
 	drivesmodepbi <= status[51:44];
 `ifdef ATARI800_FAULTS
-	ram_config <= (menu_mode800 ? status[37:35] : status[15:13]);
-	ram_board <= menu_board;
-`else   // both builds save their settings as "ATARI800": the test core's 6 (Incognito) is 7 here, the same plain 800 that 6 was
+	ram_config <= menu_ram;
+`else   // 6 (the decoder's Incognito, no menu value here) is 7, the same plain 800 that 6 was
 	ram_config <= menu_mode800 ? (status[37:35] | (status[37:36] == 2'b11)) : status[15:13];
 `endif
 	pal_video <= ~menu_ntsc;
