@@ -14,6 +14,8 @@ hardware checks are still to come (16.12).
 Brought up to date on 2026-12-19 with the fault scout's part 1, the
 inputs (section 17: the keys, console keys, triggers and sticks held,
 dead or worn, as `.flt` version 2; ANTIC and GTIA not there on the menu).
+Brought up to date on 2026-12-31: v0.5 to v0.10 are sections 18 to 21, and v0.10
+has run on a MiSTer.
 Brought up to date on 2026-12-28 with v0.6 (section 19): the RAM faults
 reach the extra banks of every RAM expansion, and the MMU's port B lines
 can be held (the Chip lists' last six codes, `.flt` byte 33).
@@ -2874,5 +2876,7 @@ v0.9, 72 DSPs. No negative slack: the SDRAM clock (pll c1) has 0.775 ns,
 `clk_sys` (pll c0) 4.132, the HDMI clock 0.225, the smallest hold is 0.242. 0
 errors, no critical warning. The `.rbf`: 4,209,792 bytes, md5
 `d84c7ced2fdccbc26cdf60a7a4420f93`. The commits after it change `docs/` and
-`sim/core/README.md` only. Not yet run on a MiSTer. The macro-off revision:
+`sim/core/README.md` only. On a MiSTer (2026-12-31, the diag v0.16.41) every RAM
+setting of both machines was named, sized and tested right; the faults: `FAULTS-MENU.md`,
+"Seen on a MiSTer". The macro-off revision:
 analysis and elaboration only, 0 errors.

@@ -115,12 +115,8 @@ becomes](#a-saved-ram-setting).
 The OSD's title still reads `ATARI800` (the MiSTer gives disk, cartridge,
 tape and executable support only to a core with that name). The help line
 along the bottom of the main page and the About page say `ATARI800 v260823
-faults v0.4` (v0.5 from the build with the Incognito board, v0.6 from the
-one with the extra banks' and the MMU's faults, v0.7 from the one whose
-Incognito starts with its extra RAM on, v0.8 from the one with "Exp" in the
-menu, v0.9 from the one with more RAM boards and "Exp RAM Weak Power", v0.10
-from the one with all of them in one RAM line): the MiSTer release the core
-is based on, then the fault core's own version.
+faults v0.10`: the MiSTer release the core is based on, then the fault core's
+own version ([what each added](../README.md#install)).
 
 ## The Incognito board
 
@@ -299,6 +295,18 @@ the Axlon sizes and 256K(Byrd) are what the cards were sold as.
   flash), the 65C816 boards (Rapidus, Antonia's processor), VBXE's window
   as RAM, and freezers' memory under their own registers.
 
+#### Seen on a MiSTer
+
+v0.10 with the diag v0.16.41, 2026-12-31. With no fault every setting of both
+tables was named, had its size right, and passed the short and the long RAM test.
+With a fault:
+
+| Pick | What the diag showed |
+|---|---|
+| Bit stuck at 0, Exp All Banks, D0 | XL/XE: `BANKS 5-8  BAD: BANK 5 BIT 0` and `EXP. RAM   BAD: BANK $CF BIT 0 +` (the bank is the board's). 4MB(Axlon) and 4MB(Newell): the dead test already stops at `BANK 2     BAD: BIT 0`, since their window is never main RAM. 400/800: `EXP. RAM` red, a Claus as `BANK $FF` |
+| Exp Bank Select Stuck | XL/XE: the dead test, `MMU        BAD: BANK SWITCH`, and a smaller size. 64K(Mosaic): `BAD: BANK SWITCH`, 56K. **Not caught, and can't be: 64K(Claus)** is then a 48K machine to any program, and 128K(Axlon) a card of half the size (96K in all). Only the size tells |
+| Exp RAM Weak Power | the dead test passes and the short RAM test nearly always does; the **long** RAM test finds it, as intermittent bits. On 52K it showed in `BANK 2` |
+
 #### A saved RAM setting
 
 The normal core's settings file is its own, so nothing changes there. The
@@ -473,10 +481,11 @@ more.
   are built. So the core has only the directions above.
 - A stuck select bit on a third-party expansion looks like a board of half
   the size; a 130XE's four banks must be four.
-- **What the diag shows:** its MMU line is designed, not built, as this is
-  written (`BAD: BANK SWITCH`, `BAD: OS STAYS IN`, `BAD: BASIC STAYS IN`,
-  `BAD: SELF-TEST STAYS IN`, `BAD: ANTIC IN A BANK`). With v0.16.35 they
-  are not tried yet.
+- **What the diag shows** (from v0.16.39, on the dead test, the RAM test and the
+  menu): on an XL/XE the `MMU` line, `BAD: BANK SWITCH`, `BAD: OS STAYS IN`,
+  `BAD: BASIC STAYS IN` or `BAD: SELF-TEST STAYS IN`; on a 400/800 the RAM
+  test's `EXP. RAM   BAD: BANK SWITCH`. "Exp ANTIC Bank Stuck" has no line: the
+  diag doesn't test ANTIC's own bank.
 - The sample files are in [the extra banks and the MMU](#the-extra-banks-and-the-mmu-v06).
 
 ### The cartridge
@@ -837,9 +846,8 @@ the menu's "POKEY out".
 Each is one menu pick as a file (`tb_fault_config` holds the two to each
 other), for a machine with extra banks: RAM XL 128K or more,
 "4MB(Axlon)", the Incognito. They need v0.6: an older core refuses them.
-None has been on a MiSTer as this is written; "What it does" is what the
-benches show, and what the diag says about each is still to be seen
-([the extra banks](#the-extra-banks), [the MMU](#the-mmu)).
+"What it does" is what the benches show; what a MiSTer showed of the same menu
+picks is in [Seen on a MiSTer](#seen-on-a-mister).
 
 | File | Sets | The menu's pick | What it does |
 |---|---|---|---|

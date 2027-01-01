@@ -42,9 +42,9 @@ README follows below, under "Upstream README".
 
 ## Install
 
-1. Copy `releases/Atari800_Faults_v0.4.rbf` to the SD card's
+1. Copy `releases/Atari800_Faults_v0.10.rbf` to the SD card's
    `_Computer` folder, or any folder whose name starts with `_` (for
-   example `_faultcore`). Its sha256 starts `3595f9d7`.
+   example `_faultcore`). Its sha256 starts `67c82886`.
 2. Copy the faults files from `faults/` to `games/ATARI800/`, or a folder
    inside it such as `games/ATARI800/faults/`. "Load faults" opens its
    file browser in `games/ATARI800`.
@@ -67,12 +67,14 @@ the machine, RAM and video once and use "Save settings".
 
 The OSD's title still reads `ATARI800`: Main_MiSTer gives disk, cartridge,
 tape and .xex support only to a core with that name. The help line and
-the About page say `ATARI800 v260823 faults v0.4`: upstream's release this
-fork is based on, then the fork's own version. (The sources are at v0.10:
-v0.5 added the Incognito board below, v0.6 the faults in a RAM expansion's
-banks and on the MMU's lines, v0.7 starts the Incognito with its extra RAM
-on, v0.8 marks the RAM expansion's faults "Exp" in the menu, v0.9 added RAM
-boards and the weak supply, v0.10 has one RAM line a machine. The release here is still v0.4.)
+the About page say `ATARI800 v260823 faults v0.10`: upstream's release this
+fork is based on, then the fork's own version.
+
+What each version added: v0.5 the Incognito board; v0.6 faults in a RAM
+expansion's banks and on the MMU's lines; v0.7 the Incognito's extra RAM on
+from the start; v0.8 "Exp" before a RAM expansion's faults; v0.9 ten more RAM
+boards and Exp RAM Weak Power; v0.10 one RAM line a machine. The older builds
+stay in `releases/`.
 
 ## The Faults page
 
@@ -116,6 +118,8 @@ boards the normal core lacks: 256K(Rambo), 256K(Newell), 576K(Hias) and
 4MB(Newell) on an XL/XE; 64K(Claus), 64K(Mosaic), 128K, 256K and 1MB(Axlon)
 and 256K(Byrd) on a 400/800. **Coming from an older test core, pick the RAM
 once more and save:** the lines have a new place in the settings file.
+Every one of them ran on a MiSTer with the diag v0.16.41 (2026-12-31): named,
+its size right, the short and the long RAM test passed.
 [`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md#every-ram-expansion) has every
 setting: the real boards it stands for, its banks, and which faults act.
 
@@ -205,9 +209,9 @@ it (the 800's memory and OS upgrade: 1 MB of RAM, a 512K flash with its own
 BIOS, OS slots, BASIC and SpartaDOS X). It is there to try a program
 against that board's memory map without owning one.
 
-**Status.** On a MiSTer v0.6 has started the board's BIOS and a cartridge
-from it, with the board's extra RAM off, as its settings then were. v0.7
-turns it on and has run in simulation only. The board's logic
+**Status.** It works on a MiSTer: with v0.7 the board's BIOS starts, its
+set-up menu opens, the diag cartridge starts from it and finds and tests the
+1 MB, and its faults show as they should (2026-12-29). The board's logic
 and its hooks pass their GHDL benches (below). In the whole-core GHDL
 bench the board's own BIOS 4.2 starts from reset, reads the clock chip,
 locks the board and hands over to the 800's OS, and a cartridge in the
@@ -317,7 +321,8 @@ Incognito board, and v0.6, the extra banks' and the MMU's faults
 v0.7, the Incognito's extra RAM on from the start (section 18.6). v0.8
 changes the menu's words only (section 19.7). v0.9, more RAM boards and the
 weak supply, is section 20; v0.10, one RAM line a machine, section 21. None
-of these is in the script.
+of these is in the script. What was seen of them on a MiSTer is in
+[`docs/FAULTS-MENU.md`](docs/FAULTS-MENU.md#seen-on-a-mister).
 
 ## Building
 
